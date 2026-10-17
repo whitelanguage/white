@@ -37,6 +37,7 @@ struct A64StackLayout(
     homes: A64StackIndex,
     frame_size: Int,
     result_pointer_offset: Int,
+    edge_scratch: Vector(Int),
     message: String
 )
 
@@ -173,6 +174,87 @@ func a64_aggregate_type(ref program: WirModule, type_id: WirTypeID) -> Bool {
 
     let kind: WirTypeKind = program.arena.types[index].kind;
     return kind == WirTypeKind.Struct || kind == WirTypeKind.Array;
+}
+
+func a64_mark_edge_registers(ref program: WirModule, order: Vector(WirBlockID), ref uses: A64UseTable) -> Void {
+// every predecessor agrees on the entry registers, back edges keep their parallel stack copies
+    let last_pred: Dict(UInt32, Int) = Dict();
+    let i = 0;
+    for (; i < order.length(); i++) {
+        let block = program.arena.blocks[wir_id_index(UInt32(order[i]))];
+        if (block.instructions.length() != 0) {
+            let term = program.arena.instructions[wir_id_index(UInt32(block.instructions[block.instructions.length() - 1]))];
+            for (let j = 0; j < term.edges.length(); j++) {
+                last_pred.put(UInt32(term.edges[j].target), i + 1);
+            }
+        }
+    }
+
+    for (i = 1; i < order.length(); i++) {
+        let block = program.arena.blocks[wir_id_index(UInt32(order[i]))];
+        let pred = last_pred.lookup(UInt32(order[i]));
+        if (pred == 0 || pred > i || block.parameters.length() == 0 || block.parameters.length() > 14) {
+            continue;
+        }
+
+        let assigned: Vector(A64Register) = [];
+        let integers = 0;
+        let floats = 0;
+
+        let j = 0;
+        for (; j < block.parameters.length(); j++) {
+            let type = program.arena.values[wir_id_index(UInt32(block.parameters[j]))].type_id;
+            if (a64_scalar_width(ref program, type) == 0) { break; }
+
+            let reg: A64Register = A64Register.None;
+            if (a64_scalar_float(ref program, type)) {
+                reg = a64_float_work_register(floats);
+                floats++;
+            } else {
+                reg = a64_work_register(integers);
+                integers++;
+            }
+
+            if (reg == A64Register.None) { break; }
+
+            assigned.append(reg);
+        }
+
+        // partial contracts complicate cycles between registers and homes.
+        // fall back as a block if its parameters do not fit the volatile banks.
+        if (assigned.length() == block.parameters.length()) {
+            for (j = 0; j < assigned.length(); j++) {
+                let index = a64_use_index(ref uses, block.parameters[j]);
+                let queue = uses.queues[index];
+                queue.incoming = assigned[j];
+                uses.queues[index] = queue;
+            }
+        }
+    }
+}
+
+func a64_edge_scratch_sizes(ref program: WirModule, order: Vector(WirBlockID), layouts: Vector(WirTypeLayout), ref uses: A64UseTable) -> Vector(Int) {
+    let sizes: Vector(Int) = [];
+    for (let i = 0; i < order.length(); i++) {
+        let block = program.arena.blocks[wir_id_index(UInt32(order[i]))];
+        if (block.instructions.length() != 0) {
+            let term = program.arena.instructions[wir_id_index(UInt32(block.instructions[block.instructions.length() - 1]))];
+            for (let j = 0; j < term.edges.length(); j++) {
+                let target = program.arena.blocks[wir_id_index(UInt32(term.edges[j].target))];
+                if (target.parameters.length() != 0 && a64_incoming_register(ref uses, target.parameters[0]) == A64Register.None) {
+                    for (let k = 0; k < target.parameters.length(); k++) {
+                        let type = program.arena.values[wir_id_index(UInt32(target.parameters[k]))].type_id;
+                        let bytes = a64_stack_value_size(ref program, type, layouts);
+                        if (bytes <= 0) { return [-1]; }
+                        if (k == sizes.length()) { sizes.append(0); }
+                        if (bytes > sizes[k]) { sizes[k] = bytes; }
+                    }
+                }
+            }
+        }
+    }
+
+    return sizes;
 }
 
 func a64_hfa_type(ref program: WirModule, type_id: WirTypeID, layouts: Vector(WirTypeLayout)) -> A64HFA {
@@ -360,11 +442,14 @@ func a64_outgoing_stack(ref program: WirModule, ref function: WirFunction, layou
 
 func a64_stack_error(message: String) -> A64StackLayout {
     let empty = a64_stack_index([], A64ValueRange(base=0, count=0));
-    return A64StackLayout(storage=empty, homes=empty, frame_size=0, result_pointer_offset=-1, message=message);
+    return A64StackLayout(storage=empty, homes=empty, frame_size=0, result_pointer_offset=-1, edge_scratch=[], message=message);
 }
 
 func a64_stack_layout(ref program: WirModule, ref function: WirFunction, layouts: Vector(WirTypeLayout)) -> A64StackLayout {
-    return a64_stack_layout_with_uses(ref program, ref function, layouts, a64_collect_uses(ref program, function.blocks));
+    let uses = a64_collect_uses(ref program, function.blocks);
+    a64_mark_edge_registers(ref program, function.blocks, ref uses);
+
+    return a64_stack_layout_with_uses(ref program, ref function, layouts, uses);
 }
 
 func a64_stack_layout_with_uses(ref program: WirModule, ref function: WirFunction, layouts: Vector(WirTypeLayout), uses: A64UseTable) -> A64StackLayout {
@@ -390,40 +475,46 @@ func a64_stack_layout_with_uses(ref program: WirModule, ref function: WirFunctio
         }
     }
 
+    let scratch: Vector(Int) = [];
+    let sizes = a64_edge_scratch_sizes(ref program, function.blocks, layouts, ref uses);
     let i = 0;
-    while (i < function.parameters.length()) {
+    for (; i < sizes.length(); i++) {
+        let offset = a64_reserve_stack(ref pool, sizes[i], 16);
+        if (offset < 0) { return a64_stack_error("AArch64 edge scratch area is too large"); }
+
+        scratch.append(offset);
+    }
+
+    for (i = 0; i < function.parameters.length(); i++) {
         let param = function.parameters[i];
         let type = program.arena.values[wir_id_index(UInt32(param))].type_id;
         let bytes = a64_stack_value_size(ref program, type, layouts);
         if (bytes == 0) { return a64_stack_error("AArch64 parameter home has an unsupported type"); }
+
         let offset = a64_reserve_stack(ref pool, bytes, a64_stack_value_alignment(type, layouts, bytes));
         if (offset < 0) { return a64_stack_error("AArch64 stack frame is too large"); }
 
         homes.append(A64StackSlot(value=param, offset=offset, size=bytes));
-        i++;
     }
 
     let position = 0;
-    i = 0;
-    while (i < function.blocks.length()) {
+    for (i = 0; i < function.blocks.length(); i++) {
         let block = program.arena.blocks[wir_id_index(UInt32(function.blocks[i]))];
         a64_begin_home_block(ref pool, block.instructions.length());
 
-        let param_index = 0;
-        while (param_index < block.parameters.length()) {
+        for (let param_index = 0; param_index < block.parameters.length(); param_index++) {
             let param = block.parameters[param_index];
             let type = program.arena.values[wir_id_index(UInt32(param))].type_id;
             let bytes = a64_stack_value_size(ref program, type, layouts);
             if (bytes == 0) { return a64_stack_error("AArch64 block parameter home has an unsupported type"); }
+
             let offset = a64_reserve_stack(ref pool, bytes, a64_stack_value_alignment(type, layouts, bytes));
             if (offset < 0) { return a64_stack_error("AArch64 stack frame is too large"); }
 
             homes.append(A64StackSlot(value=param, offset=offset, size=bytes));
-            param_index++;
         }
 
-        let j = 0;
-        while (j < block.instructions.length()) {
+        for (let j = 0; j < block.instructions.length(); j++) {
             a64_expire_homes(ref pool, j);
             let inst = program.arena.instructions[wir_id_index(UInt32(block.instructions[j]))];
             if (inst.opcode == WirOpcode.StackAlloc) {
@@ -462,8 +553,7 @@ func a64_stack_layout_with_uses(ref program: WirModule, ref function: WirFunctio
                 }
             }
 
-            let operand_index = 0;
-            while (operand_index < inst.operands.length()) {
+            for (let operand_index = 0; operand_index < inst.operands.length(); operand_index++) {
                 let operand = inst.operands[operand_index];
                 let value = program.arena.values[wir_id_index(UInt32(operand))];
                 if (value.kind == WirValueKind.Constant && !seen.lookup(UInt32(operand)) &&
@@ -476,19 +566,20 @@ func a64_stack_layout_with_uses(ref program: WirModule, ref function: WirFunctio
                     homes.append(A64StackSlot(value=operand, offset=offset, size=bytes));
                     seen.put(UInt32(operand), true);
                 }
-                operand_index++;
             }
+
             position++;
-            j++;
         }
+
         a64_expire_homes(ref pool, block.instructions.length());
-        i++;
     }
 
     if (pool.size > 2147483632) { return a64_stack_error("AArch64 stack frame is too large"); }
+
     let range = a64_function_value_range(ref program, function.blocks);
+
     return A64StackLayout(storage=a64_stack_index(storage, range), homes=a64_stack_index(homes, range),
-        frame_size=a64_align(pool.size, 16), result_pointer_offset=result_pointer_offset, message="");
+        frame_size=a64_align(pool.size, 16), result_pointer_offset=result_pointer_offset, edge_scratch=scratch, message="");
 }
 
 func a64_stack_address(ref output: A64CodeBuffer, destination: A64Register, offset: Int) -> Bool {
@@ -1823,60 +1914,165 @@ func a64_patch_branches(ref output: A64CodeBuffer, offsets: Vector(A64BlockOffse
     return true;
 }
 
-func a64_write_edge(ref program: WirModule, edge: WirEdge, homes: A64StackIndex, layouts: Vector(WirTypeLayout), ref values: A64ValueMap, ref output: A64CodeBuffer) -> Bool {
-// Block arguments are copied through homes, this also handles swaps on loop edges.
+struct A64EdgeCopy(destination: A64Register, source: A64Register, offset: Int, width: Int, floating: Bool)
+
+func a64_repair_edge(copies: Vector(A64EdgeCopy), ref output: A64CodeBuffer) -> Bool {
+// target homes already hold a snapshot; a cycle can reload one source to free its register
+    let remaining = copies.length();
+    while (remaining != 0) {
+        let progress = false;
+        let i = 0;
+        for (; i < copies.length(); i++) {
+            let move = copies[i];
+            if (move.destination == A64Register.None) {
+                continue;
+            }
+
+            let blocked = false;
+
+            for (let j = 0; j < copies.length(); j++) {
+                if (j != i && copies[j].destination != A64Register.None && copies[j].source == move.destination) {
+                    blocked = true;
+                    break;
+                }
+            }
+
+            if (!blocked || move.source == move.destination) {
+                let copied = true;
+                if (move.source == A64Register.None) {
+                    if (move.floating) {
+                        copied = a64_load_float_at(ref output, move.destination, A64Register.SP, move.offset, move.width == 64);
+                    } else {
+                        copied = a64_load_integer_at(ref output, move.destination, A64Register.SP, move.offset, move.width);
+                    }
+                } else if (move.source != move.destination) {
+                    if (move.floating) {
+                        copied = a64_float_move(ref output, move.destination, move.source, move.width == 64);
+                    } else {
+                        copied = a64_mov_register(ref output, move.destination, move.source, move.width == 64);
+                    }
+                }
+
+                if (!copied) { return false; }
+
+                move.destination = A64Register.None;
+                copies[i] = move;
+                remaining--;
+                progress = true;
+            }
+        }
+
+        if (!progress) {
+            for (i = 0; i < copies.length(); i++) {
+                if (copies[i].destination != A64Register.None) {
+                    let move = copies[i];
+                    move.source = A64Register.None;
+                    copies[i] = move;
+                    break;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+func a64_stage_edge_arg(ref program: WirModule, arg: WirValueID, offset: Int, stack: A64StackLayout, layouts: Vector(WirTypeLayout), ref values: A64ValueMap, ref output: A64CodeBuffer) -> Bool {
+    let type = program.arena.values[wir_id_index(UInt32(arg))].type_id;
+    let width = a64_scalar_width(ref program, type);
+    if (width != 0) {
+        // homes hold normalized scalars, narrow signed integers need all 32 bits.
+        let source = a64_materialize_address(ref program, arg, stack.storage, stack.homes, ref values, ref output);
+        if (source == A64Register.None) { return false; }
+        if (a64_scalar_float(ref program, type)) {
+            return a64_store_float_at(ref output, source, A64Register.SP, offset, width == 64);
+        }
+
+        return a64_store_integer_at(ref output, source, A64Register.SP, offset, width);
+    }
+
+    if (a64_aggregate_type(ref program, type) &&
+        !a64_zero_memory(ref output, A64Register.SP, offset, a64_stack_value_size(ref program, type, layouts))) {
+        return false;
+    }
+
+    return a64_store_value_at(ref program, arg, A64Register.SP, offset, stack.storage, stack.homes, layouts, ref values, ref output);
+}
+
+func a64_spill_edge_liveouts(ref program: WirModule, homes: A64StackIndex, ref values: A64ValueMap, ref output: A64CodeBuffer) -> Bool {
+// edge-only operands already get snapshots, preserve homes for uses beyond this terminator
+    for (let i = 0; i < values.bindings.length(); i++) {
+        let binding = values.bindings[i];
+        if (binding.value != NO_WIR_VALUE &&
+            (a64_next_use(ref values.uses, binding.value, values.position) != A64_NO_NEXT_USE ||
+             a64_use_precedes_definition(ref values.uses, binding.value, values.position))) {
+            if (!a64_spill_binding(ref program, homes, ref values, ref output, i)) { return false; }
+        }
+    }
+
+    return true;
+}
+
+func a64_write_edge(ref program: WirModule, edge: WirEdge, stack: A64StackLayout, layouts: Vector(WirTypeLayout), ref values: A64ValueMap, ref output: A64CodeBuffer) -> Bool {
     let block_index: Int = wir_id_index(UInt32(edge.target));
     if (block_index < 0 || block_index >= program.arena.blocks.length()) { return false; }
 
     let target: WirBlock = program.arena.blocks[block_index];
     if (target.parameters.length() != edge.arguments.length()) { return false; }
+    if (target.parameters.length() == 0) { return true; }
+
+    // copying edge registers changes their contents. Commit live-outs before
+    // that happens, both branch arms will then start from the same homes.
+    if (!a64_spill_edge_liveouts(ref program, stack.homes, ref values, ref output)) { return false; }
+
+    let registers = a64_incoming_register(ref values.uses, target.parameters[0]) != A64Register.None;
+    if (!registers && edge.arguments.length() > stack.edge_scratch.length()) { return false; }
 
     let i: Int = 0;
-    while (i < edge.arguments.length()) {
-        let argument: WirValueID = edge.arguments[i];
-        let parameter: WirValueID = target.parameters[i];
-        let parameter_type: WirTypeID = program.arena.values[wir_id_index(UInt32(parameter))].type_id;
-        if (a64_aggregate_type(ref program, parameter_type)) {
-            let source: A64StackSlot = a64_find_stack_slot(homes, argument);
-            let destination: A64StackSlot = a64_find_stack_slot(homes, parameter);
-            let layout: WirTypeLayout = layouts[wir_id_index(UInt32(parameter_type))];
-            let temporary: A64Register = a64_alloc_register(ref program, homes, ref values, ref output, false);
-            if (source.value == NO_WIR_VALUE || destination.value == NO_WIR_VALUE ||
-                !layout.valid || temporary == A64Register.None ||
-                !a64_zero_memory(ref output, A64Register.SP, destination.offset, destination.size) ||
-                !a64_copy_memory(
-                    ref output,
-                    A64Register.SP,
-                    destination.offset,
-                    A64Register.SP,
-                    source.offset,
-                    Int(layout.size),
-                    temporary
-                )) {
-                return false;
-            }
-
-            i++;
-            continue;
+    for (; i < edge.arguments.length(); i++) {
+        let offset = 0;
+        if registers {
+            let home = a64_find_stack_slot(stack.homes, target.parameters[i]);
+            if (home.value == NO_WIR_VALUE) { return false; }
+            offset = home.offset;
+        } else {
+            offset = stack.edge_scratch[i];
         }
 
-        let width: Int = a64_integer_width(ref program, parameter_type);
-        if (width == 128) {
-            let pair: A64RegisterPair = a64_materialize_pair(ref program, argument, homes, ref values, ref output);
-            if (!a64_save_pair(ref values, ref output, homes, parameter, pair)) {
-                return false;
-            }
+        if (!a64_stage_edge_arg(ref program, edge.arguments[i], offset, stack, layouts, ref values, ref output)) { return false; }
+    }
 
-            i++;
-            continue;
+    if registers {
+        // forward target parameter homes cannot alias their sources, each
+        // source dominates this edge and has a different fixed home.
+        let copies: Vector(A64EdgeCopy) = [];
+
+        for (i = 0; i < target.parameters.length(); i++) {
+            let param = target.parameters[i];
+            let type = program.arena.values[wir_id_index(UInt32(param))].type_id;
+            copies.append(A64EdgeCopy(destination=a64_incoming_register(ref values.uses, param),
+                source=a64_mapped_register(ref values, edge.arguments[i]), offset=a64_find_stack_slot(stack.homes, param).offset,
+                width=a64_scalar_width(ref program, type), floating=a64_scalar_float(ref program, type)));
         }
 
-        width = a64_scalar_width(ref program, parameter_type);
-        let source: A64Register = a64_materialize(ref program, argument, homes, ref values, ref output);
-        if (source == A64Register.None || width == 0 || !a64_save_home(ref values, ref output, homes, parameter, source, width)) {
+        let repaired = a64_repair_edge(copies, ref output);
+        // repair has overwritten source registers, their old bindings cannot
+        // be spilled by the terminator cleanup. Live-outs were saved above.
+        a64_clear_bindings(ref values);
+
+        return repaired;
+    }
+
+    // all sources are staged before any target is overwritten, including
+    // aggregate and Int128 swaps on a self-edge.
+    a64_clear_bindings(ref values);
+
+    for (i = 0; i < target.parameters.length(); i++) {
+        let home = a64_find_stack_slot(stack.homes, target.parameters[i]);
+        if (home.value == NO_WIR_VALUE || !a64_copy_memory(ref output, A64Register.SP, home.offset,
+            A64Register.SP, stack.edge_scratch[i], home.size, A64Register.X9)) {
             return false;
         }
-        i++;
     }
 
     return true;
@@ -1896,8 +2092,11 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
     if (function.blocks.length() == 0 || function.entry != function.blocks[0]) {
         return a64_lowering_error("AArch64 lowering requires a valid entry block");
     }
+
     let output: A64CodeBuffer = a64_new_code_buffer();
     let values: A64ValueMap = a64_new_value_map(ref program, function.blocks);
+
+    a64_mark_edge_registers(ref program, function.blocks, ref values.uses);
     let offsets: Vector(A64BlockOffset) = [];
     let fixups: Vector(A64BranchFixup) = [];
     let layouts: Vector(WirTypeLayout) = wir_type_layouts(program);
@@ -1906,20 +2105,19 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
 
     let has_call: Bool = false;
     let i: Int = 0;
-
     while (i < function.blocks.length()) {
         let scan_block: WirBlock = program.arena.blocks[wir_id_index(UInt32(function.blocks[i]))];
-        let j: Int = 0;
-        while (j < scan_block.instructions.length()) {
+        for (let j: Int = 0; j < scan_block.instructions.length(); j++) {
             let scan: WirInstruction = program.arena.instructions[wir_id_index(UInt32(scan_block.instructions[j]))];
             if (scan.opcode == WirOpcode.Call || scan.opcode == WirOpcode.Retain || scan.opcode == WirOpcode.Release ||
                 scan.opcode == WirOpcode.NullCheck || scan.opcode == WirOpcode.BoundsCheck) {
                 has_call = true;
             }
-            j++;
         }
+
         i++;
     }
+
     let has_frame: Bool = has_call || stack.frame_size != 0;
     if (has_frame && !a64_enter_sized_frame(ref output, stack.frame_size)) {
         return a64_lowering_error("cannot encode the AArch64 stack frame");
@@ -1930,8 +2128,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
     }
 
     let incoming_state: A64ArgumentState = A64ArgumentState(integer=0, floating=0, stack=0);
-    i = 0;
-    while (i < function.parameters.length()) {
+    for (i = 0; i < function.parameters.length(); i++) {
         let parameter: WirValueID = function.parameters[i];
         let value: WirValue = program.arena.values[wir_id_index(UInt32(parameter))];
         let location: A64ArgumentLocation = a64_argument_location(ref program, value.type_id, layouts, ref incoming_state);
@@ -1990,7 +2187,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                 }
             }
 
-            i++;
             continue;
         }
 
@@ -2007,11 +2203,11 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                 pair.high = a64_argument_register(location.first + 1, false);
                 loaded = pair.low != A64Register.None && pair.high != A64Register.None;
             }
+
             if (!loaded || !a64_save_pair(ref values, ref output, stack.homes, parameter, pair)) {
                 return a64_lowering_error("cannot save an AArch64 128-bit argument pair");
             }
 
-            i++;
             continue;
         }
 
@@ -2020,7 +2216,9 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
         if (width == 0) {
             return a64_lowering_error("AArch64 scalar parameter has no register width");
         }
+
         let incoming: A64Register = A64Register.None;
+
         if (location.on_stack) {
             incoming = a64_alloc_register(ref program, stack.homes, ref values, ref output, floating);
             let incoming_offset: Int = stack.frame_size + 16 + location.offset;
@@ -2036,14 +2234,13 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
         } else {
             incoming = a64_argument_register(location.first, floating);
         }
+
         if (incoming == A64Register.None || !a64_save_home(ref values, ref output, stack.homes, parameter, incoming, width)) {
             return a64_lowering_error("cannot save an AArch64 argument register");
         }
-        i++;
     }
 
-    i = 0;
-    while (i < stack.homes.slots.length()) {
+    for (i = 0; i < stack.homes.slots.length(); i++) {
         let home: A64StackSlot = stack.homes.slots[i];
         let value: WirValue = program.arena.values[wir_id_index(UInt32(home.value))];
         if (value.kind == WirValueKind.Constant && a64_aggregate_type(ref program, value.type_id) &&
@@ -2060,16 +2257,14 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
             )) {
             return a64_lowering_error("cannot initialize an AArch64 aggregate constant");
         }
-        i++;
     }
 
     let predecessors: Dict(UInt32, Int) = a64_predecessor_counts(ref program, function.blocks);
     let carry: Bool = false;
-    i = 0;
-    while (i < function.blocks.length()) {
+    for (i = 0; i < function.blocks.length(); i++) {
         if (i != 0 && !carry) {
-            // joins, back edges and reordered blocks still enter through homes.
-            // Only a straight edge has the same register state at both ends.
+            // discard the predecessor's allocator state; a join can bind only
+            // the entry registers established by every incoming edge.
             a64_clear_bindings(ref values);
         }
 
@@ -2077,10 +2272,15 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
 
         let block_id: WirBlockID = function.blocks[i];
         let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(block_id))];
-        offsets.append(A64BlockOffset(block=block_id, offset=output.bytes.length()));
+        for (let param = 0; param < block.parameters.length(); param++) {
+            let reg = a64_incoming_register(ref values.uses, block.parameters[param]);
+            if (reg != A64Register.None && !a64_bind_value(ref values, block.parameters[param], reg, false)) {
+                return a64_lowering_error("cannot bind the AArch64 block entry registers");
+            }
+        }
 
-        let instruction_index: Int = 0;
-        while (instruction_index < block.instructions.length()) {
+        offsets.append(A64BlockOffset(block=block_id, offset=output.bytes.length()));
+        for (let instruction_index: Int = 0; instruction_index < block.instructions.length(); instruction_index++) {
             let instruction: WirInstruction = program.arena.instructions[wir_id_index(UInt32(block.instructions[instruction_index]))];
             if (a64_instruction_uses_wide_int(ref program, instruction) &&
                 (a64_is_integer_division(instruction.opcode) || instruction.opcode == WirOpcode.ShiftLeft ||
@@ -2177,8 +2377,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                     stride = Int(element_layout.size);
                 }
 
-                let element_index: Int = 0;
-                while (element_index < instruction.operands.length()) {
+                for (let element_index: Int = 0; element_index < instruction.operands.length(); element_index++) {
                     let offset: Int = element_index * stride;
                     if (type.kind == WirTypeKind.Struct) {
                         offset = Int(layout.field_offsets[element_index]);
@@ -2196,7 +2395,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                     )) {
                         return a64_lowering_error("cannot initialize an AArch64 aggregate member");
                     }
-                    element_index++;
                 }
             } else if (instruction.opcode == WirOpcode.Field || instruction.opcode == WirOpcode.Index) {
                 if (instruction.operands.length() != 2 || instruction.result == NO_WIR_VALUE) {
@@ -3077,8 +3275,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                 }
 
                 let argument_state: A64ArgumentState = A64ArgumentState(integer=0, floating=0, stack=0);
-                let argument_index: Int = 1;
-                while (argument_index < instruction.operands.length()) {
+                for (let argument_index: Int = 1; argument_index < instruction.operands.length(); argument_index++) {
                     let argument: WirValueID = instruction.operands[argument_index];
                     let argument_type: WirTypeID = program.arena.values[wir_id_index(UInt32(argument))].type_id;
                     let width: Int = a64_integer_width(ref program, argument_type);
@@ -3138,7 +3335,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                             }
                         }
 
-                        argument_index++;
                         continue;
                     }
 
@@ -3159,7 +3355,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                             return a64_lowering_error("cannot assign an AArch64 128-bit call argument");
                         }
 
-                        argument_index++;
                         continue;
                     }
 
@@ -3191,7 +3386,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                     if (!assigned) {
                         return a64_lowering_error("cannot assign an AArch64 call argument");
                     }
-                    argument_index++;
                 }
 
                 let called: Bool = false;
@@ -3230,7 +3424,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                     }
 
                     a64_finish_instruction(ref values, instruction);
-                    instruction_index++;
                     continue;
                 }
 
@@ -3247,7 +3440,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                     }
 
                     a64_finish_instruction(ref values, instruction);
-                    instruction_index++;
                     continue;
                 }
 
@@ -3266,7 +3458,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                 a64_trap(ref output);
             } else if (instruction.opcode == WirOpcode.Jump) {
                 if (instruction.operands.length() != 0 || instruction.edges.length() != 1 ||
-                    !a64_write_edge(ref program, instruction.edges[0], stack.homes, layouts, ref values, ref output)) {
+                    !a64_write_edge(ref program, instruction.edges[0], stack, layouts, ref values, ref output)) {
                     return a64_lowering_error("cannot lower AArch64 jump arguments");
                 }
                 if (!carry && !a64_flush_registers(ref program, stack.homes, ref values, ref output)) {
@@ -3295,7 +3487,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                     return a64_lowering_error("cannot encode AArch64 conditional branch");
                 }
 
-                if (!a64_write_edge(ref program, instruction.edges[0], stack.homes, layouts, ref values, ref output)) {
+                if (!a64_write_edge(ref program, instruction.edges[0], stack, layouts, ref values, ref output)) {
                     return a64_lowering_error("cannot lower the true AArch64 branch arguments");
                 }
                 if (!a64_flush_registers(ref program, stack.homes, ref values, ref output)) {
@@ -3310,7 +3502,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
                 }
 
                 a64_clear_bindings(ref values);
-                if (!a64_write_edge(ref program, instruction.edges[1], stack.homes, layouts, ref values, ref output)) {
+                if (!a64_write_edge(ref program, instruction.edges[1], stack, layouts, ref values, ref output)) {
                     return a64_lowering_error("cannot lower the false AArch64 branch arguments");
                 }
                 if (!a64_flush_registers(ref program, stack.homes, ref values, ref output)) {
@@ -3403,6 +3595,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
             } else {
                 return a64_lowering_error("WIR opcode " + Int(instruction.opcode) + " is not covered by initial AArch64 lowering");
             }
+
             // next-use positions describe emission order. Save
             // a late definition before dead-register cleanup discards it.
             if (instruction.result != NO_WIR_VALUE &&
@@ -3415,9 +3608,7 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
             }
 
             a64_finish_instruction(ref values, instruction);
-            instruction_index++;
         }
-        i++;
     }
 
     if (!a64_patch_branches(ref output, offsets, fixups)) {
