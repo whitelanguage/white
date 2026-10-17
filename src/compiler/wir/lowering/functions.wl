@@ -63,13 +63,9 @@ func wir_check_fallible_call(ref source: Compiler, call: CallNode, return_type: 
 }
 
 func wir_find_binding(ref state: WirFunctionLowering, name: String) -> WirBinding? {
-    let i: Int = state.bindings.length() - 1;
-    while (i >= 0) {
-        if (state.bindings[i].name == name) {
-            return state.bindings[i];
-        }
-        i--;
-    }
+    let index = wir_local_index(ref state, name);
+    if (index >= 0) { return state.bindings[index]; }
+
     throw Error.InvalidData;
 }
 
@@ -1016,21 +1012,26 @@ func wir_lower_catch(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
                 pending_type = get_inner_fallible_type(ref source, pending_type);
             }
         }
+
         let pending_wir: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, pending_type);
         if (pending_wir == NO_WIR_TYPE) { return; }
+
         let pending_address: WirValueID = wir_stack_alloc(ref program, state.entry, pending_wir, pending.name_tok.value + ".addr", no_wir_location());
         wir_store(ref program, state.block, wir_const_zero(ref program, pending_wir), pending_address, no_wir_location());
         state.bindings.append(WirBinding(name=pending.name_tok.value, source_type=pending_type, address=pending_address, is_const=pending.is_const, owns_value=wir_value_needs_drop(ref source, pending_type), pending_init=true));
     }
+
     let parent_binding_count: Int = state.bindings.length();
     let parent_owned: Vector(WirOwnedValue) = wir_copy_owned(state.owned_values);
     let error_type: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, TYPE_ANY_ERROR);
     if (error_type == NO_WIR_TYPE) {
         return;
     }
+
     let error_address: WirValueID = wir_stack_alloc(ref program, state.entry, error_type, node.err_name.value + ".addr", no_wir_location());
     let failure: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "catch."), []);
     let merge: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "catch.end."), []);
+
     state.error_targets.append(WirErrorTarget(block=failure, address=error_address, binding_count=parent_binding_count, owned_count=state.owned_values.length()));
 
     wir_lower_stmt(ref state, ref types, ref source, ref program, node.stmt);
@@ -1038,6 +1039,7 @@ func wir_lower_catch(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
     let normal_terminated: Bool = state.terminated;
     let normal_bindings: Vector(WirBinding) = wir_copy_bindings(state.bindings);
     let normal_owned: Vector(WirOwnedValue) = wir_copy_owned(state.owned_values);
+
     wir_pop_error_target(ref state);
     if (!normal_terminated) {
         wir_append(ref program, normal_end, WirOpcode.Jump, program.void_type, [], [wir_edge(merge, [])], no_wir_location());
@@ -1052,6 +1054,7 @@ func wir_lower_catch(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
     let catch_end: WirBlockID = state.block;
     let catch_terminated: Bool = state.terminated;
     let catch_owned: Vector(WirOwnedValue) = wir_copy_owned(state.owned_values);
+
     if (!catch_terminated) {
         wir_append(ref program, catch_end, WirOpcode.Jump, program.void_type, [], [wir_edge(merge, [])], no_wir_location());
     }
@@ -1060,10 +1063,13 @@ func wir_lower_catch(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
         state.terminated = true;
         return;
     }
+
     state.block = merge;
     state.terminated = false;
     if (!normal_terminated) {
         state.bindings = normal_bindings;
+        state.binding_indices = null;
+        state.indexed_bindings = 0;
         state.owned_values = normal_owned;
     } else {
         wir_restore_bindings(ref state, parent_binding_count);
@@ -1073,12 +1079,13 @@ func wir_lower_catch(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
 
 func wir_restore_bindings(ref state: WirFunctionLowering, length: Int) -> Void {
     let bindings: Vector(WirBinding) = [];
-    let i: Int = 0;
-    while (i < length && i < state.bindings.length()) {
+    for (let i: Int = 0; i < length && i < state.bindings.length(); i++) {
         bindings.append(state.bindings[i]);
-        i++;
     }
+
     state.bindings = bindings;
+    state.binding_indices = null;
+    state.indexed_bindings = 0;
 }
 
 func wir_numeric_opcode(source_type: Int, token: Int) -> WirOpcode {

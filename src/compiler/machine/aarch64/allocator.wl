@@ -87,45 +87,64 @@ func a64_sparse_add(ref sparse: Vector(WirValueID), seen: Dict(UInt32, Int), ran
 func a64_sparse_values(ref program: WirModule, order: Vector(WirBlockID), range: A64ValueRange) -> Vector(WirValueID) {
     let sparse: Vector(WirValueID) = [];
     let seen: Dict(UInt32, Int) = Dict();
+    let pending: Vector(WirValueID) = [];
 
     if (order.length() == 0) { return sparse; }
 
     let function_id: WirFuncID = program.arena.blocks[wir_id_index(UInt32(order[0]))].function;
     let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
     let i: Int = 0;
-
     while (i < function.parameters.length()) {
         a64_sparse_add(ref sparse, seen, range, function.parameters[i]);
         i++;
     }
 
-    let block_index: Int = 0;
-    while (block_index < order.length()) {
+    for (let block_index: Int = 0; block_index < order.length(); block_index++) {
         let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(order[block_index]))];
         i = 0;
-
         while (i < block.instructions.length()) {
             let instruction: WirInstruction = program.arena.instructions[wir_id_index(UInt32(block.instructions[i]))];
             let operand_index: Int = 0;
-
             while (operand_index < instruction.operands.length()) {
                 a64_sparse_add(ref sparse, seen, range, instruction.operands[operand_index]);
+                pending.append(instruction.operands[operand_index]);
                 operand_index++;
             }
 
-            let edge_index: Int = 0;
-            while (edge_index < instruction.edges.length()) {
+            for (let edge_index: Int = 0; edge_index < instruction.edges.length(); edge_index++) {
                 let argument_index: Int = 0;
-
                 while (argument_index < instruction.edges[edge_index].arguments.length()) {
                     a64_sparse_add(ref sparse, seen, range, instruction.edges[edge_index].arguments[argument_index]);
+                    pending.append(instruction.edges[edge_index].arguments[argument_index]);
                     argument_index++;
                 }
-                edge_index++;
             }
+
             i++;
         }
-        block_index++;
+    }
+
+    // aggregate initializers can load children that never occur as instruction operands.
+    let walked: Dict(UInt32, Bool) = Dict();
+    i = 0;
+    while (i < pending.length()) {
+        let value_id = pending[i];
+        i++;
+        let value_index = wir_id_index(UInt32(value_id));
+        if (value_index < 0 || value_index >= program.arena.values.length()) { continue; }
+        let value: WirValue = program.arena.values[value_index];
+        if (value.kind != WirValueKind.Constant || walked.lookup(UInt32(value_id))) { continue; }
+        walked.put(UInt32(value_id), true);
+        let constant: WirConstant = program.arena.constants[wir_id_index(value.owner)];
+        if (constant.kind == WirConstKind.Address) {
+            a64_sparse_add(ref sparse, seen, range, constant.target);
+            pending.append(constant.target);
+        } else if (constant.kind == WirConstKind.Aggregate) {
+            for (let child = 0; child < constant.elements.length(); child++) {
+                a64_sparse_add(ref sparse, seen, range, constant.elements[child]);
+                pending.append(constant.elements[child]);
+            }
+        }
     }
 
     return sparse;
@@ -358,34 +377,31 @@ func a64_float_work_register(index: Int) -> A64Register {
 }
 
 func a64_new_value_map(ref program: WirModule, order: Vector(WirBlockID)) -> A64ValueMap {
+// use the operand table's local slots, unrelated functions need no register entries here
+    let uses: A64UseTable = a64_collect_uses(ref program, order);
     let registers: Vector(A64Register) = [];
     let wide_high: Vector(A64Register) = [];
     let bindings: Vector(A64RegisterBinding) = [];
     let i: Int = 0;
-
-    while (i < program.arena.values.length()) {
+    while (i < uses.queues.length()) {
         registers.append(A64Register.None);
         wide_high.append(A64Register.None);
         i++;
     }
 
-    i = 0;
-    while (i < 7) {
+    for (i = 0; i < 7; i++) {
         bindings.append(A64RegisterBinding(register=a64_work_register(i), value=NO_WIR_VALUE, held=false, dirty=false, wide=false));
-        i++;
     }
 
-    i = 0;
-    while (i < 7) {
+    for (i = 0; i < 7; i++) {
         bindings.append(A64RegisterBinding(register=a64_float_work_register(i), value=NO_WIR_VALUE, held=false, dirty=false, wide=false));
-        i++;
     }
 
     return A64ValueMap(
         registers=registers,
         wide_high=wide_high,
         bindings=bindings,
-        uses=a64_collect_uses(ref program, order),
+        uses=uses,
         position=0,
         next_register=0,
         next_float_register=0
@@ -408,7 +424,7 @@ func a64_release_binding(ref values: A64ValueMap, index: Int) -> Void {
 
     let binding: A64RegisterBinding = values.bindings[index];
     if (binding.value != NO_WIR_VALUE) {
-        let value_index: Int = wir_id_index(UInt32(binding.value));
+        let value_index: Int = a64_use_index(ref values.uses, binding.value);
 
         if (value_index >= 0 && value_index < values.registers.length()) {
             if (binding.wide) {
@@ -426,6 +442,7 @@ func a64_release_binding(ref values: A64ValueMap, index: Int) -> Void {
                 if (high_index >= 0) {
                     values.bindings[high_index] = A64RegisterBinding(register=high, value=NO_WIR_VALUE, held=false, dirty=false, wide=false);
                 }
+
                 return;
             }
 
@@ -527,7 +544,7 @@ func a64_claim_register(ref values: A64ValueMap, index: Int) -> A64Register {
 }
 
 func a64_bind_value(ref values: A64ValueMap, value_id: WirValueID, register: A64Register, dirty: Bool) -> Bool {
-    let index: Int = wir_id_index(UInt32(value_id));
+    let index: Int = a64_use_index(ref values.uses, value_id);
     if (index < 0 || index >= values.registers.length()) { return false; }
 
     let binding_index: Int = a64_binding_index(ref values, register);
@@ -550,7 +567,7 @@ func a64_bind_value(ref values: A64ValueMap, value_id: WirValueID, register: A64
 }
 
 func a64_mapped_register(ref values: A64ValueMap, value_id: WirValueID) -> A64Register {
-    let index: Int = wir_id_index(UInt32(value_id));
+    let index: Int = a64_use_index(ref values.uses, value_id);
     if (index < 0 || index >= values.registers.length()) { return A64Register.None; }
 
     return values.registers[index];
@@ -563,7 +580,7 @@ func a64_bind_register_pair(
     high: A64Register,
     dirty: Bool
 ) -> Bool {
-    let value_index: Int = wir_id_index(UInt32(value_id));
+    let value_index: Int = a64_use_index(ref values.uses, value_id);
     let low_index: Int = a64_binding_index(ref values, low);
     let high_index: Int = a64_binding_index(ref values, high);
     if (value_index < 0 || value_index >= values.registers.length() ||
@@ -582,7 +599,7 @@ func a64_bind_register_pair(
 }
 
 func a64_mapped_register_pair(ref values: A64ValueMap, value_id: WirValueID) -> A64RegisterPair {
-    let index: Int = wir_id_index(UInt32(value_id));
+    let index: Int = a64_use_index(ref values.uses, value_id);
     if (index < 0 || index >= values.registers.length() ||
         values.registers[index] == A64Register.None || values.wide_high[index] == A64Register.None) {
         return A64RegisterPair(low=A64Register.None, high=A64Register.None);

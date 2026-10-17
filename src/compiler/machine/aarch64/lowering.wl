@@ -1889,25 +1889,23 @@ func a64_emit_atomic_rmw(
     return a64_conditional_branch(ref output, retry - branch, A64Condition.NotEqual);
 }
 
-func a64_block_offset(offsets: Vector(A64BlockOffset), block: WirBlockID) -> Int {
+func a64_patch_branches(ref output: A64CodeBuffer, offsets: Vector(A64BlockOffset), fixups: Vector(A64BranchFixup)) -> Bool {
+// one offset index serves every branch, zero is a valid code offset
+    let targets: Dict(UInt32, Int) = Dict();
     let i: Int = 0;
     while (i < offsets.length()) {
-        if (offsets[i].block == block) { return offsets[i].offset; }
+        targets.put(UInt32(offsets[i].block), offsets[i].offset + 1);
         i++;
     }
 
-    return -1;
-}
-
-func a64_patch_branches(ref output: A64CodeBuffer, offsets: Vector(A64BlockOffset), fixups: Vector(A64BranchFixup)) -> Bool {
-    let i: Int = 0;
-
+    i = 0;
     while (i < fixups.length()) {
         let fixup: A64BranchFixup = fixups[i];
-        let target: Int = a64_block_offset(offsets, fixup.target);
+        let target: Int = targets.lookup(UInt32(fixup.target)) - 1;
         if (target < 0 || !a64_patch_branch(ref output, fixup.offset, target, fixup.condition, fixup.conditional)) {
             return false;
         }
+
         i++;
     }
 
@@ -2079,6 +2077,10 @@ func a64_write_edge(ref program: WirModule, edge: WirEdge, stack: A64StackLayout
 }
 
 func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64LoweringResult {
+    return a64_lower_function_with_layouts(ref program, function_id, wir_type_layouts(program));
+}
+
+func a64_lower_function_with_layouts(ref program: WirModule, function_id: WirFuncID, layouts: Vector(WirTypeLayout)) -> A64LoweringResult {
     if (program.target != "aarch64-unknown-linux-gnu" || program.pointer_bits != 64) {
         return a64_lowering_error("the AArch64 backend does not support this target");
     }
@@ -2099,7 +2101,6 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
     a64_mark_edge_registers(ref program, function.blocks, ref values.uses);
     let offsets: Vector(A64BlockOffset) = [];
     let fixups: Vector(A64BranchFixup) = [];
-    let layouts: Vector(WirTypeLayout) = wir_type_layouts(program);
     let stack: A64StackLayout = a64_stack_layout_with_uses(ref program, ref function, layouts, values.uses);
     if (stack.message.length() != 0) { return a64_lowering_error(stack.message); }
 
@@ -3619,6 +3620,8 @@ func a64_lower_function(ref program: WirModule, function_id: WirFuncID) -> A64Lo
 }
 
 func a64_lower_module(ref program: WirModule) -> A64ModuleResult {
+// lowering never adds types; all functions can share this layout table
+    let layouts: Vector(WirTypeLayout) = wir_type_layouts(program);
     if (program.target != "aarch64-unknown-linux-gnu" || program.pointer_bits != 64) {
         return a64_module_error("the AArch64 machine backend does not support this target");
     }
@@ -3627,49 +3630,42 @@ func a64_lower_module(ref program: WirModule) -> A64ModuleResult {
     let symbols: Vector(A64Symbol) = [];
     let relocations: Vector(A64Relocation) = [];
     let i: Int = 0;
-
     while (i < program.arena.functions.length()) {
         let function: WirFunction = program.arena.functions[i];
         if (function.blocks.length() != 0) {
             let offset: Int = text.length();
-            let lowered: A64LoweringResult = a64_lower_function(ref program, WirFuncID(UInt32(i + 1)));
+            let lowered: A64LoweringResult = a64_lower_function_with_layouts(ref program, WirFuncID(UInt32(i + 1)), layouts);
             if (lowered.errors.length() != 0) {
                 return a64_module_error("in function '" + function.name + "': " + lowered.errors[0]);
             }
 
-            let byte_index: Int = 0;
-            while (byte_index < lowered.bytes.length()) {
+            for (let byte_index: Int = 0; byte_index < lowered.bytes.length(); byte_index++) {
                 text.append(lowered.bytes[byte_index]);
-                byte_index++;
             }
-            let relocation_index: Int = 0;
-            while (relocation_index < lowered.relocations.length()) {
+            for (let relocation_index: Int = 0; relocation_index < lowered.relocations.length(); relocation_index++) {
                 let relocation: A64Relocation = lowered.relocations[relocation_index];
                 relocation.offset += UInt32(offset);
                 relocations.append(relocation);
-                relocation_index++;
             }
             symbols.append(A64Symbol(name=function.name, section=".text", offset=UInt32(offset), external=function.linkage == WirLinkage.Exported, hidden=function.linkage != WirLinkage.Exported));
         } else if (function.linkage == WirLinkage.External) {
             symbols.append(A64Symbol(name=function.name, section="", offset=0U, external=true, hidden=false));
         }
+
         i++;
     }
 
-    let data: MachineDataResult = machine_emit_globals(ref program, wir_type_layouts(program), ".data.rel.ro", true);
+    let data: MachineDataResult = machine_emit_globals(ref program, layouts, ".data.rel.ro", true);
     if (data.message.length() != 0) { return a64_module_error(data.message); }
 
-    i = 0;
-    while (i < data.symbols.length()) {
+    for (i = 0; i < data.symbols.length(); i++) {
         let symbol: MachineSymbol = data.symbols[i];
         symbols.append(A64Symbol(name=symbol.name, section=symbol.section, offset=symbol.offset, external=symbol.external, hidden=symbol.hidden));
-        i++;
     }
-    i = 0;
-    while (i < data.relocations.length()) {
+
+    for (i = 0; i < data.relocations.length(); i++) {
         let relocation: MachineDataRelocation = data.relocations[i];
         relocations.append(A64Relocation(section=relocation.section, offset=relocation.offset, kind=A64RelocationKind.Abs64, symbol=relocation.symbol, addend=relocation.addend));
-        i++;
     }
 
     if (symbols.length() == 0) {
@@ -3677,11 +3673,9 @@ func a64_lower_module(ref program: WirModule) -> A64ModuleResult {
     }
 
     let sections: Vector(A64Section) = [A64Section(name=".text", bytes=text, alignment=4, executable=true, writable=false)];
-    i = 0;
-    while (i < data.sections.length()) {
+    for (i = 0; i < data.sections.length(); i++) {
         let section: MachineSection = data.sections[i];
         sections.append(A64Section(name=section.name, bytes=section.bytes, alignment=section.alignment, executable=section.executable, writable=section.writable));
-        i++;
     }
 
     return A64ModuleResult(
