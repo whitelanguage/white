@@ -161,7 +161,8 @@ func check_fallible_cast() -> Bool {
     let error_type: Int = 150;
     let error_fields: Vector(Struct) = [FieldInfo(name="Overflow", type=error_type, llvm_type="i32", offset=8)];
     let error_info: StructInfo = StructInfo(name="Error", type_id=error_type, fields=error_fields, compiler_link_name="Error", is_enum=true, is_error=true);
-    source.struct_id_map.put("" + error_type, error_info);
+
+    source.struct_id_map.put(error_type, error_info);
     source.error_types.append(error_info);
 
     let pos: Position = cast_position();
@@ -175,17 +176,21 @@ func check_fallible_cast() -> Bool {
     let info: FuncInfo = FuncInfo(name="fallible_byte", base_name="fallible_byte", ret_type=return_type, arg_types=args, arg_names=["value"], is_varargs=false, abi_name="");
     let program: WirModule = new_wir_module("x86_64-pc-windows-msvc", 64);
     let types: WirTypeMap = new_wir_type_map();
+
     wir_lower_function_body(ref types, ref source, ref program, info, body);
     if (types.errors.length() != 0) { return false; }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) { return false; }
 
     let text: String = print_wir(program)?;
     catch(err) { return false; }
+
     if (!cast_contains(text, "^cast.fail.") || !cast_contains(text, "^cast.end.") || cast_contains(text, "trap")) { return false; }
 
     let emitted: WirLLVMResult = emit_wir_llvm(program)?;
     catch(err) { return false; }
+
     return emitted.errors.length() == 0 && !cast_contains(emitted.text, "llvm.trap");
 }
 
@@ -232,8 +237,9 @@ func check_erased_struct_casts() -> Bool {
     let source: Compiler = Compiler(ptr_base_map=Dict(), array_info_map=Dict(), vector_base_map=Dict(), fallible_base_map=Dict(), func_ret_map=Dict(), method_ret_map=Dict(), struct_id_map=Dict(), named_type_ids=Dict(), func_table=Dict(), compiler_link=Dict());
     let record_type: Int = 180;
     let fields: Vector(Struct) = [FieldInfo(name="name", type=TYPE_STRING, llvm_type="", offset=0, is_const=false)];
-    source.struct_id_map.put("" + record_type, StructInfo(name="Record", type_id=record_type, fields=fields, is_class=false, is_enum=false, is_interface=false));
+    source.struct_id_map.put(record_type, StructInfo(name="Record", type_id=record_type, fields=fields, is_class=false, is_enum=false, is_interface=false));
     let allocator: FuncInfo = FuncInfo(name="memory_alloc", base_name="memory_alloc", ret_type=TYPE_ANYPTR, arg_types=[TypeListNode(type=TYPE_UINTSIZE, pass_mode=PARAM_VALUE)], arg_names=["size"], is_varargs=false, abi_name="C");
+
     source.func_table.put("memory_alloc", allocator);
     source.compiler_link.put("memory_alloc", "memory_alloc");
 
@@ -247,17 +253,23 @@ func check_erased_struct_casts() -> Bool {
     let erased: WirExpr = wir_cast_expr(ref state, ref types, ref source, ref program, record, TYPE_GENERIC_STRUCT, true);
     let restored: WirExpr = wir_cast_expr(ref state, ref types, ref source, ref program, erased, record_type, false);
     if (restored.value == NO_WIR_VALUE) { return false; }
+
     wir_cleanup_temporaries(ref state, ref source, ref program, 0);
     wir_return(ref program, state.block, NO_WIR_VALUE, no_wir_location());
 
     if (types.errors.length() != 0 || state.errors.length() != 0) { return false; }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) { return false; }
+
     let text: String = print_wir(program)?;
     catch(err) { return false; }
+
     if (!cast_contains(text, "internal func @__wl_drop.erased.180") || !cast_contains(text, "trap")) { return false; }
+
     let emitted: WirLLVMResult = emit_wir_llvm(program)?;
     catch(err) { return false; }
+
     return emitted.errors.length() == 0 && cast_contains(emitted.text, "@__wl_drop.erased.180") && cast_contains(emitted.text, "icmp eq i32");
 }
 

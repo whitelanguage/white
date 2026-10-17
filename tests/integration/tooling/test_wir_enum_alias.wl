@@ -22,8 +22,9 @@ func main() -> Int {
     let pos: Position = Position(idx=0, ln=1, col=1, text="", fn="memory.wl");
     let visible: Dict(String, String) = Dict();
     visible.put("platform_errors", "errors.");
-    let structs: Dict(String, StructInfo) = Dict();
-    structs.put("100", StructInfo(name="errors.Kind", type_id=100, is_enum=true));
+    let structs: Dict(Int, StructInfo) = Dict();
+
+    structs.put(100, StructInfo(name="errors.Kind", type_id=100, is_enum=true));
     let source: Compiler = Compiler(arena=new_ast_arena(), ptr_base_map=Dict(), struct_id_map=structs, current_file_visible_prefixes=visible, current_file_type_aliases=Dict(), global_type_aliases=Dict());
 
     let root: NodeID = add_var_access_node(ref source.arena, VarAccessNode(type=NODE_VAR_ACCESS, name_tok=enum_alias_token("platform_errors"), pos=pos));
@@ -38,14 +39,18 @@ func main() -> Int {
     types.enum_values.put("errors.Kind.Interrupted", WirEnumValue(source_type=100, value=7L));
     wir_lower_function_body(ref types, ref source, ref program, info, body);
     if (types.errors.length() != 0) { print("FAIL: WIR enum alias lowering: ", types.errors[0]); return 1; }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) { print("FAIL: WIR enum alias verification: ", errors[0]); return 1; }
+
     let text: String = print_wir(program)?;
     catch(err) { print("FAIL: WIR enum alias could not be printed"); return 1; }
+
     if (text != "internal func @interrupt_kind() -> i32 {\n^entry:\n    ret 7\n}\n") {
         print("FAIL: WIR enum alias value");
         return 1;
     }
+
     print("PASS: WIR enum alias");
     return 0;
 }

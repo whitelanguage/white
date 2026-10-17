@@ -76,7 +76,7 @@ func emit_retain(ref c: Compiler, reg: String, type_id: Int) -> Void {
 
     if (!is_ref_type(ref c, type_id)) { return; }
 
-    let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
+    let s_info: StructInfo = c.struct_id_map.lookup(type_id);
     if (has_struct(s_info) && s_info.is_interface) {
         let obj_ptr: String = next_reg(ref c);
         c.output_file.write(c.indent + obj_ptr + " = extractvalue { i8*, i8* } " + reg + ", 0\n");
@@ -103,7 +103,7 @@ func emit_release(ref c: Compiler, reg: String, type_id: Int) -> Void {
         return;
     }
 
-    let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
+    let s_info: StructInfo = c.struct_id_map.lookup(type_id);
     if (has_struct(s_info) && s_info.is_interface) {
         let obj_ptr: String = next_reg(ref c);
         c.output_file.write(c.indent + obj_ptr + " = extractvalue { i8*, i8* } " + reg + ", 0\n");
@@ -568,10 +568,11 @@ func emit_slice_bounds_check(ref c: Compiler, start_reg: String, end_reg: String
 }
 
 func emit_slice_parts(ref c: Compiler, slice_reg: String, slice_type: Int, pos: Position) -> SliceParts {
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + slice_type);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(slice_type);
     let elem_ty: String = get_llvm_type_str(ref c, arr_info.base_type);
     let slice_ty: String = arr_info.llvm_name;
     let size_ty: String = get_size_llvm_type();
+
     emit_pointer_null_check(ref c, slice_reg, slice_type, pos);
 
     let start_slot: String = next_reg(ref c);
@@ -631,7 +632,7 @@ func emit_slice_parts(ref c: Compiler, slice_reg: String, slice_type: Int, pos: 
 
 func emit_make_slice(ref c: Compiler, elem_type: Int, owner: String, data_slot: String, size_slot: String, start: String, length: String) -> CompileResult {
     let slice_type: Int = get_slice_type_id(ref c, elem_type);
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + slice_type);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(slice_type);
     let elem_ty: String = get_llvm_type_str(ref c, elem_type);
     let slice_ty: String = arr_info.llvm_name;
     let size_ty: String = get_size_llvm_type();
@@ -810,23 +811,21 @@ func emit_drop_slot(ref c: Compiler, ptr_reg: String, type_id: Int) -> Void {
         return;
     }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(type_id);
     if (has_array_info(arr_info) && arr_info.size >= 0) {
-        let i: Int = 0;
-        while (i < arr_info.size) {
+        for (let i: Int = 0; i < arr_info.size; i++) {
             let elem_ptr: String = next_reg(ref c);
             c.output_file.write(c.indent + elem_ptr + " = getelementptr inbounds " + arr_info.llvm_name + ", " + arr_info.llvm_name + "* " + ptr_reg + ", i32 0, i32 " + i + "\n");
 
             emit_drop_slot(ref c, elem_ptr, arr_info.base_type);
-            i += 1;
         }
+
         return;
     }
 
     if (is_value_struct(ref c, type_id)) {
-        let info: StructInfo = c.struct_id_map.lookup("" + get_repr_type(ref c, type_id));
-        let i: Int = 0;
-        while (has_struct(info) && info.fields is !null && i < info.fields.length()) {
+        let info: StructInfo = c.struct_id_map.lookup(get_repr_type(ref c, type_id));
+        for (let i: Int = 0; has_struct(info) && info.fields is !null && i < info.fields.length(); i++) {
             let field: FieldInfo = info.fields[i];
             if (needs_drop(ref c, field.type)) {
                 let field_ptr: String = next_reg(ref c);
@@ -834,12 +833,13 @@ func emit_drop_slot(ref c: Compiler, ptr_reg: String, type_id: Int) -> Void {
 
                 emit_drop_slot(ref c, field_ptr, field.type);
             }
-            i += 1;
         }
+
         return;
     }
 
     if (!is_ref_type(ref c, type_id)) { return; }
+
     let llvm_ty: String = get_llvm_type_str(ref c, type_id);
     let value: String = next_reg(ref c);
     c.output_file.write(c.indent + value + " = load " + llvm_ty + ", " + llvm_ty + "* " + ptr_reg + "\n");
@@ -878,23 +878,21 @@ func emit_retain_slot(ref c: Compiler, ptr_reg: String, type_id: Int) -> Void {
         return;
     }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(type_id);
     if (has_array_info(arr_info) && arr_info.size >= 0) {
-        let i: Int = 0;
-        while (i < arr_info.size) {
+        for (let i: Int = 0; i < arr_info.size; i++) {
             let elem_ptr: String = next_reg(ref c);
             c.output_file.write(c.indent + elem_ptr + " = getelementptr inbounds " + arr_info.llvm_name + ", " + arr_info.llvm_name + "* " + ptr_reg + ", i32 0, i32 " + i + "\n");
 
             emit_retain_slot(ref c, elem_ptr, arr_info.base_type);
-            i += 1;
         }
+
         return;
     }
 
     if (is_value_struct(ref c, type_id)) {
-        let info: StructInfo = c.struct_id_map.lookup("" + get_repr_type(ref c, type_id));
-        let i: Int = 0;
-        while (has_struct(info) && info.fields is !null && i < info.fields.length()) {
+        let info: StructInfo = c.struct_id_map.lookup(get_repr_type(ref c, type_id));
+        for (let i: Int = 0; has_struct(info) && info.fields is !null && i < info.fields.length(); i++) {
             let field: FieldInfo = info.fields[i];
             if (needs_drop(ref c, field.type)) {
                 let field_ptr: String = next_reg(ref c);
@@ -902,16 +900,18 @@ func emit_retain_slot(ref c: Compiler, ptr_reg: String, type_id: Int) -> Void {
 
                 emit_retain_slot(ref c, field_ptr, field.type);
             }
-            i += 1;
         }
+
         return;
     }
 
     if (!is_ref_type(ref c, type_id)) {
         return;
     }
+
     let llvm_ty: String = get_llvm_type_str(ref c, type_id);
     let value: String = next_reg(ref c);
+
     c.output_file.write(c.indent + value + " = load " + llvm_ty + ", " + llvm_ty + "* " + ptr_reg + "\n");
 
     emit_retain(ref c, value, type_id);
@@ -936,7 +936,7 @@ func emit_type_drop(ref c: Compiler, type_id: Int) -> Void {
         return;
     }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(type_id);
     if (has_array_info(arr_info) && arr_info.size == -1) {
         let slice_ty: String = arr_info.llvm_name;
 
@@ -959,12 +959,10 @@ func emit_type_drop(ref c: Compiler, type_id: Int) -> Void {
 
         let ref_cases: String = "";
         let seen_refs: Dict(String, StringConstant) = Dict();
-        let ref_id: Int = 1;
-        while (ref_id < c.type_counter) {
+        for (let ref_id: Int = 1; ref_id < c.type_counter; ref_id++) {
             if ((is_ref_type(ref c, ref_id) || is_value_struct(ref c, ref_id)) && ref_id != type_id) {
                 ref_cases = append_variant_ref_case(ref c, ref_cases, seen_refs, ref_id);
             }
-            ref_id += 1;
         }
 
         c.output_file.write(ref_cases);
@@ -982,7 +980,7 @@ func emit_type_drop(ref c: Compiler, type_id: Int) -> Void {
         return;
     }
 
-    let vec_info: SymbolInfo = c.vector_base_map.lookup("" + type_id);
+    let vec_info: SymbolInfo = c.vector_base_map.lookup(type_id);
     if (has_symbol(vec_info)) {
         let elem_type: Int = vec_info.type;
         let elem_ty: String = get_llvm_type_str(ref c, elem_type);
@@ -1022,22 +1020,26 @@ func emit_type_drop(ref c: Compiler, type_id: Int) -> Void {
         return;
     }
 
-    let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
+    let s_info: StructInfo = c.struct_id_map.lookup(type_id);
     if (has_struct(s_info)) {
         if (s_info.is_class) {
             let methods: Vector(Struct) = s_info.vtable;
             let method_len: Int = 0;
             if (methods is !null) { method_len = methods.length(); }
+
             let method_i: Int = 0;
             let deinit: FuncInfo = FuncInfo();
+
             while (method_i < method_len) {
                 let method_info: FuncInfo = methods[method_i];
                 if (method_info.base_name == "$deinit") {
                     deinit = method_info;
                     break;
                 }
+
                 method_i += 1;
             }
+
             if (has_func(deinit)) {
                 let self_arg: TypeListNode = deinit.arg_types[0];
                 let self_ty: String = get_llvm_type_str(ref c, self_arg.type);
@@ -1053,8 +1055,8 @@ func emit_type_drop(ref c: Compiler, type_id: Int) -> Void {
         let fields: Vector(Struct) = s_info.fields;
         let field_len: Int = 0;
         if (fields is !null) { field_len = fields.length(); }
-        let field_i: Int = 0;
-        while (field_i < field_len) {
+
+        for (let field_i: Int = 0; field_i < field_len; field_i++) {
             let field: FieldInfo = fields[field_i];
             if (field.name != "_vptr" && needs_drop(ref c, field.type)) {
                 let field_ptr: String = next_reg(ref c);
@@ -1062,7 +1064,6 @@ func emit_type_drop(ref c: Compiler, type_id: Int) -> Void {
 
                 emit_drop_slot(ref c, field_ptr, field.type);
             }
-            field_i += 1;
         }
     }
 
@@ -1149,26 +1150,23 @@ func compile_arc_hooks(ref c: Compiler) -> Void {
         emit_type_drop(ref c, variant_info.type_id);
     }
 
-    let type_id: Int = 100;
-    while (type_id < c.type_counter) {
+    for (let type_id: Int = 100; type_id < c.type_counter; type_id++) {
         let should_emit: Bool = false;
-        let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
+        let arr_info: ArrayInfo = c.array_info_map.lookup(type_id);
         if (has_array_info(arr_info) && arr_info.size == -1) { should_emit = true; }
-        if (has_symbol(c.vector_base_map.lookup("" + type_id))) { should_emit = true; }
+        if (has_symbol(c.vector_base_map.lookup(type_id))) { should_emit = true; }
 
-        let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
+        let s_info: StructInfo = c.struct_id_map.lookup(type_id);
         if (has_struct(s_info) && !s_info.is_enum && !s_info.is_interface) {
             if (!has_struct(variant_info) || type_id != variant_info.type_id) { should_emit = true; }
         }
 
         if should_emit { emit_type_drop(ref c, type_id); }
-        type_id += 1;
     }
 }
 
 func emit_erased_check_helpers(ref c: Compiler) -> Void {
-    let slot: Int = 0;
-    while (slot < c.erased_checks.capacity) {
+    for (let slot: Int = 0; slot < c.erased_checks.capacity; slot++) {
         if (c.erased_checks.hashes[slot] >= 2) {
             let entry: StringConstant = c.erased_checks.values[slot];
             let expected: Int = entry.id;
@@ -1183,12 +1181,11 @@ func emit_erased_check_helpers(ref c: Compiler) -> Void {
             c.output_file.write("  %tag = load i32, i32* %tag_slot\n");
             c.output_file.write("  switch i32 %tag, label %reject [\n");
 
-                let candidate: Int = 100;
-                while (candidate < c.type_counter) {
+                for (let candidate: Int = 100; candidate < c.type_counter; candidate++) {
                     let accepted: Bool = candidate == expected;
                     if (!accepted) { accepted = callable_types_compatible(ref c, candidate, expected); }
 
-                    let expected_info: StructInfo = c.struct_id_map.lookup("" + expected);
+                    let expected_info: StructInfo = c.struct_id_map.lookup(expected);
                 if (!accepted && has_struct(expected_info) && expected_info.is_class) {
                     accepted = is_subclass(ref c, candidate, expected);
                 }
@@ -1198,7 +1195,6 @@ func emit_erased_check_helpers(ref c: Compiler) -> Void {
                 if accepted {
                     c.output_file.write("    i32 " + candidate + ", label %accept\n");
                 }
-                candidate += 1;
             }
 
             c.output_file.write("  ]\n");
@@ -1208,7 +1204,6 @@ func emit_erased_check_helpers(ref c: Compiler) -> Void {
             c.output_file.write("  ret i1 false\n");
             c.output_file.write("}\n\n");
         }
-        slot += 1;
     }
 }
 

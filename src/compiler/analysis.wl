@@ -48,21 +48,23 @@ func value_struct_dependency(ref c: Compiler, type_id: Int) -> Int {
         return value_struct_dependency(ref c, named.underlying_type);
     }
 
-    let array: ArrayInfo = c.array_info_map.lookup("" + type_id);
+    let array: ArrayInfo = c.array_info_map.lookup(type_id);
     if (has_array_info(array)) {
         if (array.size < 0) { return 0; }
+
         return value_struct_dependency(ref c, array.base_type);
     }
 
-    let fallible: SymbolInfo = c.fallible_base_map.lookup("" + type_id);
+    let fallible: SymbolInfo = c.fallible_base_map.lookup(type_id);
     if (has_symbol(fallible)) {
         return value_struct_dependency(ref c, fallible.type);
     }
 
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
+    let info: StructInfo = c.struct_id_map.lookup(type_id);
     if (has_struct(info) && !info.is_class && !info.is_interface && !info.is_enum) {
         return info.type_id;
     }
+
     return 0;
 }
 
@@ -159,26 +161,23 @@ func find_interface_implementation(ref c: Compiler, class_info: StructInfo, inte
 }
 
 func validate_class_interfaces(ref c: Compiler, info: StructInfo, pos: Position) -> Bool {
-    let interface_index: Int = 0;
-    while (info.interfaces is !null && interface_index < info.interfaces.length()) {
+    for (let interface_index: Int = 0; info.interfaces is !null && interface_index < info.interfaces.length(); interface_index++) {
         let interface_type: TypeListNode = info.interfaces[interface_index];
-        let interface_info: StructInfo = c.struct_id_map.lookup("" + interface_type.type);
+        let interface_info: StructInfo = c.struct_id_map.lookup(interface_type.type);
         if (!has_struct(interface_info) || !interface_info.is_interface) {
             throw_type_error(pos, "Type " + get_type_name(ref c, interface_type.type) + " is not an interface.");
             return false;
         }
 
-        let method_index: Int = 0;
-        while (interface_info.vtable is !null && method_index < interface_info.vtable.length()) {
+        for (let method_index: Int = 0; interface_info.vtable is !null && method_index < interface_info.vtable.length(); method_index++) {
             let required: MethodDefNode = interface_info.vtable[method_index];
             if (!has_func(find_interface_implementation(ref c, info, interface_info, required))) {
                 throw_name_error(pos, "Class '" + info.name + "' does not implement interface method '" + required.name_tok.value + "'.");
                 return false;
             }
-            method_index++;
         }
-        interface_index++;
     }
+
     return true;
 }
 
@@ -193,46 +192,49 @@ func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: 
         throw_type_error(node.pos, "Class info missing for '" + class_name + "'.");
         return false;
     }
+
     if (info.fields is !null && info.vtable is !null && info.interfaces is !null) { return true; }
 
     let path: Vector(Int) = extend_type_path(stack, info.type_id);
     let parent_info: StructInfo = StructInfo();
     if (has_node(node.parent_tok)) {
         let parent_type: Int = resolve_type(ref c, node.parent_tok);
-        parent_info = c.struct_id_map.lookup("" + parent_type);
+        parent_info = c.struct_id_map.lookup(parent_type);
         if (!has_struct(parent_info) || !parent_info.is_class) {
             throw_type_error(node.pos, "Type " + get_type_name(ref c, parent_type) + " is not a class.");
             return false;
         }
+
         if (type_is_pending(path, parent_type)) {
             throw_type_error(node.pos, "Class inheritance cycle involving '" + class_name + "'.");
             return false;
         }
+
         let parent_index: Int = type_target_index(targets, parent_type);
         if (parent_index >= 0) {
             if (!resolve_class_target(ref c, targets[parent_index], targets, path)) { return false; }
+
             set_module_context(ref c, target.module);
-            parent_info = c.struct_id_map.lookup("" + parent_type);
+            parent_info = c.struct_id_map.lookup(parent_type);
         }
+
         info.parent_id = parent_type;
     }
 
     let interfaces: Vector(Struct) = [];
     if (has_struct(parent_info)) {
-        let inherited_index: Int = 0;
-        while (parent_info.interfaces is !null && inherited_index < parent_info.interfaces.length()) {
+        for (let inherited_index: Int = 0; parent_info.interfaces is !null && inherited_index < parent_info.interfaces.length(); inherited_index++) {
             let inherited: TypeListNode = parent_info.interfaces[inherited_index];
             if (!add_interface_type(ref c, interfaces, inherited.type, node.pos)) { return false; }
-            inherited_index++;
         }
     }
-    let declared_index: Int = 0;
-    while (node.interfaces is !null && declared_index < node.interfaces.length()) {
+
+    for (let declared_index: Int = 0; node.interfaces is !null && declared_index < node.interfaces.length(); declared_index++) {
         if (!add_interface(ref c, interfaces, node.interfaces[declared_index], node.pos)) {
             return false;
         }
-        declared_index++;
     }
+
     info.interfaces = interfaces;
 
     check_class_initialization(ref c, class_name, node, parent_info);
@@ -241,19 +243,17 @@ func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: 
     let methods: Vector(Struct) = [];
     let names: Dict(String, StringConstant) = Dict();
     let offset: Int = 0;
+
     if (has_struct(parent_info)) {
         let i: Int = 0;
-        while (parent_info.fields is !null && i < parent_info.fields.length()) {
+        for (; parent_info.fields is !null && i < parent_info.fields.length(); i++) {
             let field: FieldInfo = parent_info.fields[i];
             fields.append(FieldInfo(name=field.name, type=field.type, llvm_type="", offset=field.offset, is_const=field.is_const));
             names.put(field.name, StringConstant(id=0, value=field.name));
             offset++;
-            i++;
         }
-        i = 0;
-        while (parent_info.vtable is !null && i < parent_info.vtable.length()) {
+        for (i = 0; parent_info.vtable is !null && i < parent_info.vtable.length(); i++) {
             methods.append(parent_info.vtable[i]);
-            i++;
         }
     } else {
         fields.append(FieldInfo(name="_vptr", type=TYPE_VOID, llvm_type="", offset=0, is_const=true));
@@ -261,14 +261,14 @@ func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: 
         offset = 1;
     }
 
-    let field_index: Int = 0;
-    while (node.fields is !null && field_index < node.fields.length()) {
+    for (let field_index: Int = 0; node.fields is !null && field_index < node.fields.length(); field_index++) {
         let declaration: VarDeclareNode = get_var_decl_node(ref c.arena, node.fields[field_index]);
         let field_name: String = declaration.name_tok.value;
         if (names.contains_key(field_name)) {
             throw_name_error(declaration.pos, "Field '" + field_name + "' is already defined in class '" + class_name + "'.");
             return false;
         }
+
         if (has_func(find_method(methods, field_name))) {
             throw_name_error(declaration.pos, "Class '" + class_name + "' cannot use '" + field_name + "' as both a field and a method.");
             return false;
@@ -280,32 +280,34 @@ func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: 
                 throw_type_error(declaration.pos, "Field '" + field_name + "' needs an explicit type when it has no initializer.");
                 return false;
             }
+
             field_type = get_expr_type(ref c, declaration.value);
             if (field_type == 0 || field_type == TYPE_AUTO || field_type == TYPE_POISON) {
                 throw_type_error(declaration.pos, "Cannot infer the type of class field '" + field_name + "'.");
                 return false;
             }
         }
+
         names.put(field_name, StringConstant(id=0, value=field_name));
         fields.append(FieldInfo(name=field_name, type=field_type, llvm_type="", offset=offset, is_const=declaration.is_const));
         offset++;
-        field_index++;
     }
 
-    let method_index: Int = 0;
-    while (node.methods is !null && method_index < node.methods.length()) {
+    for (let method_index: Int = 0; node.methods is !null && method_index < node.methods.length(); method_index++) {
         let method_node: MethodDefNode = get_method_def_node(ref c.arena, node.methods[method_index]);
         let method_name: String = method_base_name(ref c, method_node);
         if (!method_name.starts_with("$") && names.contains_key(method_name)) {
             throw_name_error(method_node.pos, "Class '" + class_name + "' cannot use '" + method_name + "' as both a field and a method.");
             return false;
         }
+
         if ((method_node.type_params is null || method_node.type_params.length() == 0) && method_name != "$init" && method_name != "$field_init") {
             let method_info: FuncInfo = c.func_table.lookup(class_name + "_" + method_name);
             if (!has_func(method_info)) {
                 throw_internal_compiler_error(method_node.pos, "Method '" + class_name + "_" + method_name + "' was not registered.");
                 return false;
             }
+
             if (method_info.compiler_link_name is null || method_info.compiler_link_name.length() == 0) {
                 let inherited_index: Int = 0;
                 let overridden: Bool = false;
@@ -316,23 +318,26 @@ func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: 
                             throw_type_error(method_node.pos, "Override of '" + method_name + "' does not match the parent method signature");
                             return false;
                         }
+
                         methods[inherited_index] = method_info;
                         overridden = true;
                         break;
                     }
+
                     inherited_index++;
                 }
+
                 if (!overridden) {
                     methods.append(method_info);
                 }
             }
         }
-        method_index++;
     }
 
     info.fields = fields;
     info.vtable = methods;
     store_struct(ref c, info);
+
     return validate_class_interfaces(ref c, info, node.pos);
 }
 

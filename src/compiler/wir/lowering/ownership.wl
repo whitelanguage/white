@@ -44,16 +44,20 @@ func wir_take_owned(ref state: WirFunctionLowering, value: WirValueID) -> Bool {
 func wir_arc_pointer(ref state: WirFunctionLowering, ref source: Compiler, ref program: WirModule, value: WirValueID, source_type: Int) -> WirValueID {
     let repr: Int = get_repr_type(ref source, source_type);
     let info: StructInfo = StructInfo();
-    if (source.struct_id_map is !null) { info = source.struct_id_map.lookup("" + repr); }
+    if (source.struct_id_map is !null) { info = source.struct_id_map.lookup(repr); }
     if (has_struct(info) && info.is_interface) {
         return wir_field(ref program, state.block, value, 0, "", no_wir_location());
     }
+
     let array: ArrayInfo = ArrayInfo();
-    if (source.array_info_map is !null) { array = source.array_info_map.lookup("" + repr); }
+    if (source.array_info_map is !null) { array = source.array_info_map.lookup(repr); }
     if (has_array_info(array) && array.size == -1) { return value; }
+
     let type_id: WirTypeID = wir_value_type(ref program, value);
     if (program.arena.types[wir_id_index(UInt32(type_id))].kind == WirTypeKind.Pointer) { return value; }
+
     state.errors.append("ARC value has no payload pointer in WIR lowering");
+
     return NO_WIR_VALUE;
 }
 
@@ -64,49 +68,51 @@ func wir_emit_ownership_value(ref state: WirFunctionLowering, ref source: Compil
     if (is_fallible_type(ref source, source_type)) {
         let inner_type: Int = get_inner_fallible_type(ref source, source_type);
         if (inner_type == TYPE_VOID || !wir_value_needs_drop(ref source, inner_type)) { return; }
+
         let is_error: WirValueID = wir_field(ref program, state.block, value, 0, "", no_wir_location());
         let payload_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "ownership.payload."), []);
         let end_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "ownership.end."), []);
+
         wir_append(ref program, state.block, WirOpcode.Branch, program.void_type, [is_error], [wir_edge(end_block, []), wir_edge(payload_block, [])], no_wir_location());
         state.block = payload_block;
         let payload: WirValueID = wir_field(ref program, state.block, value, 2, "", no_wir_location());
         wir_emit_ownership_value(ref state, ref source, ref program, payload, inner_type, retain);
         wir_append(ref program, state.block, WirOpcode.Jump, program.void_type, [], [wir_edge(end_block, [])], no_wir_location());
         state.block = end_block;
+
         return;
     }
 
     let repr: Int = get_repr_type(ref source, source_type);
     let array: ArrayInfo = ArrayInfo();
-    if (source.array_info_map is !null) { array = source.array_info_map.lookup("" + repr); }
+    if (source.array_info_map is !null) { array = source.array_info_map.lookup(repr); }
     if (has_array_info(array) && array.size >= 0) {
         let index_type: WirTypeID = wir_unsigned_int_type(ref program, program.pointer_bits);
-        let i: Int = 0;
-        while (i < array.size) {
+        for (let i: Int = 0; i < array.size; i++) {
             let index: WirValueID = wir_const_int(ref program, index_type, UInt128(UIntSize(i)));
             let element: WirValueID = wir_index(ref program, state.block, value, index, "", no_wir_location());
             wir_emit_ownership_value(ref state, ref source, ref program, element, array.base_type, retain);
-            i++;
         }
+
         return;
     }
 
     let struct_info: StructInfo = StructInfo();
-    if (source.struct_id_map is !null) { struct_info = source.struct_id_map.lookup("" + repr); }
+    if (source.struct_id_map is !null) { struct_info = source.struct_id_map.lookup(repr); }
     if (is_value_struct(ref source, source_type) && has_struct(struct_info)) {
-        let i: Int = 0;
-        while (struct_info.fields is !null && i < struct_info.fields.length()) {
+        for (let i: Int = 0; struct_info.fields is !null && i < struct_info.fields.length(); i++) {
             let field: FieldInfo = struct_info.fields[i];
             if (wir_value_needs_drop(ref source, field.type)) {
                 let field_value: WirValueID = wir_field(ref program, state.block, value, field.offset, "", no_wir_location());
                 wir_emit_ownership_value(ref state, ref source, ref program, field_value, field.type, retain);
             }
-            i++;
         }
+
         return;
     }
 
     if (!is_ref_type(ref source, source_type)) { return; }
+
     let pointer: WirValueID = wir_arc_pointer(ref state, ref source, ref program, value, source_type);
     if (pointer == NO_WIR_VALUE) {
         return;

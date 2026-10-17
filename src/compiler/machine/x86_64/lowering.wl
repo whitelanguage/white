@@ -204,24 +204,20 @@ func x86_scalar_float(ref program: WirModule, type_id: WirTypeID) -> Bool {
 }
 
 func x86_mark_return_registers(ref program: WirModule, order: Vector(WirBlockID), ref uses: X86UseTable) -> Void {
-    let block_index: Int = 0;
-    while (block_index < order.length()) {
+    for (let block_index: Int = 0; block_index < order.length(); block_index++) {
         let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(order[block_index]))];
-        let instruction_index: Int = 0;
-        while (instruction_index < block.instructions.length()) {
+        for (let instruction_index: Int = 0; instruction_index < block.instructions.length(); instruction_index++) {
             let instruction: WirInstruction = program.arena.instructions[wir_id_index(UInt32(block.instructions[instruction_index]))];
             if (instruction.opcode == WirOpcode.Return && instruction.operands.length() == 1) {
                 let value_id: WirValueID = instruction.operands[0];
-                let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
+                let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(value_id))];
                 if (x86_scalar_size(ref program, value.type_id) != 0) {
                     let preferred: X86Register = X86Register.RAX;
                     if (x86_scalar_float(ref program, value.type_id)) { preferred = X86Register.XMM0; }
                     x86_prefer_register(ref uses, value_id, preferred);
                 }
             }
-            instruction_index++;
         }
-        block_index++;
     }
 }
 
@@ -526,7 +522,7 @@ func x86_wide_integer(ref program: WirModule, type_id: WirTypeID) -> Bool {
     let index: Int = wir_id_index(UInt32(type_id));
     if (index < 0 || index >= program.arena.types.length()) { return false; }
 
-    let type: WirType = program.arena.types[index];
+    let ptr type: WirType = ref program.arena.types[index];
     return (type.kind == WirTypeKind.SignedInt || type.kind == WirTypeKind.UnsignedInt) && type.bits == 128;
 }
 
@@ -1201,27 +1197,23 @@ func x86_home_parameters(ref program: WirModule, function: WirFunction, stack: X
 }
 
 func x86_save_live_registers(ref program: WirModule, slots: Vector(X86StackSlot), operands: Vector(WirValueID), ref state: X86BlockState, ref output: X86CodeBuffer) -> String {
-    let i: Int = 0;
-    while (i < state.registers.bindings.length()) {
+    for (let i: Int = 0; i < state.registers.bindings.length(); i++) {
         let binding: X86RegisterBinding = state.registers.bindings[i];
         let needed: Bool = x86_next_use(ref state.registers.uses, binding.value, state.position) != X86_NO_NEXT_USE;
-        let operand_index: Int = 0;
-        while (binding.value != NO_WIR_VALUE && !needed && operand_index < operands.length()) {
+        for (let operand_index: Int = 0; binding.value != NO_WIR_VALUE && !needed && operand_index < operands.length(); operand_index++) {
             needed = operands[operand_index] == binding.value;
-            operand_index++;
         }
 
         let pair: X86RegisterPair = x86_register_pair_for(ref state.registers, binding.value);
         if (pair.low != X86Register.None && pair.high != X86Register.None) {
             if (binding.register != pair.low) {
-                i++;
                 continue;
             }
             if (needed && !x86_spill_wide_value(ref state, binding.value, ref output)) {
                 return "x86_64 cannot spill a 128-bit value before a call";
             }
             if (needed) { x86_forget_register_value(ref state.registers, binding.value); }
-            i++;
+
             continue;
         }
 
@@ -1234,7 +1226,7 @@ func x86_save_live_registers(ref program: WirModule, slots: Vector(X86StackSlot)
                 if (offset == 0) {
                     return "x86_64 spill storage is exhausted before a call";
                 }
-                let value: WirValue = program.arena.values[wir_id_index(UInt32(binding.value))];
+                let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(binding.value))];
                 let size: Int = x86_scalar_size(ref program, value.type_id);
                 if (size == 0 || !x86_store_scalar(ref output, binding.register, X86Register.RBP, offset, size)) {
                     return "x86_64 cannot spill this value before a call";
@@ -1242,7 +1234,6 @@ func x86_save_live_registers(ref program: WirModule, slots: Vector(X86StackSlot)
                 x86_clear_register(ref state.registers, binding.register);
             }
         }
-        i += 1;
     }
 
     return "";
@@ -1279,7 +1270,9 @@ func x86_prepare_register(ref program: WirModule, ref state: X86BlockState, choi
         if (next_use != X86_NO_NEXT_USE && !x86_spill_wide_value(ref state, choice.evicted, ref output)) {
             return "x86_64 cannot spill this 128-bit value";
         }
+
         x86_forget_register_value(ref state.registers, choice.evicted);
+
         return "";
     }
 
@@ -1298,11 +1291,12 @@ func x86_prepare_register(ref program: WirModule, ref state: X86BlockState, choi
         return "x86_64 spill storage is exhausted";
     }
 
-    let value: WirValue = program.arena.values[wir_id_index(UInt32(choice.evicted))];
+    let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(choice.evicted))];
     let size: Int = x86_scalar_size(ref program, value.type_id);
     if (size == 0 || !x86_store_scalar(ref output, choice.register, X86Register.RBP, offset, size)) {
         return "x86_64 cannot spill this value";
     }
+
     x86_clear_register(ref state.registers, choice.register);
 
     return "";
@@ -1389,7 +1383,7 @@ func x86_bind_entry_parameters(ref program: WirModule, ref function: WirFunction
     let sysv_cursor: X86SysVArgCursor = X86SysVArgCursor(integer_index=0, float_index=0, stack_index=0);
     while (i < function.parameters.length()) {
         let value_id: WirValueID = function.parameters[i];
-        let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
+        let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(value_id))];
         if (x86_scalar_size(ref program, value.type_id) != 0) {
             let incoming: X86Register = X86Register.None;
             if (x86_is_sysv_abi()) {
@@ -1398,10 +1392,12 @@ func x86_bind_entry_parameters(ref program: WirModule, ref function: WirFunction
             } else {
                 incoming = x86_argument_register(i, x86_scalar_float(ref program, value.type_id));
             }
+
             if (incoming != X86Register.None) {
                 x86_bind_register(ref plan, incoming, value_id);
             }
         }
+
         i++;
     }
 }
@@ -1430,7 +1426,7 @@ func x86_materialize_register_except(
         return X86RegisterResult(register=allocated, message="");
     }
 
-    let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
+    let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(value_id))];
     let floating: Bool = x86_scalar_float(ref program, value.type_id);
     let choice: X86RegisterChoice = x86_choose_register_class(ref program, ref state.registers, state.position, avoid, floating);
     let prepare_error: String = x86_prepare_register(ref program, ref state, choice, ref output);
@@ -1479,7 +1475,7 @@ func x86_materialize_register_except(
             return X86RegisterResult(register=X86Register.None, message="value has no linkable address symbol");
         }
     } else if (value.kind == WirValueKind.Constant) {
-        let constant: WirConstant = program.arena.constants[wir_id_index(value.owner)];
+        let ptr constant: WirConstant = ref program.arena.constants[wir_id_index(value.owner)];
         if (constant.kind == WirConstKind.Zero) {
             x86_mov_register_imm32(ref output, choice.register, 0U);
         } else if (constant.kind == WirConstKind.Address) {
@@ -1833,7 +1829,7 @@ func x86_store_value(
     ref state: X86BlockState,
     ref output: X86CodeBuffer
 ) -> String {
-    let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
+    let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(value_id))];
     // copies read the home, a cached Int128 pair may still hold its newest bits.
     if (x86_wide_integer(ref program, value.type_id) && !x86_spill_wide_value(ref state, value_id, ref output)) {
         return "cannot save a 128-bit integer before a memory copy";
@@ -1906,7 +1902,7 @@ func x86_materialize_abi_value(
 }
 
 func x86_load_wide_half(ref program: WirModule, value_id: WirValueID, high: Bool, destination: X86Register, ref state: X86BlockState, ref output: X86CodeBuffer) -> String {
-    let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
+    let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(value_id))];
     if (!x86_wide_integer(ref program, value.type_id)) {
         return "value is not a 128-bit integer";
     }
@@ -1916,6 +1912,7 @@ func x86_load_wide_half(ref program: WirModule, value_id: WirValueID, high: Bool
         let source: X86Register = pair.low;
         if high { source = pair.high; }
         if (source != destination) { x86_mov_register64(ref output, destination, source); }
+
         return "";
     }
 
@@ -1925,18 +1922,23 @@ func x86_load_wide_half(ref program: WirModule, value_id: WirValueID, high: Bool
         if (!x86_load_scalar(ref output, destination, X86Register.RBP, offset, 8, false)) {
             return "cannot load a 128-bit integer half";
         }
+
         return "";
     }
+
     if (value.kind == WirValueKind.Integer) {
         let bits: UInt64 = UInt64(value.integer & UInt128(18446744073709551615UL));
         if high { bits = UInt64(value.integer >> UInt128(64U)); }
         x86_mov_register_imm64(ref output, destination, bits);
+
         return "";
     }
+
     if (value.kind == WirValueKind.Constant && program.arena.constants[wir_id_index(value.owner)].kind == WirConstKind.Zero) {
         x86_mov_register_imm32(ref output, destination, 0U);
         return "";
     }
+
     return "128-bit integer value has no storage";
 }
 
@@ -2165,8 +2167,8 @@ func x86_lower_instruction(ref program: WirModule,
         if (instruction.operands.length() != 1 || instruction.result != NO_WIR_VALUE) {
             return "null check requires one operand and no result";
         }
-        let value: WirValue = program.arena.values[wir_id_index(UInt32(instruction.operands[0]))];
-        let type: WirType = program.arena.types[wir_id_index(UInt32(value.type_id))];
+        let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(instruction.operands[0]))];
+        let ptr type: WirType = ref program.arena.types[wir_id_index(UInt32(value.type_id))];
         if (type.kind != WirTypeKind.Pointer) {
             return "null check requires a pointer operand";
         }
@@ -2188,7 +2190,7 @@ func x86_lower_instruction(ref program: WirModule,
         }
         let index_value: WirValue = program.arena.values[wir_id_index(UInt32(instruction.operands[0]))];
         let limit_value: WirValue = program.arena.values[wir_id_index(UInt32(instruction.operands[1]))];
-        let type: WirType = program.arena.types[wir_id_index(UInt32(index_value.type_id))];
+        let ptr type: WirType = ref program.arena.types[wir_id_index(UInt32(index_value.type_id))];
         let size: Int = x86_scalar_size(ref program, index_value.type_id);
         if (index_value.type_id != limit_value.type_id || size == 0 ||
             (type.kind != WirTypeKind.SignedInt && type.kind != WirTypeKind.UnsignedInt)) {
@@ -2249,7 +2251,7 @@ func x86_lower_instruction(ref program: WirModule,
             return "atomic store requires one value, one address and no result";
         }
         let value_id: WirValueID = instruction.operands[0];
-        let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
+        let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(value_id))];
         let size: Int = x86_scalar_size(ref program, value.type_id);
         if (size == 0 || x86_scalar_float(ref program, value.type_id)) {
             return "the x86_64 backend supports atomic integer stores up to 64 bits";
@@ -2279,7 +2281,7 @@ func x86_lower_instruction(ref program: WirModule,
             return "atomic RMW requires one address, one value and one result";
         }
         let value_id: WirValueID = instruction.operands[1];
-        let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
+        let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(value_id))];
         let size: Int = x86_scalar_size(ref program, value.type_id);
         if (size == 0 || x86_scalar_float(ref program, value.type_id)) {
             return "the x86_64 backend supports atomic integer RMW operations up to 64 bits";
@@ -2623,7 +2625,7 @@ func x86_lower_instruction(ref program: WirModule,
     }
 
     if (instruction.opcode == WirOpcode.StructValue || instruction.opcode == WirOpcode.ArrayValue) {
-        let type: WirType = program.arena.types[wir_id_index(UInt32(instruction.type_id))];
+        let ptr type: WirType = ref program.arena.types[wir_id_index(UInt32(instruction.type_id))];
         let layout: WirTypeLayout = state.layouts[wir_id_index(UInt32(instruction.type_id))];
         let home = x86_stack_offset(ref state.stack, instruction.result);
         let count = type.fields.length();
@@ -2680,7 +2682,7 @@ func x86_lower_instruction(ref program: WirModule,
             return "aggregate extraction requires two operands and a result";
         }
         let aggregate: WirValue = program.arena.values[wir_id_index(UInt32(instruction.operands[0]))];
-        let type: WirType = program.arena.types[wir_id_index(UInt32(aggregate.type_id))];
+        let ptr type: WirType = ref program.arena.types[wir_id_index(UInt32(aggregate.type_id))];
         let index: WirValue = program.arena.values[wir_id_index(UInt32(instruction.operands[1]))];
         let home = x86_stack_offset(ref state.stack, instruction.operands[0]);
         if (index.kind != WirValueKind.Integer) {
@@ -2700,7 +2702,7 @@ func x86_lower_instruction(ref program: WirModule,
         }
 
         if (home == 0 && aggregate.kind == WirValueKind.Constant) {
-            let constant: WirConstant = program.arena.constants[wir_id_index(aggregate.owner)];
+            let ptr constant: WirConstant = ref program.arena.constants[wir_id_index(aggregate.owner)];
             if (constant.kind == WirConstKind.Aggregate && index.integer < UInt128(constant.elements.length())) {
                 let member: WirValueID = constant.elements[Int(index.integer)];
                 if (x86_memory_value(ref program, instruction.type_id)) {
@@ -4022,7 +4024,7 @@ func x86_lower_instruction(ref program: WirModule,
 
     if (instruction.opcode == WirOpcode.Return) {
         if (instruction.operands.length() == 1) {
-            let value: WirValue = program.arena.values[wir_id_index(UInt32(instruction.operands[0]))];
+            let ptr value: WirValue = ref program.arena.values[wir_id_index(UInt32(instruction.operands[0]))];
             // both return ABIs may read the home directly, commit a dirty pair first.
             if (x86_wide_integer(ref program, value.type_id) &&
                 !x86_spill_wide_value(ref state, instruction.operands[0], ref output)) {

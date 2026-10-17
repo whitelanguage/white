@@ -16,8 +16,7 @@ func is_builtin_type_name(name: String) -> Bool {
 func reserve_named_types(ref c: Compiler, node: NodeID) -> Void {
     let block: BlockNode = get_block_node(ref c.arena, node);
     let stmts: Vector(NodeID) = block.stmts;
-    let i: Int = 0;
-    while (stmts is !null && i < stmts.length()) {
+    for (let i: Int = 0; stmts is !null && i < stmts.length(); i++) {
         if (node_tag(stmts[i]) == NODE_TYPE_DECL) {
             let decl: TypeDeclNode = get_type_decl_node(ref c.arena, stmts[i]);
             let raw_name: String = decl.name_tok.value;
@@ -25,7 +24,6 @@ func reserve_named_types(ref c: Compiler, node: NodeID) -> Void {
             if (is_builtin_type_name(raw_name) || has_named_type(c.named_types.lookup(name)) ||
                 has_struct(c.struct_table.lookup(name)) || has_template(c.generic_structs.lookup(name))) {
                 throw_name_error(decl.pos, "Type '" + name + "' is already defined.");
-                i += 1;
                 continue;
             }
 
@@ -34,6 +32,7 @@ func reserve_named_types(ref c: Compiler, node: NodeID) -> Void {
                 type_id = c.type_counter;
                 c.type_counter += 1;
             }
+
             let info: NamedTypeInfo = NamedTypeInfo(
                 name=name,
                 type_id=type_id,
@@ -44,12 +43,13 @@ func reserve_named_types(ref c: Compiler, node: NodeID) -> Void {
                 resolving=false,
                 resolved=false
             );
+
             c.named_types.put(name, info);
             if (!decl.is_alias) {
-                c.named_type_ids.put("" + type_id, info);
+                c.named_type_ids.put(type_id, info);
+                c.type_revision++;
             }
         }
-        i += 1;
     }
 }
 
@@ -89,13 +89,12 @@ func append_interface_method(methods: Vector(Struct), names: Dict(String, String
 
 func resolve_interface_info(ref c: Compiler, info: StructInfo, stack: Vector(Struct), pos: Position) -> Bool {
     let i: Int = 0;
-    while (i < stack.length()) {
+    for (; i < stack.length(); i++) {
         let item: TypeListNode = stack[i];
         if (item.type == info.type_id) {
             throw_type_error(pos, "Interface inheritance cycle involving '" + info.name + "'.");
             return false;
         }
-        i += 1;
     }
 
     if (info.interfaces is !null) { return true; }
@@ -106,48 +105,48 @@ func resolve_interface_info(ref c: Compiler, info: StructInfo, stack: Vector(Str
     let methods: Vector(Struct) = [];
     let names: Dict(String, StringConstant) = Dict();
 
-    i = 0;
-    while (node.interfaces is !null && i < node.interfaces.length()) {
+    for (i = 0; node.interfaces is !null && i < node.interfaces.length(); i++) {
         let parent_id: Int = resolve_type(ref c, node.interfaces[i]);
-        let parent: StructInfo = c.struct_id_map.lookup("" + parent_id);
+        let parent: StructInfo = c.struct_id_map.lookup(parent_id);
         if (!has_struct(parent) || !parent.is_interface) {
             throw_type_error(pos, "Interface '" + info.name + "' can only inherit from another interface.");
             stack.drop();
+
             return false;
         }
+
         if (!resolve_interface_info(ref c, parent, stack, pos)) {
             stack.drop();
             return false;
         }
-        parent = c.struct_id_map.lookup("" + parent_id);
+
+        parent = c.struct_id_map.lookup(parent_id);
         if (!add_interface_type(ref c, info.interfaces, parent_id, pos)) {
             stack.drop();
             return false;
         }
-        let method_index: Int = 0;
-        while (parent.vtable is !null && method_index < parent.vtable.length()) {
+
+        for (let method_index: Int = 0; parent.vtable is !null && method_index < parent.vtable.length(); method_index++) {
             let inherited: MethodDefNode = parent.vtable[method_index];
             if (!append_interface_method(methods, names, inherited, info.name)) {
                 stack.drop();
                 return false;
             }
-            method_index += 1;
         }
-        i += 1;
     }
 
-    i = 0;
-    while (node.methods is !null && i < node.methods.length()) {
+    for (i = 0; node.methods is !null && i < node.methods.length(); i++) {
         let declared: MethodDefNode = get_method_def_node(ref c.arena, node.methods[i]);
         if (!append_interface_method(methods, names, declared, info.name)) {
             stack.drop();
             return false;
         }
-        i += 1;
     }
+
     info.vtable = methods;
     store_struct(ref c, info);
     stack.drop();
+
     return true;
 }
 
@@ -156,8 +155,8 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
     let stmts: Vector(NodeID) = block.stmts;
     let len: Int = 0;
     if (stmts is !null) { len = stmts.length(); }
-    let i: Int = 0;
 
+    let i: Int = 0;
     while (i < len) {
         let base: Int = node_tag(stmts[i]);
         if (base == NODE_STRUCT_DEF) {
@@ -231,7 +230,8 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
                 interfaces=null
             );
             c.struct_table.put(s_name, info);
-            c.struct_id_map.put("" + new_id, info);
+            c.struct_id_map.put(new_id, info);
+            c.type_revision++;
         } else if (base == NODE_CLASS_DEF) {
             let c_node: ClassDefNode = get_class_def_node(ref c.arena, stmts[i]);
             let raw_name: String = c_node.name_tok.value;
@@ -285,7 +285,8 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
                 interfaces=null
             );
             c.struct_table.put(c_name, info);
-            c.struct_id_map.put("" + new_id, info);
+            c.struct_id_map.put(new_id, info);
+            c.type_revision++;
         } else if (base == NODE_INTERFACE_DEF) {
             let i_node: InterfaceDefNode = get_interface_def_node(ref c.arena, stmts[i]);
             let raw_name: String = i_node.name_tok.value;
@@ -313,8 +314,7 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
                 continue;
             }
             let method_names: Dict(String, StringConstant) = Dict();
-            let method_index: Int = 0;
-            while (i_node.methods is !null && method_index < i_node.methods.length()) {
+            for (let method_index: Int = 0; i_node.methods is !null && method_index < i_node.methods.length(); method_index++) {
                 let iface_method: MethodDefNode = get_method_def_node(ref c.arena, i_node.methods[method_index]);
                 let method_name: String = iface_method.name_tok.value;
                 if (iface_method.type_params is !null && iface_method.type_params.length() > 0) {
@@ -331,7 +331,6 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
                     throw_type_error(iface_method.pos, "Interface methods cannot declare variadic parameters.");
                     break;
                 }
-                method_index += 1;
             }
             let sys_anns: SystemAnnResult = consume_annotations(ref c, i_node.annotations, raw_name);
             if ((sys_anns.ann_flags & FLAG_ANN_INTRINSIC) != 0) {
@@ -360,7 +359,8 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
                 interfaces=null
             );
             c.struct_table.put(i_name, info);
-            c.struct_id_map.put("" + new_id, info);
+            c.struct_id_map.put(new_id, info);
+            c.type_revision++;
         } else if (base == NODE_ENUM_DEF) {
             let e_node: EnumDefNode = get_enum_def_node(ref c.arena, stmts[i]);
             let raw_name: String = e_node.name_tok.value;
@@ -393,16 +393,17 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
                 interfaces=null
             );
             c.struct_table.put(e_name, info);
-            c.struct_id_map.put("" + new_id, info);
+            c.struct_id_map.put(new_id, info);
+            c.type_revision++;
             if (info.is_error) {
                 c.error_types.append(info);
             }
         }
+
         i += 1;
     }
 
-    i = 0;
-    while (i < len) {
+    for (i = 0; i < len; i++) {
         let base: Int = node_tag(stmts[i]);
         if (base == NODE_INTERFACE_DEF) {
             let node: InterfaceDefNode = get_interface_def_node(ref c.arena, stmts[i]);
@@ -413,7 +414,6 @@ func pre_register_structs(ref c: Compiler, node: NodeID) -> Void {
                 }
             }
         }
-        i += 1;
     }
 }
 func pre_register_globals(ref c: Compiler, node: NodeID) -> Void {
@@ -447,8 +447,8 @@ func pre_register_funcs(ref c: Compiler, node: NodeID) -> Void {
     let stmts: Vector(NodeID) = block.stmts;
     let len: Int = 0;
     if (stmts is !null) { len = stmts.length(); }
-    let i: Int = 0;
 
+    let i: Int = 0;
     while (i < len) {
         let base: Int = node_tag(stmts[i]);
         if (base == NODE_FUNC_DEF) {
@@ -522,7 +522,7 @@ func pre_register_funcs(ref c: Compiler, node: NodeID) -> Void {
                 if (ret_type_id == TYPE_INT && p_len == 2) {
                     let first_arg: TypeListNode = arg_types[0];
                     let second_arg: TypeListNode = arg_types[1];
-                    let pointer_base: SymbolInfo = c.ptr_base_map.lookup("" + second_arg.type);
+                    let pointer_base: SymbolInfo = c.ptr_base_map.lookup(second_arg.type);
                     if (first_arg.type == TYPE_INT && has_symbol(pointer_base) &&
                         pointer_base.type == TYPE_STRING) {
                         valid_main = true;
@@ -605,8 +605,7 @@ func pre_register_funcs(ref c: Compiler, node: NodeID) -> Void {
             let c_info: StructInfo = c.struct_table.lookup(c_name);
             let class_type_id: Int = c_info.type_id;
 
-            let m_idx: Int = 0;
-            while (m_idx < m_len) {
+            for (let m_idx: Int = 0; m_idx < m_len; m_idx++) {
                 let m_node: MethodDefNode = get_method_def_node(ref c.arena, m_vec[m_idx]);
                 let m_raw_name: String = method_base_name(ref c, m_node);
 
@@ -629,13 +628,11 @@ func pre_register_funcs(ref c: Compiler, node: NodeID) -> Void {
                         globals=c.current_file_global_aliases
                     );
                     c.generic_methods.put(method_key, generic);
-                    m_idx++;
                     continue;
                 }
 
                 let ret_id: Int = resolve_type(ref c, m_node.return_type);
                 if (ret_id == TYPE_POISON) {
-                    m_idx++;
                     continue;
                 }
                 if (ret_id == TYPE_AUTO) {
@@ -676,7 +673,6 @@ func pre_register_funcs(ref c: Compiler, node: NodeID) -> Void {
                     p_idx += 1;
                 }
                 if (p_idx < p_len) {
-                    m_idx++;
                     continue;
                 }
 
@@ -708,9 +704,9 @@ func pre_register_funcs(ref c: Compiler, node: NodeID) -> Void {
                     default_args=param_defaults(p_vec)
                 );
                 c.func_table.put(m_key, f_info);
-                m_idx += 1;
             }
         }
+
         i += 1;
     }
 }

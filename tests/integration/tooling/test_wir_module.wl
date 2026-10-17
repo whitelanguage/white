@@ -35,9 +35,10 @@ func main() -> Int {
     let symbols: Dict(String, SymbolInfo) = Dict();
     let functions: Dict(String, FuncInfo) = Dict();
     let aliases: Dict(String, String) = Dict();
-    let named_types: Dict(String, NamedTypeInfo) = Dict();
+    let named_types: Dict(Int, NamedTypeInfo) = Dict();
     let generics: Dict(String, SymbolInfo) = Dict();
     let locals: Dict(String, SymbolInfo) = Dict();
+
     symbols.put("counter", SymbolInfo(reg="poison", type=TYPE_INT, origin_type=TYPE_INT, is_const=false));
     let main_info: FuncInfo = FuncInfo(name="main", base_name="main", ret_type=TYPE_INT, arg_types=[], arg_names=[], is_varargs=false, abi_name="");
     let helper_info: FuncInfo = FuncInfo(name="helper", base_name="helper", ret_type=TYPE_INT, arg_types=[], arg_names=[], is_varargs=false, abi_name="");
@@ -63,17 +64,21 @@ func main() -> Int {
         print("FAIL: valid root module was rejected: ", result.errors[0]);
         return 1;
     }
+
     let text: String = print_wir(result.program)?;
     catch(err) {
         print("FAIL: lowered root module could not be printed");
         return 1;
     }
+
     let expected: String = "internal global @counter:i32 = 3\n\npub func @main() -> i32 {\n^entry:\n    %4:i32 = call @helper()\n    ret %4\n}\n\ninternal func @helper() -> i32 {\n^entry:\n    %5:i32 = load @counter\n    ret %5\n}\n";
     if (text != expected) {
         print("FAIL: lowered root module text is not stable");
         print(text);
+
         return 1;
     }
+
     print("PASS: WIR module lowering");
     return 0;
 }

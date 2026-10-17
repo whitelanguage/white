@@ -67,12 +67,12 @@ func indexing_contains(text: String, needle: String) -> Bool {
 }
 
 func main() -> Int {
-    let vectors: Dict(String, SymbolInfo) = Dict();
-    let arrays: Dict(String, ArrayInfo) = Dict();
-    let pointers: Dict(String, SymbolInfo) = Dict();
-    vectors.put("100", SymbolInfo(type=TYPE_INT));
-    arrays.put("101", ArrayInfo(base_type=TYPE_INT, size=-1, llvm_name=""));
-    pointers.put("102", SymbolInfo(type=TYPE_INT));
+    let vectors: Dict(Int, SymbolInfo) = Dict();
+    let arrays: Dict(Int, ArrayInfo) = Dict();
+    let pointers: Dict(Int, SymbolInfo) = Dict();
+    vectors.put(100, SymbolInfo(type=TYPE_INT));
+    arrays.put(101, ArrayInfo(base_type=TYPE_INT, size=-1, llvm_name=""));
+    pointers.put(102, SymbolInfo(type=TYPE_INT));
     let source: Compiler = Compiler(arena=new_ast_arena(), ptr_base_map=pointers, vector_base_map=vectors, array_info_map=arrays, struct_id_map=Dict());
     let pos: Position = indexing_position();
     let program: WirModule = new_wir_module("x86_64-pc-windows-msvc", 64);
@@ -80,18 +80,26 @@ func main() -> Int {
 
     wir_lower_function_body(ref types, ref source, ref program, indexing_info("string_at", TYPE_STRING, TYPE_BYTE), indexing_body(source.arena, "values", pos));
     if (types.errors.length() != 0) { print("FAIL: String indexing lowering: ", types.errors[0]); return 1; }
+
     wir_lower_function_body(ref types, ref source, ref program, indexing_info("vector_at", 100, TYPE_INT), indexing_body(source.arena, "values", pos));
     if (types.errors.length() != 0) { print("FAIL: Vector indexing lowering: ", types.errors[0]); return 1; }
+
     wir_lower_function_body(ref types, ref source, ref program, indexing_info("slice_at", 101, TYPE_INT), indexing_body(source.arena, "values", pos));
     if (types.errors.length() != 0) { print("FAIL: Slice indexing lowering: ", types.errors[0]); return 1; }
+
     wir_lower_function_body(ref types, ref source, ref program, indexing_info("pointer_at", 102, TYPE_INT), indexing_body(source.arena, "values", pos));
     if (types.errors.length() != 0) { print("FAIL: Pointer indexing lowering: ", types.errors[0]); return 1; }
+
     wir_lower_function_body(ref types, ref source, ref program, length_info("string_length", TYPE_STRING), indexing_length_body(source.arena, "values", pos));
     if (types.errors.length() != 0) { print("FAIL: String length lowering: ", types.errors[0]); return 1; }
+
     wir_lower_function_body(ref types, ref source, ref program, length_info("vector_length", 100), indexing_length_body(source.arena, "values", pos));
     if (types.errors.length() != 0) { print("FAIL: Vector length lowering: ", types.errors[0]); return 1; }
+
     wir_lower_function_body(ref types, ref source, ref program, length_info("slice_length", 101), indexing_length_body(source.arena, "values", pos));
+
     if (types.errors.length() != 0) { print("FAIL: Slice length lowering: ", types.errors[0]); return 1; }
+
     let literal_info: FuncInfo = FuncInfo(name="literal_length", base_name="literal_length", ret_type=TYPE_INT, arg_types=[], arg_names=[], is_varargs=false, abi_name="");
     wir_lower_function_body(ref types, ref source, ref program, literal_info, literal_length_body(source.arena, pos));
     if (types.errors.length() != 0) { print("FAIL: Temporary String length lowering: ", types.errors[0]); return 1; }
@@ -101,8 +109,10 @@ func main() -> Int {
         print("FAIL: WIR indexing verification: ", errors[0]);
         return 1;
     }
+
     let text: String = print_wir(program)?;
     catch(err) { print("FAIL: WIR indexing could not be printed"); return 1; }
+
     if (!indexing_contains(text, "func @string_at") || !indexing_contains(text, "func @vector_at") ||
         !indexing_contains(text, "func @slice_at") || !indexing_contains(text, "func @pointer_at") ||
         !indexing_contains(text, "func @string_length") || !indexing_contains(text, "func @vector_length") || !indexing_contains(text, "func @slice_length") || !indexing_contains(text, "func @literal_length") ||
@@ -110,6 +120,7 @@ func main() -> Int {
         print("FAIL: WIR indexing operations are incomplete");
         return 1;
     }
+
     print("PASS: WIR indexing");
     return 0;
 }

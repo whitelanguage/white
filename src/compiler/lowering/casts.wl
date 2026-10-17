@@ -22,6 +22,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
         } else if (expected_type == TYPE_FLOAT) {
             dummy_reg = "0.0";
         }
+
         return CompileResult(reg=dummy_reg, type=expected_type, origin_type=expected_type);
     }
 
@@ -32,6 +33,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
     if (expected_type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let expected_named: NamedTypeInfo = get_named_type(ref c, expected_type);
     if (has_named_type(expected_named) && has_func(c.curr_func) &&
         c.curr_func.base_name == conversion_method_name(expected_type) &&
@@ -39,16 +41,18 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
         val_res.type = expected_type;
         return val_res;
     }
+
     if (callable_types_compatible(ref c, val_res.type, expected_type)) {
         val_res.type = expected_type;
         return val_res;
     }
+
     let origin: Int = val_res.origin_type;
 
     let variant_info: StructInfo = c.struct_table.lookup("$Variant");
     if (has_struct(variant_info) && expected_type == variant_info.type_id) {
         let boxed_type: Int = get_repr_type(ref c, val_res.type);
-        let boxed_info: StructInfo = c.struct_id_map.lookup("" + boxed_type);
+        let boxed_info: StructInfo = c.struct_id_map.lookup(boxed_type);
         let boxed_enum: Bool = has_struct(boxed_info) && boxed_info.is_enum;
         let boxed_type_supported: Bool = val_res.type == TYPE_NULL ||
                                            is_primitive_type(boxed_type) ||
@@ -191,6 +195,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
         let merge_label: String = "merge_" + c.type_counter;
         let fail_label: String = "unbox_fail_" + c.type_counter;
         let null_return_label: String = "ret_null_" + c.type_counter;
+
         c.type_counter += 1;
 
         let can_be_null: Bool = is_ref_type(ref c, expected_type) || is_pointer_type(ref c, expected_type);
@@ -227,9 +232,8 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
 
         if (expected_type == TYPE_GENERIC_STRUCT || expected_type == TYPE_GENERIC_CLASS) {
             let match_acc: String = "false";
-            let candidate: Int = 1;
-            while (candidate < c.type_counter) {
-                let candidate_info: StructInfo = c.struct_id_map.lookup("" + candidate);
+            for (let candidate: Int = 1; candidate < c.type_counter; candidate++) {
+                let candidate_info: StructInfo = c.struct_id_map.lookup(candidate);
                 let accepts: Bool = false;
                 if (candidate == TYPE_STRING) { accepts = true; }
                 if (has_struct(candidate_info) && !candidate_info.is_enum && !candidate_info.is_interface) {
@@ -251,7 +255,6 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
                         match_acc = combined;
                     }
                 }
-                candidate += 1;
             }
             if (match_acc == "false") {
                 c.output_file.write(c.indent + is_match + " = icmp eq i1 false, true\n");
@@ -306,7 +309,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
             unboxed_reg = next_reg(ref c);
             c.output_file.write(c.indent + unboxed_reg + " = bitcast i64 " + payload_low + " to double\n");
         } else {
-            let exp_s_info: StructInfo = c.struct_id_map.lookup("" + expected_repr);
+            let exp_s_info: StructInfo = c.struct_id_map.lookup(expected_repr);
             if (has_struct(exp_s_info) && exp_s_info.is_interface) {
                 let object_ptr: String = next_reg(ref c);
                 c.output_file.write(c.indent + object_ptr + " = inttoptr i64 " + payload_low + " to i8*\n");
@@ -356,7 +359,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
             } else if (is_nullable_reference_type(ref c, expected_type)) {
                 zero_val = "null";
             }
-            let expected_info: StructInfo = c.struct_id_map.lookup("" + expected_repr);
+            let expected_info: StructInfo = c.struct_id_map.lookup(expected_repr);
             if (has_struct(expected_info) && expected_info.is_interface) {
                 zero_val = "zeroinitializer";
             }
@@ -375,6 +378,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
                 emit_retain_value(ref c, final_val_reg, expected_type);
                 result_owned = true;
             }
+
             emit_release_owned(ref c, val_res);
         }
 
@@ -385,11 +389,14 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
         if (is_pointer_type(ref c, expected_type)) {
             return CompileResult(reg="null", type=expected_type, origin_type=expected_type);
         }
+
         throw_type_error(pos, "'nullptr' can only be assigned to explicit pointer types.");
+
         return CompileResult(reg="0", type=expected_type, origin_type=expected_type);
     }
+
     if (val_res.type == TYPE_NULL) {
-        let ex_s: StructInfo = c.struct_id_map.lookup("" + expected_type);
+        let ex_s: StructInfo = c.struct_id_map.lookup(expected_type);
         if (has_struct(ex_s) && ex_s.is_interface) {
             return CompileResult(reg="zeroinitializer", type=expected_type, origin_type=expected_type);
         }
@@ -397,10 +404,12 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
             throw_type_error(pos, "Keyword 'null' cannot be assigned to explicit pointer types. Use 'nullptr'.");
             return CompileResult(reg="0", type=expected_type, origin_type=expected_type);
         }
+
         if (!is_nullable_reference_type(ref c, expected_type)) {
             throw_type_error(pos, "Type " + get_type_name(ref c, expected_type) + " cannot be null.");
             return CompileResult(reg="zeroinitializer", type=expected_type, origin_type=expected_type);
         }
+
         return CompileResult(reg="null", type=expected_type, origin_type=expected_type);
     }
 
@@ -408,12 +417,14 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
         let widened_int: CompileResult = widen_int(ref c, val_res, expected_type);
         if (widened_int.type == expected_type) { return widened_int; }
     }
+
     if (expected_type == TYPE_CHAR && val_res.type == TYPE_BYTE) {
         let char_reg: String = next_reg(ref c);
         c.output_file.write(c.indent + char_reg + " = zext i8 " + val_res.reg + " to i32\n");
 
         return CompileResult(reg=char_reg, type=TYPE_CHAR, origin_type=TYPE_BYTE);
     }
+
     if (expected_type == TYPE_FLOAT && val_res.type == TYPE_INT) {
         return promote_to_float(ref c, val_res);
     }
@@ -426,21 +437,22 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
 
     if (expected_type == TYPE_GENERIC_ENUM) {
         if (val_res.type >= 100) {
-            let s_info: StructInfo = c.struct_id_map.lookup("" + val_res.type);
+            let s_info: StructInfo = c.struct_id_map.lookup(val_res.type);
             if (has_struct(s_info) && s_info.is_enum) {
                 return CompileResult(reg=val_res.reg, type=TYPE_GENERIC_ENUM, origin_type=val_res.type);
             }
         }
     }
+
     if (val_res.type == TYPE_GENERIC_ENUM && expected_type >= 100) {
-        let s_info: StructInfo = c.struct_id_map.lookup("" + expected_type);
+        let s_info: StructInfo = c.struct_id_map.lookup(expected_type);
         if (has_struct(s_info) && s_info.is_enum) {
             return CompileResult(reg=val_res.reg, type=expected_type, origin_type=origin);
         }
     }
 
-    let ex_info: StructInfo = c.struct_id_map.lookup("" + expected_type);
-    let val_info: StructInfo = c.struct_id_map.lookup("" + val_res.type);
+    let ex_info: StructInfo = c.struct_id_map.lookup(expected_type);
+    let val_info: StructInfo = c.struct_id_map.lookup(val_res.type);
 
     if (has_struct(ex_info) && ex_info.is_interface) {
         if (has_struct(val_info) && val_info.is_class) {
@@ -448,14 +460,18 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
                 throw_type_error(pos, "Interface '" + interface_diagnostic_name(ref c, expected_type) + "' uses Self and can only be used as a static constraint.");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             if (!class_has_interface(ref c, val_info, ex_info)) {
                 throw_type_error(pos, "Class '" + val_info.name + "' does not implement interface '" + ex_info.name + "'.");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             let itable_name: String = "@itable." + val_info.name + "." + ex_info.name;
             let itable_len: Int = 0;
             if (ex_info.vtable is !null) { itable_len = ex_info.vtable.length(); }
+
             let obj_cast: String = next_reg(ref c);
+
             c.output_file.write(c.indent + obj_cast + " = bitcast " + val_info.llvm_name + "* " + val_res.reg + " to i8*\n");
 
             let s1: String = next_reg(ref c);
@@ -469,6 +485,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
             } else {
                 c.output_file.write(c.indent + s2 + " = insertvalue { i8*, i8* } " + s1 + ", i8* null, 1\n");
             }
+
             return CompileResult(reg=s2, type=expected_type, origin_type=val_res.type, owns_ref=val_res.owns_ref, is_const_access=val_res.is_const_access);
         }
     }
@@ -496,6 +513,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
 
                 return CompileResult(reg=erased, type=expected_type, origin_type=val_res.type, is_const_access=val_res.is_const_access);
             }
+
             let cast_reg: String = next_reg(ref c);
             let src_ty: String = get_llvm_type_str(ref c, val_res.type);
 
@@ -504,8 +522,9 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
             return CompileResult(reg=cast_reg, type=expected_type, origin_type=val_res.type, owns_ref=val_res.owns_ref, is_const_access=val_res.is_const_access);
         }
     }
+
     if ((val_res.type == TYPE_GENERIC_STRUCT || val_res.type == TYPE_GENERIC_CLASS) && expected_type >= 100) {
-        if (has_struct(c.struct_id_map.lookup("" + expected_type)) || has_symbol(c.vector_base_map.lookup("" + expected_type))) {
+        if (has_struct(c.struct_id_map.lookup(expected_type)) || has_symbol(c.vector_base_map.lookup(expected_type))) {
             if (origin >= 100) {
                 let compatible: Bool = origin == expected_type;
                 if (val_res.type == TYPE_GENERIC_STRUCT) {
@@ -521,6 +540,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
             } else {
                 emit_erased_type_check(ref c, val_res.reg, expected_type, pos);
             }
+
             let cast_reg: String = next_reg(ref c);
             let dest_ty: String = get_llvm_type_str(ref c, expected_type);
             if (is_value_struct(ref c, expected_type)) {
@@ -554,6 +574,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
 
                 return CompileResult(reg=cast_reg, type=expected_type, origin_type=origin);
             }
+
             return CompileResult(reg=val_res.reg, type=expected_type, origin_type=origin);
         }
     }
@@ -582,36 +603,41 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
 
     if (expected_type == TYPE_GENERIC_FUNCTION) {
         if (val_res.type >= 100) {
-            let f_check: SymbolInfo = c.func_ret_map.lookup("" + val_res.type);
+            let f_check: SymbolInfo = c.func_ret_map.lookup(val_res.type);
             if (has_symbol(f_check)) {
                 return CompileResult(reg=val_res.reg, type=expected_type, origin_type=val_res.type, owns_ref=val_res.owns_ref);
             }
         }
     }
+
     if (expected_type == TYPE_GENERIC_METHOD) {
         if (val_res.type >= 100) {
-            let m_check: SymbolInfo = c.method_ret_map.lookup("" + val_res.type);
+            let m_check: SymbolInfo = c.method_ret_map.lookup(val_res.type);
             if (has_symbol(m_check)) {
                 return CompileResult(reg=val_res.reg, type=expected_type, origin_type=val_res.type, owns_ref=val_res.owns_ref);
             }
         }
     }
+
     if (val_res.type == TYPE_GENERIC_FUNCTION && expected_type >= 100) {
-        if (has_symbol(c.func_ret_map.lookup("" + expected_type))) {
+        if (has_symbol(c.func_ret_map.lookup(expected_type))) {
             if (origin != 0 && !callable_types_compatible(ref c, origin, expected_type)) {
                 throw_type_error(pos, "Cannot restore Function as " + get_type_name(ref c, expected_type));
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             emit_erased_type_check(ref c, val_res.reg, expected_type, pos);
             return CompileResult(reg=val_res.reg, type=expected_type, origin_type=origin, owns_ref=val_res.owns_ref);
         }
     }
+
     if (val_res.type == TYPE_GENERIC_METHOD && expected_type >= 100) {
-        if (has_symbol(c.method_ret_map.lookup("" + expected_type))) {
+        if (has_symbol(c.method_ret_map.lookup(expected_type))) {
             if (origin != 0 && !callable_types_compatible(ref c, origin, expected_type)) {
                 throw_type_error(pos, "Cannot restore Method as " + get_type_name(ref c, expected_type));
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             emit_erased_type_check(ref c, val_res.reg, expected_type, pos);
             return CompileResult(reg=val_res.reg, type=expected_type, origin_type=origin, owns_ref=val_res.owns_ref);
         }
@@ -629,12 +655,12 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
         }
     }
 
-    let expected_arr: ArrayInfo = c.array_info_map.lookup("" + expected_type);
+    let expected_arr: ArrayInfo = c.array_info_map.lookup(expected_type);
     if (has_array_info(expected_arr) && expected_arr.size == -1) {
         let elem_type: Int = expected_arr.base_type;
         let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
 
-        let val_arr: ArrayInfo = c.array_info_map.lookup("" + val_res.type);
+        let val_arr: ArrayInfo = c.array_info_map.lookup(val_res.type);
         if (has_array_info(val_arr) && val_arr.size > 0 && val_arr.base_type == elem_type) {
             let data_ptr: String = next_reg(ref c);
             c.output_file.write(c.indent + data_ptr + " = getelementptr inbounds " + val_arr.llvm_name + ", " + val_arr.llvm_name + "* " + val_res.reg + ", i32 0, i32 0\n");
@@ -642,7 +668,7 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
             return emit_slice_copy(ref c, elem_type, data_ptr, "0", "" + val_arr.size, pos);
         }
 
-        let val_vec: SymbolInfo = c.vector_base_map.lookup("" + val_res.type);
+        let val_vec: SymbolInfo = c.vector_base_map.lookup(val_res.type);
         if (has_symbol(val_vec) && val_vec.type == elem_type) {
             let vec_struct_ty: String = get_vector_llvm_type(ref c, elem_type);
             let size_ty: String = get_size_llvm_type();
@@ -663,8 +689,10 @@ func emit_implicit_cast(ref c: Compiler, val_res: CompileResult, expected_type: 
                 size_i32 = next_reg(ref c);
                 c.output_file.write(c.indent + size_i32 + " = trunc " + size_ty + " " + size_val + " to i32\n");
             }
+
             let copied: CompileResult = emit_slice_copy(ref c, elem_type, data_ptr, "0", size_i32, pos);
             emit_release_owned(ref c, val_res);
+
             return copied;
         }
     }
@@ -1290,7 +1318,7 @@ func compile_explicit_type_cast(ref c: Compiler, value: CompileResult, target_ty
     }
 
     let check_type: Int = value.type;
-    let source_info: StructInfo = c.struct_id_map.lookup("" + check_type);
+    let source_info: StructInfo = c.struct_id_map.lookup(check_type);
     if (has_struct(source_info) && source_info.is_enum) { check_type = TYPE_INT; }
 
     let valid: String = "";
@@ -1334,6 +1362,7 @@ func compile_type_cast(ref c: Compiler, val_res: CompileResult, target_type: Int
             is_const_access=val_res.is_const_access
         );
         let converted: CompileResult = compile_type_cast(ref c, raw, target_repr, pos);
+
         converted.type = target_type;
         return converted;
     }
@@ -1359,7 +1388,7 @@ func compile_type_cast(ref c: Compiler, val_res: CompileResult, target_type: Int
     let src_is_int: Bool = is_integer_type(val_res.type) || val_res.type == TYPE_BOOL;
     let dst_is_int: Bool = is_integer_type(target_type) || target_type == TYPE_BOOL;
 
-    let src_info: StructInfo = c.struct_id_map.lookup("" + val_res.type);
+    let src_info: StructInfo = c.struct_id_map.lookup(val_res.type);
     let src_is_enum: Bool = has_struct(src_info) && src_info.is_enum;
     if (src_is_enum && is_integer_type(target_type)) {
         let dst_bits: Int = get_type_bitwidth(target_type);
@@ -1371,6 +1400,7 @@ func compile_type_cast(ref c: Compiler, val_res: CompileResult, target_type: Int
         } else {
             c.output_file.write(c.indent + res_reg + " = zext i32 " + val_res.reg + " to " + dst_ty_str + "\n");
         }
+
         return CompileResult(reg=res_reg, type=target_type, origin_type=0);
     }
 
@@ -1390,6 +1420,7 @@ func compile_type_cast(ref c: Compiler, val_res: CompileResult, target_type: Int
 
         return CompileResult(reg=res_reg, type=target_type, origin_type=0);
     }
+
     if (src_is_int && dst_is_ptr) {
         c.output_file.write(c.indent + res_reg + " = inttoptr " + src_ty_str + " " + val_res.reg + " to " + dst_ty_str + "\n");
 
@@ -1402,6 +1433,7 @@ func compile_type_cast(ref c: Compiler, val_res: CompileResult, target_type: Int
         } else {
             c.output_file.write(c.indent + res_reg + " = fpext float " + val_res.reg + " to double\n");
         }
+
         return CompileResult(reg=res_reg, type=target_type, origin_type=0);
     }
 
@@ -1413,6 +1445,7 @@ func compile_type_cast(ref c: Compiler, val_res: CompileResult, target_type: Int
 
         return CompileResult(reg=res_reg, type=target_type, origin_type=0);
     }
+
     if (src_is_float && dst_is_int) {
         let op: String = "fptosi";
         if (is_unsigned_integer(target_type) || target_type == TYPE_BOOL) { op = "fptoui"; }
@@ -1437,6 +1470,7 @@ func compile_type_cast(ref c: Compiler, val_res: CompileResult, target_type: Int
 
             c.output_file.write(c.indent + res_reg + " = " + op + " " + src_ty_str + " " + val_res.reg + " to " + dst_ty_str + "\n");
         }
+
         return CompileResult(reg=res_reg, type=target_type, origin_type=0);
     }
 

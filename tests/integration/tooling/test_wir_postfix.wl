@@ -76,8 +76,8 @@ func check_postfix_statement() -> Bool {
 }
 
 func check_postfix_index() -> Bool {
-    let vectors: Dict(String, SymbolInfo) = Dict();
-    vectors.put("100", SymbolInfo(type=TYPE_INT));
+    let vectors: Dict(Int, SymbolInfo) = Dict();
+    vectors.put(100, SymbolInfo(type=TYPE_INT));
     let source: Compiler = Compiler(arena=new_ast_arena(), ptr_base_map=Dict(), vector_base_map=vectors, array_info_map=Dict(), struct_id_map=Dict());
     let pos: Position = postfix_position();
     let target: NodeID = add_var_access_node(ref source.arena, VarAccessNode(type=NODE_VAR_ACCESS, name_tok=postfix_token(TOK_IDENTIFIER, "values"), pos=pos));
@@ -88,14 +88,18 @@ func check_postfix_index() -> Bool {
     let body: NodeID = add_block_node(ref source.arena, BlockNode(type=NODE_BLOCK, stmts=[result]));
     let args: Vector(Struct) = [TypeListNode(type=100, pass_mode=PARAM_VALUE), TypeListNode(type=TYPE_INT, pass_mode=PARAM_VALUE)];
     let info: FuncInfo = FuncInfo(name="post_index", base_name="post_index", ret_type=TYPE_INT, arg_types=args, arg_names=["values", "index"], is_varargs=false, abi_name="");
+
     let program: WirModule = new_wir_module("x86_64-pc-windows-msvc", 64);
     let types: WirTypeMap = new_wir_type_map();
     wir_lower_function_body(ref types, ref source, ref program, info, body);
     if (types.errors.length() != 0) { return false; }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) { return false; }
+
     let text: String = print_wir(program)?;
     catch(err) { return false; }
+
     return postfix_contains(text, "check.bounds") && postfix_contains(text, "index.addr") && postfix_contains(text, "add") && postfix_contains(text, "store");
 }
 

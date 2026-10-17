@@ -62,7 +62,7 @@ func wir_lower_string_constant(ref types: WirTypeMap, ref program: WirModule, va
 
 func wir_static_array(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: NodeID, source_type: Int, pos: Position) -> WirValueID {
     let repr: Int = get_repr_type(ref source, source_type);
-    let info: ArrayInfo = source.array_info_map.lookup("" + repr);
+    let info: ArrayInfo = source.array_info_map.lookup(repr);
     if (!has_array_info(info) || info.size < 0 || node_tag(node) != NODE_VECTOR_LIT) {
         return NO_WIR_VALUE;
     }
@@ -76,25 +76,28 @@ func wir_static_array(ref types: WirTypeMap, ref source: Compiler, ref program: 
         types.errors.append("Partially initialized static arrays are not supported by WIR yet");
         return NO_WIR_VALUE;
     }
+
     let elements: Vector(WirValueID) = [];
-    let i: Int = 0;
-    while (i < literal.elements.length()) {
+    for (let i: Int = 0; i < literal.elements.length(); i++) {
         let argument: ArgNode = literal.elements[i];
         if ((argument.name is !null && argument.name.length() != 0) || argument.is_spread) {
             types.errors.append("Static array initializer contains a named or spread element");
             return NO_WIR_VALUE;
         }
+
         let value: WirValueID = wir_lower_static_value(ref types, ref source, ref program, argument.val, info.base_type, pos);
         if (value == NO_WIR_VALUE) { return NO_WIR_VALUE; }
+
         elements.append(value);
-        i++;
     }
+
     return wir_const_aggregate(ref program, type_id, elements);
 }
 
 func wir_static_struct(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: NodeID, source_type: Int, pos: Position) -> WirValueID {
     if (node_tag(node) != NODE_CALL || source.struct_id_map is null) { return NO_WIR_VALUE; }
-    let info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, source_type));
+
+    let info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, source_type));
     if (!has_struct(info) || info.is_class || info.is_interface ||
         info.is_enum || has_node(info.init_body)) {
         return NO_WIR_VALUE;
@@ -103,6 +106,7 @@ func wir_static_struct(ref types: WirTypeMap, ref source: Compiler, ref program:
     let call: CallNode = get_call_node(ref source.arena, node);
     let field_count: Int = 0;
     if (info.fields is !null) { field_count = info.fields.length(); }
+
     let argument_count: Int = 0;
     if (call.args is !null) { argument_count = call.args.length(); }
     if (argument_count != field_count) {
@@ -113,19 +117,19 @@ func wir_static_struct(ref types: WirTypeMap, ref source: Compiler, ref program:
     let values: Vector(WirValueID) = [];
     let assigned: Vector(Bool) = [];
     let i: Int = 0;
-    while (i < field_count) {
+    for (; i < field_count; i++) {
         values.append(NO_WIR_VALUE);
         assigned.append(false);
-        i++;
     }
+
     let saw_named: Bool = false;
-    i = 0;
-    while (i < argument_count) {
+    for (i = 0; i < argument_count; i++) {
         let argument: ArgNode = call.args[i];
         if (argument.is_spread) {
             types.errors.append("Static struct initializer contains a spread argument");
             return NO_WIR_VALUE;
         }
+
         let field_index: Int = i;
         if (argument.name is !null && argument.name.length() != 0) {
             saw_named = true;
@@ -139,25 +143,30 @@ func wir_static_struct(ref types: WirTypeMap, ref source: Compiler, ref program:
             types.errors.append("Positional argument follows a named argument in a static struct initializer");
             return NO_WIR_VALUE;
         }
+
         if (field_index < 0 || field_index >= field_count || assigned[field_index]) {
             types.errors.append("Static struct field is initialized more than once");
             return NO_WIR_VALUE;
         }
+
         let field: FieldInfo = info.fields[field_index];
         let value: WirValueID = wir_lower_static_value(ref types, ref source, ref program, argument.val, field.type, pos);
         if (value == NO_WIR_VALUE) { return NO_WIR_VALUE; }
+
         values[field_index] = value;
         assigned[field_index] = true;
-        i++;
     }
+
     let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, source_type);
     return wir_const_aggregate(ref program, type_id, values);
 }
 
 func wir_lower_static_value(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: NodeID, source_type: Int, pos: Position) -> WirValueID {
     if (!has_node(node)) { return NO_WIR_VALUE; }
+
     let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, source_type);
     if (type_id == NO_WIR_TYPE) { return NO_WIR_VALUE; }
+
     let repr: Int = get_repr_type(ref source, source_type);
     let kind: Int = node_tag(node);
 
@@ -177,12 +186,15 @@ func wir_lower_static_value(ref types: WirTypeMap, ref source: Compiler, ref pro
         (is_pointer_type(ref source, source_type) || source_type == TYPE_ANYPTR)) {
         return wir_null(ref program, type_id);
     }
+
     if (kind == NODE_NULL && !is_pointer_type(ref source, source_type) && is_nullable_reference_type(ref source, source_type)) {
         if (program.arena.types[wir_id_index(UInt32(type_id))].kind == WirTypeKind.Pointer) {
             return wir_null(ref program, type_id);
         }
+
         return wir_const_zero(ref program, type_id);
     }
+
     if (repr == TYPE_STRING && kind == NODE_STRING) {
         return wir_lower_string_constant(ref types, ref program, get_string_node(ref source.arena, node).tok.value);
     }
@@ -196,16 +208,20 @@ func wir_lower_static_value(ref types: WirTypeMap, ref source: Compiler, ref pro
         let value: UInt128 = eval_const_wide(ref source, node, pos, is_unsigned_integer(repr));
         return wir_const_int(ref program, type_id, wir_truncate_integer(value, get_type_bitwidth(repr)));
     }
+
     if (repr == TYPE_FLOAT || repr == TYPE_FLOAT32) {
         let value: Float = eval_const_float(ref source, node, pos);
         if (repr == TYPE_FLOAT32) { value = Float(Float32(value)); }
+
         return wir_const_float(ref program, type_id, value);
     }
-    if (source.array_info_map is !null && has_array_info(source.array_info_map.lookup("" + repr))) {
+
+    if (source.array_info_map is !null && has_array_info(source.array_info_map.lookup(repr))) {
         return wir_static_array(ref types, ref source, ref program, node, source_type, pos);
     }
-    if (source.struct_id_map is !null && has_struct(source.struct_id_map.lookup("" + repr))) {
+    if (source.struct_id_map is !null && has_struct(source.struct_id_map.lookup(repr))) {
         return wir_static_struct(ref types, ref source, ref program, node, source_type, pos);
     }
+
     return NO_WIR_VALUE;
 }

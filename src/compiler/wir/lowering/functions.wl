@@ -307,13 +307,17 @@ func wir_argument_type(ref state: WirFunctionLowering, ref source: Compiler, nod
         if (is_fallible_type(ref source, wrapped)) {
             return get_inner_fallible_type(ref source, wrapped);
         }
+
         return wrapped;
     }
+
     if (node_tag(node) == NODE_UNARYOP) {
         let unary: UnaryOpNode = get_unary_node(ref source.arena, node);
         if (unary.op_tok.type == TOK_NOT) { return TYPE_BOOL; }
+
         return wir_argument_type(ref state, ref source, unary.node);
     }
+
     if (node_tag(node) == NODE_BINOP) {
         let binary: BinOpNode = get_binop_node(ref source.arena, node);
         let left_type: Int = wir_argument_type(ref state, ref source, binary.left);
@@ -326,18 +330,23 @@ func wir_argument_type(ref state: WirFunctionLowering, ref source: Compiler, nod
             binary.op_tok.type == TOK_IS) {
             return TYPE_BOOL;
         }
+
         if (binary.op_tok.type == TOK_POW) { return TYPE_FLOAT; }
         if (get_repr_type(ref source, left_type) == TYPE_STRING || get_repr_type(ref source, right_type) == TYPE_STRING) {
             if (binary.op_tok.type == TOK_PLUS) {
                 if (left_type == right_type && has_named_type(get_named_type(ref source, left_type))) {
                     return left_type;
                 }
+
                 return TYPE_STRING;
             }
+
             return TYPE_POISON;
         }
+
         return wir_binary_type(ref state, ref source, WirExpr(value=NO_WIR_VALUE, source_type=left_type), WirExpr(value=NO_WIR_VALUE, source_type=right_type), binary.left, binary.right);
     }
+
     if (node_tag(node) == NODE_CALL) {
         let call: CallNode = get_call_node(ref source.arena, node);
         let info: FuncInfo = wir_direct_function(ref state, ref source, call.callee);
@@ -346,24 +355,25 @@ func wir_argument_type(ref state: WirFunctionLowering, ref source: Compiler, nod
             if (call.preserve_fallible || !is_fallible_type(ref source, info.ret_type)) {
                 return info.ret_type;
             }
+
             return get_inner_fallible_type(ref source, info.ret_type);
         }
+
         if (has_node(call.callee) && node_tag(call.callee) == NODE_FIELD_ACCESS) {
             let access: FieldAccessNode = get_field_access_node(ref source.arena, call.callee);
             let owner_type: Int = get_repr_type(ref source, wir_argument_type(ref state, ref source, access.obj));
             let owner: StructInfo = StructInfo();
-            if (source.struct_id_map is !null) { owner = source.struct_id_map.lookup("" + owner_type); }
+            if (source.struct_id_map is !null) { owner = source.struct_id_map.lookup(owner_type); }
             if (has_struct(owner) && owner.is_class) {
                 let target: FuncInfo = FuncInfo();
-                let method_index: Int = 0;
-                while (owner.vtable is !null && method_index < owner.vtable.length()) {
+                for (let method_index: Int = 0; owner.vtable is !null && method_index < owner.vtable.length(); method_index++) {
                     let method_info: FuncInfo = owner.vtable[method_index];
                     if (method_info.base_name == access.field_name) {
                         target = method_info;
                         break;
                     }
-                    method_index++;
                 }
+
                 if (!has_func(target) && source.func_table is !null) {
                     target = source.func_table.lookup(owner.name + "_" + access.field_name);
                 }
@@ -371,6 +381,7 @@ func wir_argument_type(ref state: WirFunctionLowering, ref source: Compiler, nod
                     if (call.preserve_fallible || !is_fallible_type(ref source, target.ret_type)) {
                         return target.ret_type;
                     }
+
                     return get_inner_fallible_type(ref source, target.ret_type);
                 }
             }
@@ -385,14 +396,19 @@ func wir_argument_type(ref state: WirFunctionLowering, ref source: Compiler, nod
         let call_type: Int = get_expr_type(ref source, node);
         if (call_type != 0 && call_type != TYPE_POISON) {
             if (call.preserve_fallible || !is_fallible_type(ref source, call_type)) { return call_type; }
+
             return get_inner_fallible_type(ref source, call_type);
         }
+
         return TYPE_POISON;
     }
+
     let source_type: Int = wir_lvalue_type(ref state, ref source, node);
     if (source_type != TYPE_POISON) { return source_type; }
+
     source_type = get_expr_type(ref source, node);
     if (source_type == 0) { return TYPE_POISON; }
+
     return source_type;
 }
 
@@ -400,17 +416,22 @@ func wir_generic_argument_type(ref state: WirFunctionLowering, ref source: Compi
     if (parameter.pass_mode == PARAM_REF && has_node(argument.val) && node_tag(argument.val) == NODE_REF) {
         return wir_lvalue_type(ref state, ref source, get_ref_node(ref source.arena, argument.val).node);
     }
+
     let actual_type: Int = wir_argument_type(ref state, ref source, argument.val);
+
     if (parameter.pass_mode == PARAM_REF) {
-        let pointer: SymbolInfo = source.ptr_base_map.lookup("" + actual_type);
+        let pointer: SymbolInfo = source.ptr_base_map.lookup(actual_type);
         if (has_symbol(pointer)) { actual_type = pointer.type; }
     }
+
     if (!argument.is_spread || !parameter.is_variadic) { return actual_type; }
 
-    let array: ArrayInfo = source.array_info_map.lookup("" + get_repr_type(ref source, actual_type));
+    let array: ArrayInfo = source.array_info_map.lookup(get_repr_type(ref source, actual_type));
     if (has_array_info(array)) { return array.base_type; }
-    let vector: SymbolInfo = source.vector_base_map.lookup("" + get_repr_type(ref source, actual_type));
+
+    let vector: SymbolInfo = source.vector_base_map.lookup(get_repr_type(ref source, actual_type));
     if (has_symbol(vector)) { return vector.type; }
+
     return actual_type;
 }
 
@@ -486,13 +507,15 @@ func wir_cast_target(ref source: Compiler, callee: NodeID) -> Int {
 
 func wir_cast_needs_check(ref source: Compiler, source_type: Int, target_type: Int) -> Bool {
     if (source_type == target_type) { return false; }
+
     source_type = get_repr_type(ref source, source_type);
     target_type = get_repr_type(ref source, target_type);
     if (source_type == TYPE_ANY_ERROR) { source_type = TYPE_INT; }
     if (source.struct_id_map is !null) {
-        let info: StructInfo = source.struct_id_map.lookup("" + source_type);
+        let info: StructInfo = source.struct_id_map.lookup(source_type);
         if (has_struct(info) && info.is_enum) { source_type = TYPE_INT; }
     }
+
     if (target_type == TYPE_BOOL) {
         return source_type != TYPE_BOOL;
     }
@@ -504,6 +527,7 @@ func wir_cast_needs_check(ref source: Compiler, source_type: Int, target_type: I
     let source_float: Bool = source_type == TYPE_FLOAT || source_type == TYPE_FLOAT32;
     if (source_float && is_integer_type(target_type)) { return true; }
     if (!is_integer_type(source_type) || !is_integer_type(target_type)) { return false; }
+
     let source_bits: Int = get_type_bitwidth(source_type);
     let target_bits: Int = get_type_bitwidth(target_type);
     let source_unsigned: Bool = is_unsigned_integer(source_type);
@@ -514,6 +538,7 @@ func wir_cast_needs_check(ref source: Compiler, source_type: Int, target_type: I
     if source_unsigned {
         return source_bits >= target_bits;
     }
+
     return true;
 }
 
@@ -1220,7 +1245,7 @@ func wir_implicit_numeric_cast(source_type: Int, target_type: Int) -> Bool {
 }
 
 func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, value: WirExpr, target_type: Int) -> WirExpr {
-    let variant: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, value.source_type));
+    let variant: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, value.source_type));
     if (!has_struct(variant) || variant.name != "$Variant") {
         return wir_no_expr();
     }
@@ -1231,6 +1256,7 @@ func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, re
     let tag_type: WirTypeID = wir_unsigned_int_type(ref program, 64);
     let expected_tag: WirValueID = wir_const_int(ref program, tag_type, UInt128(type_fingerprint(ref source, target_type)));
     let matches: WirValueID = wir_binary(ref program, state.block, WirOpcode.Equal, program.bool_type, tag, expected_tag, "", no_wir_location());
+
     wir_guard_runtime(ref state, ref program, matches, "__wl_fail_erased_type");
 
     let low_slot: WirValueID = wir_field_address(ref program, state.block, value.value, 1, "", no_wir_location());
@@ -1239,7 +1265,8 @@ func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, re
     if (target_wir == NO_WIR_TYPE) {
         return wir_no_expr();
     }
-    let target_info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, target_type));
+
+    let target_info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, target_type));
     if (has_struct(target_info) && target_info.is_interface) {
         let high_slot: WirValueID = wir_field_address(ref program, state.block, value.value, 2, "", no_wir_location());
         let high: WirValueID = wir_load(ref program, state.block, high_slot, "", no_wir_location());
@@ -1247,10 +1274,13 @@ func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, re
         let object: WirValueID = wir_cast(ref program, state.block, low, interface_wir.fields[0], "", no_wir_location());
         let table: WirValueID = wir_cast(ref program, state.block, high, interface_wir.fields[1], "", no_wir_location());
         let result: WirValueID = wir_struct_value(ref program, state.block, target_wir, [object, table], "", no_wir_location());
+
         wir_retain(ref program, state.block, object, no_wir_location());
         wir_track_owned(ref state, result, target_type);
+
         return WirExpr(value=result, source_type=target_type);
     }
+
     if (is_value_struct(ref source, target_type)) {
         let pointer: WirValueID = wir_cast(ref program, state.block, low, wir_pointer_type(ref program, target_wir), "", no_wir_location());
         let result: WirValueID = wir_load(ref program, state.block, pointer, "", no_wir_location());
@@ -1258,8 +1288,10 @@ func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, re
             wir_emit_ownership_value(ref state, ref source, ref program, result, target_type, true);
             wir_track_owned(ref state, result, target_type);
         }
+
         return WirExpr(value=result, source_type=target_type);
     }
+
     if (target_type == TYPE_INT128 || target_type == TYPE_UINT128) {
         let high_slot: WirValueID = wir_field_address(ref program, state.block, value.value, 2, "", no_wir_location());
         let high: WirValueID = wir_load(ref program, state.block, high_slot, "", no_wir_location());
@@ -1279,9 +1311,11 @@ func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, re
             "",
             no_wir_location()
         );
+
         let combined: WirValueID = wir_binary(ref program, state.block, WirOpcode.BitOr, wide_type, wide_low, shifted, "", no_wir_location());
         return WirExpr(value=wir_cast(ref program, state.block, combined, target_wir, "", no_wir_location()), source_type=target_type);
     }
+
     let target_kind: WirTypeKind = program.arena.types[wir_id_index(UInt32(target_wir))].kind;
     if (target_kind == WirTypeKind.Pointer) {
         let result: WirValueID = wir_cast(ref program, state.block, low, target_wir, "", no_wir_location());
@@ -1290,8 +1324,10 @@ func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, re
             wir_emit_ownership_value(ref state, ref source, ref program, result, target_type, true);
             wir_track_owned(ref state, result, target_type);
         }
+
         return lowered;
     }
+
     if ((target_kind == WirTypeKind.BoolType || target_kind == WirTypeKind.SignedInt || target_kind == WirTypeKind.UnsignedInt) && program.arena.types[wir_id_index(UInt32(target_wir))].bits <= 64) {
         return WirExpr(value=wir_cast(ref program, state.block, low, target_wir, "", no_wir_location()), source_type=target_type);
     }
@@ -1301,8 +1337,10 @@ func wir_unbox_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, re
     if (target_type == TYPE_FLOAT32) {
         let float_type: WirTypeID = wir_float_type(ref program, 64);
         let wide: WirValueID = wir_unary(ref program, state.block, WirOpcode.Bitcast, float_type, low, "", no_wir_location());
+
         return WirExpr(value=wir_cast(ref program, state.block, wide, target_wir, "", no_wir_location()), source_type=target_type);
     }
+
     state.errors.append("Variant payload for " + get_type_name(ref source, target_type) + " is not lowered to WIR yet");
     return wir_no_expr();
 }
@@ -1360,7 +1398,7 @@ func wir_variant_drop_function(ref types: WirTypeMap, ref source: Compiler, ref 
 
 func wir_box_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, value: WirExpr, variant: StructInfo) -> WirExpr {
     let boxed_type: Int = get_repr_type(ref source, value.source_type);
-    let boxed_info: StructInfo = source.struct_id_map.lookup("" + boxed_type);
+    let boxed_info: StructInfo = source.struct_id_map.lookup(boxed_type);
     let boxed_enum: Bool = has_struct(boxed_info) && boxed_info.is_enum;
     let supported: Bool = value.source_type == TYPE_NULL || value.source_type == TYPE_NULLPTR ||
                           is_primitive_type(boxed_type) || is_ref_type(ref source, value.source_type) ||
@@ -1375,6 +1413,7 @@ func wir_box_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
         state.errors.append("Variant boxing requires the memory_alloc compiler link");
         return wir_no_expr();
     }
+
     let allocator_id: WirFuncID = wir_find_function(program, allocator.name);
     if (allocator_id == NO_WIR_FUNC) {
         allocator_id = wir_lower_function_decl(ref types, ref source, ref program, allocator);
@@ -1395,6 +1434,7 @@ func wir_box_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
         "",
         no_wir_location()
     );
+
     wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [raw], [], no_wir_location());
 
     let drop_id: WirFuncID = wir_variant_drop_function(ref types, ref source, ref program, variant.type_id);
@@ -1413,6 +1453,7 @@ func wir_box_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
     let payload_type: WirTypeID = wir_signed_int_type(ref program, 64);
     let tag: UInt64 = type_fingerprint(ref source, value.source_type);
     if (value.source_type == TYPE_NULL || value.source_type == TYPE_NULLPTR) { tag = UInt64(0); }
+
     let low: WirValueID = wir_const_int(ref program, payload_type, UInt128(0U));
     let high: WirValueID = wir_const_int(ref program, payload_type, UInt128(0U));
 
@@ -1482,6 +1523,7 @@ func wir_box_variant(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
     wir_store(ref program, state.block, low, wir_field_address(ref program, state.block, object, 1, "", no_wir_location()), no_wir_location());
     wir_store(ref program, state.block, high, wir_field_address(ref program, state.block, object, 2, "", no_wir_location()), no_wir_location());
     wir_track_owned(ref state, object, variant.type_id);
+
     return WirExpr(value=object, source_type=variant.type_id);
 }
 
@@ -1623,16 +1665,15 @@ func wir_erase_class(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
 func wir_class_tag_matches(ref state: WirFunctionLowering, ref source: Compiler, ref program: WirModule, tag: WirValueID, target_type: Int) -> WirValueID {
     let uint32_type: WirTypeID = wir_unsigned_int_type(ref program, 32);
     let matches: WirValueID = wir_const_bool(ref program, false);
-    let candidate: Int = 100;
-    while (candidate < source.type_counter) {
-        let info: StructInfo = source.struct_id_map.lookup("" + candidate);
+    for (let candidate: Int = 100; candidate < source.type_counter; candidate++) {
+        let info: StructInfo = source.struct_id_map.lookup(candidate);
         if (has_struct(info) && info.is_class && is_subclass(ref source, candidate, target_type)) {
             let expected: WirValueID = wir_const_int(ref program, uint32_type, UInt128(UInt32(candidate)));
             let equal: WirValueID = wir_binary(ref program, state.block, WirOpcode.Equal, program.bool_type, tag, expected, "", no_wir_location());
             matches = wir_bool_or(ref program, state.block, matches, equal);
         }
-        candidate++;
     }
+
     return matches;
 }
 
@@ -1899,7 +1940,7 @@ func wir_bind_interface_method(
 func wir_lower_bound_method(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, access: FieldAccessNode) -> WirMemberCall {
     let owner_type: Int = get_repr_type(ref source, wir_argument_type(ref state, ref source, access.obj));
     let owner: StructInfo = StructInfo();
-    if (source.struct_id_map is !null) { owner = source.struct_id_map.lookup("" + owner_type); }
+    if (source.struct_id_map is !null) { owner = source.struct_id_map.lookup(owner_type); }
     if (!has_struct(owner)) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
@@ -1909,6 +1950,7 @@ func wir_lower_bound_method(ref state: WirFunctionLowering, ref types: WirTypeMa
     if (owner.is_class) {
         return wir_bind_class_method(ref state, ref types, ref source, ref program, access, owner);
     }
+
     return WirMemberCall(handled=false, value=wir_no_expr());
 }
 
@@ -1925,7 +1967,7 @@ func wir_lower_generic_method_value(
     let access: FieldAccessNode = get_field_access_node(ref source.arena, generic.base_type);
     let owner_type: Int = get_repr_type(ref source, wir_argument_type(ref state, ref source, access.obj));
     let owner: StructInfo = StructInfo();
-    if (source.struct_id_map is !null) { owner = source.struct_id_map.lookup("" + owner_type); }
+    if (source.struct_id_map is !null) { owner = source.struct_id_map.lookup(owner_type); }
     if (!has_struct(owner) || !owner.is_class) {
         state.errors.append("Generic methods can only be bound from class values");
         return WirMemberCall(handled=true, value=wir_no_expr());
@@ -2231,8 +2273,8 @@ func wir_cast_expr(
     let source_info: StructInfo = StructInfo();
     let target_info: StructInfo = StructInfo();
     if (source.struct_id_map is !null) {
-        source_info = source.struct_id_map.lookup("" + get_repr_type(ref source, value.source_type));
-        target_info = source.struct_id_map.lookup("" + get_repr_type(ref source, target_type));
+        source_info = source.struct_id_map.lookup(get_repr_type(ref source, value.source_type));
+        target_info = source.struct_id_map.lookup(get_repr_type(ref source, target_type));
     }
     if (has_struct(target_info) && target_info.name == "$Variant") {
         return wir_box_variant(ref state, ref types, ref source, ref program, value, target_info);
@@ -2259,10 +2301,10 @@ func wir_cast_expr(
         return wir_cast_expr(ref state, ref types, ref source, ref program, WirExpr(value=value.value, source_type=TYPE_INT), target_type, implicit);
     }
     let erased_callable: Bool = value.source_type == TYPE_GENERIC_FUNCTION || value.source_type == TYPE_GENERIC_METHOD;
-    let target_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup("" + target_type))) ||
-                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup("" + target_type)));
-    let source_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup("" + value.source_type))) ||
-                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup("" + value.source_type)));
+    let target_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup(target_type))) ||
+                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup(target_type)));
+    let source_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup(value.source_type))) ||
+                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup(value.source_type)));
     if (implicit && source_callable && target_callable && !callable_types_compatible(ref source, value.source_type, target_type)) {
         state.errors.append("incompatible callable types reached WIR conversion");
         return wir_no_expr();
@@ -2310,17 +2352,17 @@ func wir_cast_expr(
     }
     let target_array: ArrayInfo = ArrayInfo();
     if (source.array_info_map is !null) {
-        target_array = source.array_info_map.lookup("" + get_repr_type(ref source, target_type));
+        target_array = source.array_info_map.lookup(get_repr_type(ref source, target_type));
     }
     if (has_array_info(target_array) && target_array.size < 0) {
         let source_type: Int = get_repr_type(ref source, value.source_type);
         let source_array: ArrayInfo = ArrayInfo();
         let source_vector: SymbolInfo = SymbolInfo();
         if (source.array_info_map is !null) {
-            source_array = source.array_info_map.lookup("" + source_type);
+            source_array = source.array_info_map.lookup(source_type);
         }
         if (source.vector_base_map is !null) {
-            source_vector = source.vector_base_map.lookup("" + source_type);
+            source_vector = source.vector_base_map.lookup(source_type);
         }
         let size_type: WirTypeID = wir_unsigned_int_type(ref program, program.pointer_bits);
         let zero: WirValueID = wir_const_int(ref program, size_type, UInt128(0U));
@@ -2423,7 +2465,7 @@ func wir_identity_operand(ref state: WirFunctionLowering, ref types: WirTypeMap,
 
     let info: StructInfo = StructInfo();
     if (source.struct_id_map is !null) {
-        info = source.struct_id_map.lookup("" + get_repr_type(ref source, value.source_type));
+        info = source.struct_id_map.lookup(get_repr_type(ref source, value.source_type));
     }
     if (has_struct(info) && info.is_interface) {
         return WirExpr(value=wir_field(ref program, state.block, value.value, 0, "", no_wir_location()), source_type=TYPE_ANYPTR);
@@ -2434,16 +2476,19 @@ func wir_identity_operand(ref state: WirFunctionLowering, ref types: WirTypeMap,
         state.errors.append("identity comparison reached WIR lowering with a non-reference operand");
         return wir_no_expr();
     }
+
     let pointer_type: WirTypeID = wir_opaque_pointer(ref types, ref program);
     let pointer: WirValueID = value.value;
     if (value_type != pointer_type) {
         pointer = wir_cast(ref program, state.block, pointer, pointer_type, "", no_wir_location());
     }
+
     return WirExpr(value=pointer, source_type=TYPE_ANYPTR);
 }
 
 func wir_lvalue_type(ref state: WirFunctionLowering, ref source: Compiler, node: NodeID) -> Int {
     if (!has_node(node)) { return TYPE_POISON; }
+
     let kind: Int = node_tag(node);
     if (kind == NODE_STRING) { return TYPE_STRING; }
     if (kind == NODE_VAR_ACCESS) {
@@ -2452,46 +2497,56 @@ func wir_lvalue_type(ref state: WirFunctionLowering, ref source: Compiler, node:
         catch(err) {
             let global: WirSourceGlobal = wir_source_global(ref source, access.name_tok.value);
             if (has_wir_source_global(global)) { return global.source_type; }
+
             return TYPE_POISON;
         }
+
         return binding.source_type;
     }
+
     if (kind == NODE_FIELD_ACCESS) {
         let access: FieldAccessNode = get_field_access_node(ref source.arena, node);
         let object_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.obj));
-        let pointer: SymbolInfo = source.ptr_base_map.lookup("" + object_type);
+        let pointer: SymbolInfo = source.ptr_base_map.lookup(object_type);
         if (has_symbol(pointer)) { object_type = get_repr_type(ref source, pointer.type); }
-        let info: StructInfo = source.struct_id_map.lookup("" + object_type);
+        let info: StructInfo = source.struct_id_map.lookup(object_type);
         if (!has_struct(info) || info.is_enum) { return TYPE_POISON; }
+
         let field: FieldInfo = find_field(info, access.field_name);
         if (has_field(field)) { return field.type; }
+
         return TYPE_POISON;
     }
+
     if (kind == NODE_INDEX_ACCESS) {
         let access: IndexAccessNode = get_index_access_node(ref source.arena, node);
         let target_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.target));
         if (target_type == TYPE_STRING) { return TYPE_BYTE; }
-        let pointer: SymbolInfo = source.ptr_base_map.lookup("" + target_type);
+
+        let pointer: SymbolInfo = source.ptr_base_map.lookup(target_type);
         if (has_symbol(pointer)) { return pointer.type; }
-        let info: ArrayInfo = source.array_info_map.lookup("" + target_type);
+
+        let info: ArrayInfo = source.array_info_map.lookup(target_type);
         if (has_array_info(info)) { return info.base_type; }
-        let vector: SymbolInfo = source.vector_base_map.lookup("" + target_type);
+
+        let vector: SymbolInfo = source.vector_base_map.lookup(target_type);
         if (has_symbol(vector)) { return vector.type; }
-        let owner: StructInfo = source.struct_id_map.lookup("" + target_type);
+
+        let owner: StructInfo = source.struct_id_map.lookup(target_type);
         if (has_struct(owner) && owner.is_class) {
-            let method_index: Int = 0;
-            while (owner.vtable is !null && method_index < owner.vtable.length()) {
+            for (let method_index: Int = 0; owner.vtable is !null && method_index < owner.vtable.length(); method_index++) {
                 let method_info: FuncInfo = owner.vtable[method_index];
                 if (method_info.base_name == "get") { return method_info.ret_type; }
-                method_index++;
             }
         }
     }
+
     return TYPE_POISON;
 }
 
 func wir_stable_ref_target(ref state: WirFunctionLowering, ref source: Compiler, node: NodeID) -> Bool {
     if (!has_node(node)) { return false; }
+
     let kind: Int = node_tag(node);
     if (kind == NODE_VAR_ACCESS) {
         let access: VarAccessNode = get_var_access_node(ref source.arena, node);
@@ -2499,21 +2554,28 @@ func wir_stable_ref_target(ref state: WirFunctionLowering, ref source: Compiler,
         catch(err) {
             return has_wir_source_global(wir_source_global(ref source, access.name_tok.value));
         }
+
         return true;
     }
+
     if (kind == NODE_FIELD_ACCESS) {
         let access: FieldAccessNode = get_field_access_node(ref source.arena, node);
         let owner_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.obj));
         if (is_pointer_type(ref source, owner_type)) { return false; }
-        let owner: StructInfo = source.struct_id_map.lookup("" + owner_type);
+
+        let owner: StructInfo = source.struct_id_map.lookup(owner_type);
+
         return has_struct(owner) && !owner.is_class && wir_stable_ref_target(ref state, ref source, access.obj);
     }
+
     if (kind == NODE_INDEX_ACCESS) {
         let access: IndexAccessNode = get_index_access_node(ref source.arena, node);
         let target_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.target));
-        let array: ArrayInfo = source.array_info_map.lookup("" + target_type);
+        let array: ArrayInfo = source.array_info_map.lookup(target_type);
+
         return has_array_info(array) && array.size >= 0 && wir_stable_ref_target(ref state, ref source, access.target);
     }
+
     return false;
 }
 
@@ -2533,9 +2595,12 @@ func wir_enum_member(ref types: WirTypeMap, ref source: Compiler, node_id: NodeI
     if (!has_node(node.obj)) {
         return WirEnumValue();
     }
+
     let owner: String = format_ast_path(ref source, node.obj);
     if (owner == "<unknown_path>") { return WirEnumValue(); }
+
     let source_name: String = owner + "." + node.field_name;
+
     if (source.current_file_global_aliases is !null) {
         let mapped: String = source.current_file_global_aliases.lookup(source_name);
         if (mapped is !null) {
@@ -2543,6 +2608,7 @@ func wir_enum_member(ref types: WirTypeMap, ref source: Compiler, node_id: NodeI
             if (mapped_value.source_type != 0) { return mapped_value; }
         }
     }
+
     let value: WirEnumValue = WirEnumValue();
     if (source.current_package_prefix is !null && source.current_package_prefix.length() != 0) {
         value = wir_enum_value(ref types, ref source, source.current_package_prefix + owner, node.field_name);
@@ -2551,6 +2617,7 @@ func wir_enum_member(ref types: WirTypeMap, ref source: Compiler, node_id: NodeI
 
     let owner_dot: Int = 0;
     while (owner_dot < owner.length() && owner[owner_dot] != '.') { owner_dot++; }
+
     if (owner_dot >= owner.length()) {
         value = wir_enum_value(ref types, ref source, owner, node.field_name);
         if (value.source_type != 0) { return value; }
@@ -2558,6 +2625,7 @@ func wir_enum_member(ref types: WirTypeMap, ref source: Compiler, node_id: NodeI
 
     let separator: Int = 0;
     while (separator < owner.length() && owner[separator] != '.') { separator++; }
+
     if (separator < owner.length() && source.current_file_visible_prefixes is !null) {
         let root: String = owner.slice(0, separator);
         let prefix: String = source.current_file_visible_prefixes.lookup(root);
@@ -2575,25 +2643,29 @@ func wir_enum_member(ref types: WirTypeMap, ref source: Compiler, node_id: NodeI
             if (value.source_type != 0) { return value; }
         }
     }
+
     if (source.global_type_aliases is !null) {
         let mapped: String = source.global_type_aliases.lookup(owner);
         if (mapped is !null) {
             return wir_enum_value(ref types, ref source, mapped, node.field_name);
         }
     }
+
     let resolved_type: Int = get_expr_type(ref source, node_id);
-    let info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, resolved_type));
+    let info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, resolved_type));
     if (has_struct(info) && info.is_enum) {
         let field: FieldInfo = find_field(info, node.field_name);
         if (has_field(field)) {
             return WirEnumValue(source_type=resolved_type, value=Long(field.offset));
         }
     }
+
     return WirEnumValue();
 }
 
 func wir_lvalue_const(ref state: WirFunctionLowering, ref source: Compiler, node: NodeID) -> Bool {
     if (!has_node(node)) { return false; }
+
     let kind: Int = node_tag(node);
     if (kind == NODE_VAR_ACCESS) {
         let access: VarAccessNode = get_var_access_node(ref source.arena, node);
@@ -2602,27 +2674,35 @@ func wir_lvalue_const(ref state: WirFunctionLowering, ref source: Compiler, node
             let global: WirSourceGlobal = wir_source_global(ref source, access.name_tok.value);
             return has_wir_source_global(global) && global.is_const;
         }
+
         return binding.is_const || binding.is_const_access;
     }
+
     if (kind == NODE_FIELD_ACCESS) {
         let access: FieldAccessNode = get_field_access_node(ref source.arena, node);
         if (wir_lvalue_const(ref state, ref source, access.obj)) { return true; }
+
         let object_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.obj));
-        let info: StructInfo = source.struct_id_map.lookup("" + object_type);
+        let info: StructInfo = source.struct_id_map.lookup(object_type);
         let field: FieldInfo = find_field(info, access.field_name);
+
         return has_field(field) && field.is_const;
     }
+
     if (kind == NODE_INDEX_ACCESS) {
         return wir_lvalue_const(ref state, ref source, get_index_access_node(ref source.arena, node).target);
     }
+
     return false;
 }
 
 func wir_field_const(ref state: WirFunctionLowering, ref source: Compiler, object: NodeID, name: String) -> Bool {
     if (wir_lvalue_const(ref state, ref source, object)) { return true; }
+
     let object_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, object));
-    let info: StructInfo = source.struct_id_map.lookup("" + object_type);
+    let info: StructInfo = source.struct_id_map.lookup(object_type);
     let field: FieldInfo = find_field(info, name);
+
     return has_field(field) && field.is_const;
 }
 
@@ -2644,16 +2724,18 @@ func wir_addressable_node(ref source: Compiler, node: NodeID) -> Bool {
 func wir_lower_field_lvalue(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, object_node: NodeID, name: String) -> WirExpr {
     let object_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, object_node));
     let indirect: Bool = false;
-    let pointer: SymbolInfo = source.ptr_base_map.lookup("" + object_type);
+    let pointer: SymbolInfo = source.ptr_base_map.lookup(object_type);
     if (has_symbol(pointer)) {
         object_type = get_repr_type(ref source, pointer.type);
         indirect = true;
     }
-    let info: StructInfo = source.struct_id_map.lookup("" + object_type);
+
+    let info: StructInfo = source.struct_id_map.lookup(object_type);
     if (!has_struct(info) || info.is_interface || info.is_enum) {
         state.errors.append("field '" + name + "' has no addressable owner for source type " + object_type + " in WIR lowering");
         return wir_no_expr();
     }
+
     let field: FieldInfo = find_field(info, name);
     if (!has_field(field)) {
         state.errors.append("field '" + name + "' does not exist on '" + info.name + "' during WIR lowering");
@@ -2673,6 +2755,7 @@ func wir_lower_field_lvalue(ref state: WirFunctionLowering, ref types: WirTypeMa
             return wir_no_expr();
         }
     }
+
     return WirExpr(value=wir_field_address(ref program, state.block, object.value, field.offset, "", no_wir_location()), source_type=field.type);
 }
 
@@ -2692,7 +2775,7 @@ func wir_lower_index_lvalue(
         return wir_no_expr();
     }
 
-    let pointer: SymbolInfo = source.ptr_base_map.lookup("" + target_type);
+    let pointer: SymbolInfo = source.ptr_base_map.lookup(target_type);
     if (has_symbol(pointer)) {
         if (pointer.type == TYPE_VOID) {
             state.errors.append("Void pointer reached WIR lowering with an index operation");
@@ -2706,7 +2789,7 @@ func wir_lower_index_lvalue(
         return WirExpr(value=wir_index_address(ref program, state.block, target.value, index.value, "", no_wir_location()), source_type=pointer.type);
     }
 
-    let info: ArrayInfo = source.array_info_map.lookup("" + target_type);
+    let info: ArrayInfo = source.array_info_map.lookup(target_type);
     if (has_array_info(info)) {
         if (info.size >= 0) {
             let target: WirExpr = wir_lower_lvalue(ref state, ref types, ref source, ref program, target_node);
@@ -2743,7 +2826,7 @@ func wir_lower_index_lvalue(
         return WirExpr(value=wir_index_address(ref program, state.block, data, absolute, "", no_wir_location()), source_type=info.base_type);
     }
 
-    let vector: SymbolInfo = source.vector_base_map.lookup("" + target_type);
+    let vector: SymbolInfo = source.vector_base_map.lookup(target_type);
     if (has_symbol(vector)) {
         let target: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, target_node);
         if (target.value == NO_WIR_VALUE) {
@@ -2765,18 +2848,17 @@ func wir_lower_index_lvalue(
 
 func wir_lower_index_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, access: IndexAccessNode, preserve_fallible: Bool) -> WirExpr {
     let target_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.target));
-    let owner: StructInfo = source.struct_id_map.lookup("" + target_type);
+    let owner: StructInfo = source.struct_id_map.lookup(target_type);
     if (has_struct(owner) && owner.is_class) {
         let has_get: Bool = false;
-        let i: Int = 0;
-        while (owner.vtable is !null && i < owner.vtable.length()) {
+        for (let i: Int = 0; owner.vtable is !null && i < owner.vtable.length(); i++) {
             let candidate: FuncInfo = owner.vtable[i];
             if (candidate.base_name == "get") {
                 has_get = true;
                 break;
             }
-            i++;
         }
+
         if has_get {
             let callee: NodeID = add_field_access_node(ref source.arena, FieldAccessNode(type=NODE_FIELD_ACCESS, obj=access.target, field_name="get", pos=access.pos));
             let arguments: Vector(ArgNode) = [ArgNode(val=access.index_node, name=null)];
@@ -2785,6 +2867,7 @@ func wir_lower_index_expr(ref state: WirFunctionLowering, ref types: WirTypeMap,
             if (result.handled) { return result.value; }
         }
     }
+
     if (target_type == TYPE_STRING) {
         let target: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, access.target);
         let index: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, access.index_node);
@@ -2795,10 +2878,12 @@ func wir_lower_index_expr(ref state: WirFunctionLowering, ref types: WirTypeMap,
             state.errors.append("String index reached WIR lowering with a non-Int type");
             return wir_no_expr();
         }
+
         wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [target.value], [], no_wir_location());
         let data: WirValueID = wir_load(ref program, state.block, wir_field_address(ref program, state.block, target.value, 0, "", no_wir_location()), "", no_wir_location());
         let length: WirValueID = wir_load(ref program, state.block, wir_field_address(ref program, state.block, target.value, 1, "", no_wir_location()), "", no_wir_location());
         wir_append(ref program, state.block, WirOpcode.BoundsCheck, program.void_type, [index.value, length], [], no_wir_location());
+
         return WirExpr(value=wir_load(
             ref program,
             state.block,
@@ -2812,6 +2897,7 @@ func wir_lower_index_expr(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (address.value == NO_WIR_VALUE) {
         return wir_no_expr();
     }
+
     return WirExpr(value=wir_load(ref program, state.block, address.value, "", no_wir_location()), source_type=address.source_type);
 }
 
@@ -2987,11 +3073,12 @@ func wir_generic_constructor(ref source: Compiler, node: NodeID) -> GenericTempl
 func wir_lower_array_literal(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: NodeID, expected_type: Int) -> WirExpr {
     let source_type: Int = get_repr_type(ref source, expected_type);
     let vector: SymbolInfo = SymbolInfo();
-    if (source.vector_base_map is !null) { vector = source.vector_base_map.lookup("" + source_type); }
+    if (source.vector_base_map is !null) { vector = source.vector_base_map.lookup(source_type); }
     if (has_symbol(vector)) {
         return wir_lower_vector_literal(ref state, ref types, ref source, ref program, node, source_type, vector.type);
     }
-    let info: ArrayInfo = source.array_info_map.lookup("" + source_type);
+
+    let info: ArrayInfo = source.array_info_map.lookup(source_type);
     if (!has_array_info(info) || info.size < 0) {
         state.errors.append("array literal reached WIR lowering without a fixed-array target type");
         return wir_no_expr();
@@ -3002,31 +3089,35 @@ func wir_lower_array_literal(ref state: WirFunctionLowering, ref types: WirTypeM
         state.errors.append("array literal has more elements than its target type in WIR lowering");
         return wir_no_expr();
     }
+
     let elements: Vector(WirValueID) = [];
-    let i: Int = 0;
-    while (i < literal.elements.length()) {
+    for (let i: Int = 0; i < literal.elements.length(); i++) {
         let argument: ArgNode = literal.elements[i];
         if ((argument.name is !null && argument.name.length() != 0) || argument.is_spread) {
             state.errors.append("array literal contains a named or spread element in WIR lowering");
             return wir_no_expr();
         }
+
         let element: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, argument.val, info.base_type);
         if (element.value == NO_WIR_VALUE) {
             return wir_no_expr();
         }
+
         element = wir_cast_expr(ref state, ref types, ref source, ref program, element, info.base_type, true);
         if (element.value == NO_WIR_VALUE) {
             return wir_no_expr();
         }
+
         wir_move_or_retain(ref state, ref source, ref program, element);
         elements.append(element.value);
-        i++;
     }
+
     let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, expected_type);
     let result: WirValueID = wir_array_value(ref program, state.block, type_id, elements, "", no_wir_location());
     if (wir_value_needs_drop(ref source, expected_type)) {
         wir_track_owned(ref state, result, expected_type);
     }
+
     return WirExpr(value=result, source_type=expected_type);
 }
 
@@ -3360,8 +3451,8 @@ func wir_lower_variadic_source(
     }
 
     let source_type: Int = get_repr_type(ref source, wir_argument_type(ref state, ref source, argument.val));
-    let array: ArrayInfo = source.array_info_map.lookup("" + source_type);
-    let vector: SymbolInfo = source.vector_base_map.lookup("" + source_type);
+    let array: ArrayInfo = source.array_info_map.lookup(source_type);
+    let vector: SymbolInfo = source.vector_base_map.lookup(source_type);
     let size_type: WirTypeID = wir_unsigned_int_type(ref program, program.pointer_bits);
     let zero: WirValueID = wir_const_int(ref program, size_type, UInt128(0U));
 
@@ -3422,7 +3513,7 @@ func wir_lower_variadic_pack(
     arguments: Vector(ArgNode),
     slice_type: Int
 ) -> WirExpr {
-    let slice: ArrayInfo = source.array_info_map.lookup("" + get_repr_type(ref source, slice_type));
+    let slice: ArrayInfo = source.array_info_map.lookup(get_repr_type(ref source, slice_type));
     if (!has_array_info(slice) || slice.size >= 0) {
         state.errors.append("Variadic parameter does not have an Array view type in WIR lowering");
         return wir_no_expr();
@@ -3944,6 +4035,7 @@ func wir_lower_slice_access(ref state: WirFunctionLowering, ref types: WirTypeMa
     if (target.value == NO_WIR_VALUE) {
         return wir_no_expr();
     }
+
     let target_type: Int = get_repr_type(ref source, target.source_type);
     let omitted: Bool = !has_node(node.start_idx) && !has_node(node.end_idx);
 
@@ -3953,14 +4045,17 @@ func wir_lower_slice_access(ref state: WirFunctionLowering, ref types: WirTypeMa
                 throw_type_error(node.pos, "String views currently require a full slice expression.");
                 return wir_no_expr();
             }
+
             return target;
         }
+
         wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [target.value], [], no_wir_location());
         let length: WirValueID = wir_load(ref program, state.block, wir_field_address(ref program, state.block, target.value, 1, "", no_wir_location()), "", no_wir_location());
         let range: WirSliceRange = wir_slice_range(ref state, ref types, ref source, ref program, node, length);
         if (range.start == NO_WIR_VALUE) {
             return wir_no_expr();
         }
+
         let int_type: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, TYPE_INT);
         let start: WirValueID = wir_cast(ref program, state.block, range.start, int_type, "", no_wir_location());
         let span: WirValueID = wir_cast(ref program, state.block, range.length, int_type, "", no_wir_location());
@@ -3970,6 +4065,7 @@ func wir_lower_slice_access(ref state: WirFunctionLowering, ref types: WirTypeMa
             state.errors.append("String slice runtime function is unavailable during WIR lowering");
             return wir_no_expr();
         }
+
         let function_id: WirFuncID = wir_find_function(program, slice.name);
         if (function_id == NO_WIR_FUNC) {
             function_id = wir_lower_function_decl(ref types, ref source, ref program, slice);
@@ -3977,13 +4073,15 @@ func wir_lower_slice_access(ref state: WirFunctionLowering, ref types: WirTypeMa
         if (function_id == NO_WIR_FUNC) {
             return wir_no_expr();
         }
+
         let result: WirValueID = wir_call(ref program, state.block, wir_function_value(ref program, function_id), [target.value, start, end], "", no_wir_location());
+
         wir_track_owned(ref state, result, target.source_type);
         return WirExpr(value=result, source_type=target.source_type);
     }
 
-    let array: ArrayInfo = source.array_info_map.lookup("" + target_type);
-    let vector: SymbolInfo = source.vector_base_map.lookup("" + target_type);
+    let array: ArrayInfo = source.array_info_map.lookup(target_type);
+    let vector: SymbolInfo = source.vector_base_map.lookup(target_type);
     if (!has_array_info(array) && !has_symbol(vector)) {
         state.errors.append("type " + get_type_name(ref source, target.source_type) + " reached unsupported slice lowering");
         return wir_no_expr();
@@ -4039,11 +4137,14 @@ func wir_lower_slice_access(ref state: WirFunctionLowering, ref types: WirTypeMa
     if (range.start == NO_WIR_VALUE) {
         return wir_no_expr();
     }
+
     let absolute_start: WirValueID = wir_binary(ref program, state.block, WirOpcode.Add, size_type, source_start, range.start, "", no_wir_location());
     let slice_type: Int = get_slice_type_id(ref source, element_type);
+
     if (!shared) {
         return wir_copy_slice(ref state, ref types, ref source, ref program, slice_type, element_type, source_data, absolute_start, range.length);
     }
+
     return wir_make_slice(ref state, ref types, ref source, ref program, slice_type, owner, data_slot, size_slot, absolute_start, range.length, false);
 }
 
@@ -4128,7 +4229,7 @@ func wir_call_class_field_initializers(
     object: WirValueID
 ) -> Void {
     if (info.parent_id != 0) {
-        let parent: StructInfo = source.struct_id_map.lookup("" + info.parent_id);
+        let parent: StructInfo = source.struct_id_map.lookup(info.parent_id);
         if (has_struct(parent)) {
             wir_call_class_field_initializers(ref state, ref types, ref source, ref program, parent, object);
         }
@@ -4299,44 +4400,43 @@ func wir_lower_class_constructor(ref state: WirFunctionLowering, ref types: WirT
 }
 
 func wir_lower_interface_value(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, value: WirExpr, target_type: Int) -> WirExpr {
-    let class_info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, value.source_type));
-    let interface_info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, target_type));
+    let class_info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, value.source_type));
+    let interface_info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, target_type));
     if (!has_struct(class_info) || !class_info.is_class || !has_struct(interface_info) || !interface_info.is_interface) {
         return wir_no_expr();
     }
+
     let method_index: Int = 0;
-    while (interface_info.vtable is !null && method_index < interface_info.vtable.length()) {
+    for (; interface_info.vtable is !null && method_index < interface_info.vtable.length(); method_index++) {
         let method_def: MethodDefNode = interface_info.vtable[method_index];
         let uses_self: Bool = type_node_contains_self(source.arena, method_def.return_type);
-        let param_index: Int = 0;
-        while (!uses_self && method_def.params is !null && param_index < method_def.params.length()) {
+        for (let param_index: Int = 0; !uses_self && method_def.params is !null && param_index < method_def.params.length(); param_index++) {
             uses_self = type_node_contains_self(source.arena, method_def.params[param_index].type_tok);
-            param_index++;
         }
+
         if uses_self {
             throw_type_error(no_position(), "Interface '" + interface_diagnostic_name(ref source, interface_info.type_id) + "' uses Self and can only be used as a static constraint.");
             return wir_no_expr();
         }
-        method_index++;
     }
+
     if (!class_has_interface(ref source, class_info, interface_info)) {
         let declared: String = "";
-        let i: Int = 0;
-        while (class_info.interfaces is !null && i < class_info.interfaces.length()) {
+        for (let i: Int = 0; class_info.interfaces is !null && i < class_info.interfaces.length(); i++) {
             let item: TypeListNode = class_info.interfaces[i];
             if (declared.length() != 0) { declared += ", "; }
             declared += "" + item.type;
-            i++;
         }
+
         throw_type_error(no_position(), "Class '" + class_info.name + "' does not implement interface '" + interface_info.name + "'.");
         return wir_no_expr();
     }
+
     let table_id: WirGlobalID = wir_find_global(program, wir_interface_table_name(class_info, interface_info));
     if (table_id == NO_WIR_GLOBAL) {
         let raw_pointer: WirTypeID = wir_opaque_pointer(ref types, ref program);
         let entries: Vector(WirValueID) = [];
-        method_index = 0;
-        while (interface_info.vtable is !null && method_index < interface_info.vtable.length()) {
+        for (method_index = 0; interface_info.vtable is !null && method_index < interface_info.vtable.length(); method_index++) {
             let required: MethodDefNode = interface_info.vtable[method_index];
             let implementation: FuncInfo = find_interface_implementation(ref source, class_info, interface_info, required);
             let function_id: WirFuncID = NO_WIR_FUNC;
@@ -4350,9 +4450,10 @@ func wir_lower_interface_value(ref state: WirFunctionLowering, ref types: WirTyp
                 state.errors.append("Interface method '" + interface_info.name + "." + required.name_tok.value + "' has no WIR implementation");
                 return wir_no_expr();
             }
+
             entries.append(wir_const_address(ref program, raw_pointer, wir_function_value(ref program, function_id), 0L));
-            method_index++;
         }
+
         let table_type: WirTypeID = wir_dispatch_table_type(ref types, ref program, entries.length());
         table_id = wir_add_global(
             ref program,
@@ -4363,6 +4464,7 @@ func wir_lower_interface_value(ref state: WirFunctionLowering, ref types: WirTyp
             true
         );
     }
+
     if (table_id == NO_WIR_GLOBAL) {
         state.errors.append("interface dispatch table was not emitted before conversion");
         return wir_no_expr();
@@ -4374,6 +4476,7 @@ func wir_lower_interface_value(ref state: WirFunctionLowering, ref types: WirTyp
     if (wir_take_owned(ref state, value.value)) {
         wir_track_owned(ref state, result, target_type);
     }
+
     return WirExpr(value=result, source_type=target_type);
 }
 
@@ -4417,7 +4520,7 @@ func wir_lower_length_call(
         return WirMemberCall(handled=true, value=WirExpr(value=wir_load(ref program, state.block, length_address, "", no_wir_location()), source_type=TYPE_INT));
     }
 
-    let array: ArrayInfo = source.array_info_map.lookup("" + source_type);
+    let array: ArrayInfo = source.array_info_map.lookup(source_type);
     if (has_array_info(array)) {
         if (array.size >= 0) {
             let int_type: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, TYPE_INT);
@@ -4437,7 +4540,7 @@ func wir_lower_length_call(
         return WirMemberCall(handled=true, value=wir_size_to_int(ref state, ref types, ref source, ref program, length));
     }
 
-    let vector: SymbolInfo = source.vector_base_map.lookup("" + source_type);
+    let vector: SymbolInfo = source.vector_base_map.lookup(source_type);
     if (has_symbol(vector)) {
         wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [value.value], [], no_wir_location());
         let length: WirValueID = wir_load(ref program, state.block, wir_field_address(ref program, state.block, value.value, 0, "", no_wir_location()), "", no_wir_location());
@@ -4541,7 +4644,7 @@ func wir_lower_vector_append(
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
     let source_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.obj));
-    let vector: SymbolInfo = source.vector_base_map.lookup("" + source_type);
+    let vector: SymbolInfo = source.vector_base_map.lookup(source_type);
     if (!has_symbol(vector)) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
@@ -4668,7 +4771,7 @@ func wir_lower_vector_drop(
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
     let source_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, access.obj));
-    let vector: SymbolInfo = source.vector_base_map.lookup("" + source_type);
+    let vector: SymbolInfo = source.vector_base_map.lookup(source_type);
     if (!has_symbol(vector)) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
@@ -4886,6 +4989,7 @@ func wir_lower_super_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (!has_node(call.callee) || node_tag(call.callee) != NODE_FIELD_ACCESS) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
+
     let access: FieldAccessNode = get_field_access_node(ref source.arena, call.callee);
     if (!has_node(access.obj) || node_tag(access.obj) != NODE_SUPER) {
         return WirMemberCall(handled=false, value=wir_no_expr());
@@ -4896,12 +5000,14 @@ func wir_lower_super_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
         state.errors.append("super reached WIR lowering outside a method");
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
-    let current: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, self.source_type));
+
+    let current: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, self.source_type));
     if (!has_struct(current) || !current.is_class || current.parent_id == 0) {
         state.errors.append("super reached WIR lowering in a class without a parent");
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
-    let parent: StructInfo = source.struct_id_map.lookup("" + current.parent_id);
+
+    let parent: StructInfo = source.struct_id_map.lookup(current.parent_id);
     if (!has_struct(parent)) {
         state.errors.append("parent class metadata is unavailable during WIR lowering");
         return WirMemberCall(handled=true, value=wir_no_expr());
@@ -4912,11 +5018,13 @@ func wir_lower_super_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     else if (method_name == "deinit") {
         method_name = "$deinit";
     }
+
     let target: FuncInfo = source.func_table.lookup(parent.name + "_" + method_name);
     if (!has_func(target)) {
         state.errors.append("parent method '" + access.field_name + "' is unavailable during WIR lowering");
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     let function_id: WirFuncID = wir_find_function(program, target.name);
     if (function_id == NO_WIR_FUNC) {
         function_id = wir_lower_function_decl(ref types, ref source, ref program, target);
@@ -4924,6 +5032,7 @@ func wir_lower_super_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (function_id == NO_WIR_FUNC) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
     let bound: BoundCallArgs = bind_native_args(call.args, target, 1, call.pos);
 
@@ -4934,6 +5043,7 @@ func wir_lower_super_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (wir_value_type(ref program, parent_self) != parent_type) {
         parent_self = wir_cast(ref program, state.block, parent_self, parent_type, "", no_wir_location());
     }
+
     let lowered: WirCallArguments = wir_lower_bound_call_arguments(
         ref state,
         ref types,
@@ -4949,11 +5059,10 @@ func wir_lower_super_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (!lowered.valid) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     let arguments: Vector(WirValueID) = [parent_self];
-    let i: Int = 0;
-    while (i < lowered.values.length()) {
+    for (let i: Int = 0; i < lowered.values.length(); i++) {
         arguments.append(lowered.values[i]);
-        i++;
     }
 
     let result: WirValueID = wir_call(ref program, state.block, wir_function_value(ref program, function_id), arguments, "", no_wir_location());
@@ -4961,6 +5070,7 @@ func wir_lower_super_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (wir_value_needs_drop(ref source, target.ret_type)) {
         wir_track_owned(ref state, result, target.ret_type);
     }
+
     return WirMemberCall(handled=true, value=WirExpr(value=result, source_type=target.ret_type));
 }
 
@@ -4968,9 +5078,10 @@ func wir_lower_class_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (!has_node(call.callee) || node_tag(call.callee) != NODE_FIELD_ACCESS) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
+
     let access: FieldAccessNode = get_field_access_node(ref source.arena, call.callee);
     let object_type: Int = get_repr_type(ref source, wir_argument_type(ref state, ref source, access.obj));
-    let owner: StructInfo = source.struct_id_map.lookup("" + object_type);
+    let owner: StructInfo = source.struct_id_map.lookup(object_type);
     if (!has_struct(owner) || has_field(find_field(owner, access.field_name))) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
@@ -4989,8 +5100,10 @@ func wir_lower_class_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
             target = candidate;
             break;
         }
+
         slot++;
     }
+
     if (!has_func(target)) { target = source.func_table.lookup(owner.name + "_" + access.field_name); }
     if (!has_func(target)) {
         return WirMemberCall(handled=false, value=wir_no_expr());
@@ -5015,6 +5128,7 @@ func wir_lower_class_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (function_id == NO_WIR_FUNC) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
     let bound: BoundCallArgs = bind_native_args(call.args, target, 1, call.pos);
 
@@ -5023,6 +5137,7 @@ func wir_lower_class_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (object.value == NO_WIR_VALUE) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [object.value], [], no_wir_location());
     let table_slot: WirValueID = wir_field_address(ref program, state.block, object.value, 0, "", no_wir_location());
     let table: WirValueID = wir_load(ref program, state.block, table_slot, "", no_wir_location());
@@ -5045,16 +5160,16 @@ func wir_lower_class_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (!lowered.valid) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     let signature: WirType = program.arena.types[wir_id_index(UInt32(function.type_id))];
     let receiver: WirValueID = object.value;
     if (signature.parameters.length() != 0 && wir_value_type(ref program, receiver) != signature.parameters[0]) {
         receiver = wir_cast(ref program, state.block, receiver, signature.parameters[0], "self", no_wir_location());
     }
     let arguments: Vector(WirValueID) = [receiver];
-    let i: Int = 0;
-    while (i < lowered.values.length()) {
+
+    for (let i: Int = 0; i < lowered.values.length(); i++) {
         arguments.append(lowered.values[i]);
-        i++;
     }
 
     let result: WirValueID = wir_call_typed(ref program, state.block, callee, function.type_id, arguments, "", no_wir_location());
@@ -5062,6 +5177,7 @@ func wir_lower_class_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     if (wir_value_needs_drop(ref source, target.ret_type)) {
         wir_track_owned(ref state, result, target.ret_type);
     }
+
     return WirMemberCall(handled=true, value=WirExpr(value=result, source_type=target.ret_type));
 }
 
@@ -5073,6 +5189,7 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
         callee = generic_callee.base_type;
         if (explicit is null) { explicit = generic_callee.type_args; }
     }
+
     if (!has_node(callee) || node_tag(callee) != NODE_FIELD_ACCESS) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
@@ -5082,7 +5199,8 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
     if (source.struct_id_map is null || source.generic_methods is null) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
-    let owner: StructInfo = source.struct_id_map.lookup("" + owner_type);
+
+    let owner: StructInfo = source.struct_id_map.lookup(owner_type);
     if (!has_struct(owner) || !owner.is_class) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
@@ -5097,6 +5215,7 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
         let current: FuncInfo = source.func_table.lookup(source.generic_method_key);
         if (has_func(current) && current.base_name == access.field_name) { target = current; }
     }
+
     if (!has_func(target)) {
         let type_arguments: Vector(Struct) = [];
         if (explicit is !null) {
@@ -5105,7 +5224,7 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
             let definition: MethodDefNode = get_method_def_node(ref source.arena, generic.node);
             let inferred: Dict(String, SymbolInfo) = Dict();
             let i: Int = 0;
-            while (call.args is !null && definition.params is !null && i < call.args.length()) {
+            for (; call.args is !null && definition.params is !null && i < call.args.length(); i++) {
                 let argument: ArgNode = call.args[i];
                 let parameter_index: Int = generic_call_param(definition.params, argument, i);
                 if (parameter_index >= 0) {
@@ -5114,24 +5233,24 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
                         return WirMemberCall(handled=true, value=wir_no_expr());
                     }
                 }
-                i++;
             }
-            i = 0;
-            while (i < generic.type_params.length()) {
+            for (i = 0; i < generic.type_params.length(); i++) {
                 let parameter: GenericParamNode = generic.type_params[i];
                 let actual: SymbolInfo = inferred.lookup(parameter.name_tok.value);
                 if (!has_symbol(actual)) {
                     return WirMemberCall(handled=true, value=wir_no_expr());
                 }
                 type_arguments.append(TypeListNode(type=actual.type));
-                i++;
             }
         }
+
         if (type_arguments is null) {
             return WirMemberCall(handled=true, value=wir_no_expr());
         }
+
         target = register_generic_method(ref source, generic, owner, type_arguments, call.pos);
     }
+
     if (!has_func(target)) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
@@ -5146,6 +5265,7 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
     if (function_id == NO_WIR_FUNC) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
     let bound: BoundCallArgs = bind_native_args(call.args, target, 1, call.pos);
 
@@ -5154,6 +5274,7 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
     if (object.value == NO_WIR_VALUE) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [object.value], [], no_wir_location());
     let lowered: WirCallArguments = wir_lower_bound_call_arguments(
         ref state,
@@ -5170,16 +5291,16 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
     if (!lowered.valid) {
         return WirMemberCall(handled=true, value=wir_no_expr());
     }
+
     let signature: WirType = program.arena.types[wir_id_index(UInt32(function.type_id))];
     let receiver: WirValueID = object.value;
     if (signature.parameters.length() != 0 && wir_value_type(ref program, receiver) != signature.parameters[0]) {
         receiver = wir_cast(ref program, state.block, receiver, signature.parameters[0], "self", no_wir_location());
     }
     let arguments: Vector(WirValueID) = [receiver];
-    let i: Int = 0;
-    while (i < lowered.values.length()) {
+
+    for (let i: Int = 0; i < lowered.values.length(); i++) {
         arguments.append(lowered.values[i]);
-        i++;
     }
 
     let result: WirValueID = wir_call(ref program, state.block, wir_function_value(ref program, function_id), arguments, "", no_wir_location());
@@ -5187,6 +5308,7 @@ func wir_lower_generic_method_call(ref state: WirFunctionLowering, ref types: Wi
     if (wir_value_needs_drop(ref source, target.ret_type)) {
         wir_track_owned(ref state, result, target.ret_type);
     }
+
     return WirMemberCall(handled=true, value=WirExpr(value=result, source_type=target.ret_type));
 }
 
@@ -5538,7 +5660,7 @@ func wir_lower_protocol_comparison(
     if (left.source_type != right.source_type || source.struct_id_map is null) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
-    let owner: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, left.source_type));
+    let owner: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, left.source_type));
     if (!has_struct(owner) || !owner.is_class) {
         return WirMemberCall(handled=false, value=wir_no_expr());
     }
@@ -5590,12 +5712,13 @@ func wir_lower_map_literal(ref state: WirFunctionLowering, ref types: WirTypeMap
     let literal: MapLitNode = get_map_lit_node(ref source.arena, node);
     let dict_info: StructInfo = StructInfo();
     if (expected_type != TYPE_AUTO && expected_type != TYPE_POISON) {
-        dict_info = source.struct_id_map.lookup("" + get_repr_type(ref source, expected_type));
+        dict_info = source.struct_id_map.lookup(get_repr_type(ref source, expected_type));
     }
     if (!is_typed_dict(ref source, dict_info)) {
         dict_info = source.struct_table.lookup("Dict");
         if (!has_struct(dict_info)) { dict_info = source.struct_table.lookup("dict.Dict"); }
     }
+
     if (!has_struct(dict_info)) {
         state.errors.append("Dict is not available while lowering a map literal to WIR");
         return wir_no_expr();
@@ -5607,16 +5730,17 @@ func wir_lower_map_literal(ref state: WirFunctionLowering, ref types: WirTypeMap
         if (capacity < 8) { capacity = 8; }
         let token: Token = Token(type=TOK_INT, value="" + capacity, line=literal.pos.ln, col=literal.pos.col);
         let capacity_node: NodeID = add_int_node(ref source.arena, IntNode(type=NODE_INT, tok=token, pos=literal.pos));
+
         constructor_arguments.append(ArgNode(val=capacity_node, name=null));
     }
+
     let constructor: CallNode = CallNode(type=NODE_CALL, callee=NO_NODE, args=constructor_arguments, type_args=null, pos=literal.pos, preserve_fallible=false);
     let result: WirExpr = wir_lower_class_constructor(ref state, ref types, ref source, ref program, constructor, dict_info);
     if (result.value == NO_WIR_VALUE) {
         return wir_no_expr();
     }
 
-    let i: Int = 0;
-    while (literal.pairs is !null && i < literal.pairs.length()) {
+    for (let i: Int = 0; literal.pairs is !null && i < literal.pairs.length(); i++) {
         let pair: MapPairNode = literal.pairs[i];
         if (!is_typed_dict(ref source, dict_info)) {
             let key_type: Int = wir_argument_type(ref state, ref source, pair.key);
@@ -5625,13 +5749,14 @@ func wir_lower_map_literal(ref state: WirFunctionLowering, ref types: WirTypeMap
                 return wir_no_expr();
             }
         }
+
         let arguments: Vector(ArgNode) = [ArgNode(val=pair.key, name=null), ArgNode(val=pair.value, name=null)];
         let call_result: WirExpr = wir_call_class_method_value(ref state, ref types, ref source, ref program, result, dict_info, "put", arguments, literal.pos);
         if (call_result.source_type == TYPE_POISON) {
             return wir_no_expr();
         }
-        i++;
     }
+
     return result;
 }
 
@@ -5701,7 +5826,7 @@ func wir_lower_expected_expr(ref state: WirFunctionLowering, ref types: WirTypeM
         return wir_lower_array_literal(ref state, ref types, ref source, ref program, node, expected_type);
     }
     if (has_node(node) && node_tag(node) == NODE_CALL && expected_type >= 100 && source.generic_instance_templates is !null) {
-        let expected_info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, expected_type));
+        let expected_info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, expected_type));
         let expected_template: GenericTemplate = source.generic_instance_templates.lookup("" + get_repr_type(ref source, expected_type));
         if (has_struct(expected_info) && has_template(expected_template)) {
             let call: CallNode = get_call_node(ref source.arena, node);
@@ -5721,6 +5846,7 @@ func wir_lower_expected_expr(ref state: WirFunctionLowering, ref types: WirTypeM
             }
         }
     }
+
     let value: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, node);
     if (value.value == NO_WIR_VALUE || expected_type == TYPE_AUTO || expected_type == TYPE_POISON) {
         return value;
@@ -5728,6 +5854,7 @@ func wir_lower_expected_expr(ref state: WirFunctionLowering, ref types: WirTypeM
     if (wir_is_numeric_literal(ref source, node) && wir_source_numeric(get_repr_type(ref source, value.source_type)) && wir_source_numeric(get_repr_type(ref source, expected_type))) {
         return wir_cast_expr(ref state, ref types, ref source, ref program, value, expected_type, false);
     }
+
     return value;
 }
 
@@ -5872,7 +5999,9 @@ func wir_compare_errors(ref state: WirFunctionLowering, ref types: WirTypeMap, r
 
 func wir_is_enum_type(ref source: Compiler, source_type: Int) -> Bool {
     if (source_type == TYPE_GENERIC_ENUM) { return true; }
-    let info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, source_type));
+
+    let info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, source_type));
+
     return has_struct(info) && info.is_enum;
 }
 
@@ -6244,6 +6373,7 @@ func wir_print_value(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
     if (source_type == TYPE_INT128) {
         return wir_print_formatted(ref state, ref types, ref source, ref program, value.value, source_type, "format_int128", TYPE_INT128);
     }
+
     if (source_type == TYPE_UINT128) {
         return wir_print_formatted(ref state, ref types, ref source, ref program, value.value, source_type, "format_uint128", TYPE_UINT128);
     }
@@ -6252,7 +6382,7 @@ func wir_print_value(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
     }
 
     let info: StructInfo = StructInfo();
-    if (source.struct_id_map is !null) { info = source.struct_id_map.lookup("" + source_type); }
+    if (source.struct_id_map is !null) { info = source.struct_id_map.lookup(source_type); }
     if (has_struct(info)) {
         if (info.is_enum) {
             return wir_print_enum(ref state, ref types, ref source, ref program, value.value, info);
@@ -6265,17 +6395,20 @@ func wir_print_value(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
                 return wir_print_class_display(ref state, ref types, ref source, ref program, value.value, info);
             }
         }
+
         if (info.name != "$Variant" && !info.is_interface) {
             return wir_print_struct(ref state, ref types, ref source, ref program, value.value, info);
         }
     }
+
     let vector: SymbolInfo = SymbolInfo();
-    if (source.vector_base_map is !null) { vector = source.vector_base_map.lookup("" + source_type); }
+    if (source.vector_base_map is !null) { vector = source.vector_base_map.lookup(source_type); }
     if (has_symbol(vector)) {
         return wir_print_vector(ref state, ref types, ref source, ref program, value.value, vector.type);
     }
+
     let array: ArrayInfo = ArrayInfo();
-    if (source.array_info_map is !null) { array = source.array_info_map.lookup("" + source_type); }
+    if (source.array_info_map is !null) { array = source.array_info_map.lookup(source_type); }
     if (has_array_info(array)) {
         return wir_print_array(ref state, ref types, ref source, ref program, value.value, source_type, array);
     }
@@ -6302,11 +6435,13 @@ func wir_print_value(ref state: WirFunctionLowering, ref types: WirTypeMap, ref 
 
     let hook: WirValueID = wir_print_hook(ref state, ref types, ref source, ref program, hook_name);
     if (hook == NO_WIR_VALUE) { return false; }
+
     let argument: WirValueID = value.value;
     if (argument_type != source_type) {
         let target: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, argument_type);
         argument = wir_cast(ref program, state.block, argument, target, "", no_wir_location());
     }
+
     wir_call(ref program, state.block, hook, [argument], "", no_wir_location());
     return true;
 }
@@ -6380,8 +6515,9 @@ func wir_lower_print_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
     let saw_named: Bool = false;
     let has_separator: Bool = false;
     let has_ending: Bool = false;
+
     let i: Int = 0;
-    while (call.args is !null && i < call.args.length()) {
+    for (; call.args is !null && i < call.args.length(); i++) {
         let argument: ArgNode = call.args[i];
         if (argument.name is !null && argument.name.length() != 0) {
             saw_named = true;
@@ -6389,14 +6525,17 @@ func wir_lower_print_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
                 state.errors.append("Unknown print argument '" + argument.name + "'");
                 return wir_no_expr();
             }
+
             if ((argument.name == "sep" && has_separator) || (argument.name == "end" && has_ending)) {
                 state.errors.append("Print argument '" + argument.name + "' is specified more than once");
                 return wir_no_expr();
             }
+
             let text: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, argument.val, TYPE_STRING);
             if (text.value == NO_WIR_VALUE) {
                 return wir_no_expr();
             }
+
             text = wir_cast_expr(ref state, ref types, ref source, ref program, text, TYPE_STRING, true);
             if (text.value == NO_WIR_VALUE) {
                 return wir_no_expr();
@@ -6408,17 +6547,19 @@ func wir_lower_print_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
                 ending = text;
                 has_ending = true;
             }
-            i++;
+
             continue;
         }
+
         if saw_named {
             state.errors.append("Positional print argument follows a named argument");
             return wir_no_expr();
         }
+
         if (argument.is_spread) {
             let container_type: Int = get_repr_type(ref source, wir_argument_type(ref state, ref source, argument.val));
-            let array: ArrayInfo = source.array_info_map.lookup("" + container_type);
-            let vector: SymbolInfo = source.vector_base_map.lookup("" + container_type);
+            let array: ArrayInfo = source.array_info_map.lookup(container_type);
+            let vector: SymbolInfo = source.vector_base_map.lookup(container_type);
             let element_type: Int = TYPE_POISON;
             if (has_array_info(array)) { element_type = array.base_type; }
             else if (has_symbol(vector)) { element_type = vector.type; }
@@ -6436,13 +6577,11 @@ func wir_lower_print_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
             }
             values.append(WirPrintSource(value=value, spread=false, length=NO_WIR_VALUE, data=NO_WIR_VALUE, element_type=value.source_type));
         }
-        i++;
     }
 
     let printed_slot: WirValueID = wir_stack_alloc(ref program, state.entry, program.bool_type, "print.wrote", no_wir_location());
     wir_store(ref program, state.block, wir_const_bool(ref program, false), printed_slot, no_wir_location());
-    i = 0;
-    while (i < values.length()) {
+    for (i = 0; i < values.length(); i++) {
         let item: WirPrintSource = values[i];
         if (item.spread) {
             if (!wir_print_spread(ref state, ref types, ref source, ref program, item, separator, printed_slot)) {
@@ -6451,12 +6590,14 @@ func wir_lower_print_call(ref state: WirFunctionLowering, ref types: WirTypeMap,
         } else if (!wir_print_next(ref state, ref types, ref source, ref program, item.value, separator, printed_slot)) {
             return wir_no_expr();
         }
-        i++;
     }
+
     if (!wir_print_value(ref state, ref types, ref source, ref program, ending)) {
         return wir_no_expr();
     }
+
     wir_cleanup_temporaries(ref state, ref source, ref program, owned_start);
+
     return WirExpr(value=NO_WIR_VALUE, source_type=TYPE_VOID);
 }
 
@@ -6477,40 +6618,52 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             if (type_id == NO_WIR_TYPE) {
                 return wir_no_expr();
             }
+
             return WirExpr(value=wir_const_int(ref program, type_id, UInt128(target_value(intrinsic))), source_type=source_type);
         }
     }
+
     if (kind == NODE_INT) {
         let literal: IntNode = get_int_node(ref source.arena, node);
         let source_type: Int = get_expr_type(ref source, node);
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, source_type);
+
         return WirExpr(value=wir_const_int(ref program, type_id, parse_const_uint128(literal.tok.value, literal.pos)), source_type=source_type);
     }
+
     if (kind == NODE_FLOAT) {
         let literal: FloatNode = get_float_node(ref source.arena, node);
         let source_type: Int = get_expr_type(ref source, node);
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, source_type);
+
         return WirExpr(value=wir_const_float(ref program, type_id, parse_decimal_float_literal(literal.tok.value)), source_type=source_type);
     }
+
     if (kind == NODE_CHAR) {
         let literal: CharNode = get_char_node(ref source.arena, node);
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, TYPE_CHAR);
+
         return WirExpr(value=wir_const_int(ref program, type_id, UInt128(string_to_int(literal.tok.value, literal.pos))), source_type=TYPE_CHAR);
     }
+
     if (kind == NODE_BOOL) {
         let literal: BooleanNode = get_bool_node(ref source.arena, node);
         return WirExpr(value=wir_const_bool(ref program, literal.value != 0), source_type=TYPE_BOOL);
     }
+
     if (kind == NODE_STRING) {
         let literal: StringNode = get_string_node(ref source.arena, node);
         return WirExpr(value=wir_lower_string_constant(ref types, ref program, literal.tok.value), source_type=TYPE_STRING);
     }
+
     if (kind == NODE_NULL || kind == NODE_NULLPTR) {
         let type_id: WirTypeID = wir_opaque_pointer(ref types, ref program);
         let source_type: Int = TYPE_NULL;
         if (kind == NODE_NULLPTR) { source_type = TYPE_NULLPTR; }
+
         return WirExpr(value=wir_null(ref program, type_id), source_type=source_type);
     }
+
     if (kind == NODE_TYPE_LAYOUT) {
         let query: TypeLayoutNode = get_type_layout_node(ref source.arena, node);
         let source_type: Int = resolve_type(ref source, query.type_node);
@@ -6518,26 +6671,35 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             let operation: String = "size";
             if (query.is_align) { operation = "alignment"; }
             throw_type_error(query.pos, "Type 'Auto' must be resolved before its " + operation + " can be determined.");
+
             return wir_no_expr();
         }
+
         if (source_type == TYPE_VOID) {
             let operation: String = "size";
             if (query.is_align) { operation = "alignment"; }
             throw_type_error(query.pos, "Type 'Void' has no " + operation + ".");
+
             return wir_no_expr();
         }
+
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, source_type);
         if (type_id == NO_WIR_TYPE) { return wir_no_expr(); }
+
         let layout: WirTypeLayout = wir_lowering_layout(ref types, program, type_id);
         if (!layout.valid) {
             state.errors.append("type layout is unavailable during WIR lowering");
             return wir_no_expr();
         }
+
         let value: UInt128 = UInt128(layout.size);
         if (query.is_align) { value = UInt128(layout.alignment); }
+
         let result_type: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, TYPE_UINTSIZE);
+
         return WirExpr(value=wir_const_int(ref program, result_type, value), source_type=TYPE_UINTSIZE);
     }
+
     if (kind == NODE_MAP_LIT) {
         return wir_lower_map_literal(ref state, ref types, ref source, ref program, node, get_expr_type(ref source, node));
     }
@@ -6547,6 +6709,7 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             let bound_method: WirMemberCall = wir_lower_generic_method_value(ref state, ref types, ref source, ref program, generic);
             if (bound_method.handled) { return bound_method.value; }
         }
+
         let empty_args: Vector(ArgNode) = [];
         let call: CallNode = CallNode(type=NODE_CALL, callee=generic.base_type, args=empty_args, type_args=generic.type_args, pos=generic.pos, preserve_fallible=false);
         let info: FuncInfo = wir_generic_call_function(ref state, ref source, call);
@@ -6554,8 +6717,10 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             state.errors.append("Generic function value could not be instantiated during WIR lowering");
             return wir_no_expr();
         }
+
         return wir_lower_function_value(ref state, ref types, ref source, ref program, info);
     }
+
     if (kind == NODE_VAR_ACCESS) {
         let access: VarAccessNode = get_var_access_node(ref source.arena, node);
         if (!wir_name_is_value(ref state, ref source, access.name_tok.value)) {
@@ -6564,10 +6729,13 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 return wir_lower_function_value(ref state, ref types, ref source, ref program, info);
             }
         }
+
         let address: WirExpr = wir_lower_lvalue(ref state, ref types, ref source, ref program, node);
         if (address.value == NO_WIR_VALUE) { return wir_no_expr(); }
+
         return WirExpr(value=wir_load(ref program, state.block, address.value, "", no_wir_location()), source_type=address.source_type);
     }
+
     if (kind == NODE_FIELD_ACCESS) {
         let access: FieldAccessNode = get_field_access_node(ref source.arena, node);
         let enum_member: WirEnumValue = wir_enum_member(ref types, ref source, node, access);
@@ -6576,18 +6744,22 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             if (type_id == NO_WIR_TYPE) {
                 return wir_no_expr();
             }
+
             return WirExpr(value=wir_const_int(ref program, type_id, UInt128(enum_member.value)), source_type=enum_member.source_type);
         }
+
         let unknown_root: String = wir_unknown_path_root(ref state, ref source, node);
         if (unknown_root.length() != 0) {
             throw_name_error(access.pos, "Undefined variable or function '" + unknown_root + "'.");
             return wir_no_expr();
         }
+
         let enum_owner: StructInfo = wir_struct_constructor(ref source, access.obj);
         if (has_struct(enum_owner) && enum_owner.is_enum && !has_field(find_field(enum_owner, access.field_name))) {
             throw_name_error(access.pos, "Enum '" + format_ast_path(ref source, access.obj) + "' has no member '" + access.field_name + "'.");
             return wir_no_expr();
         }
+
         let global: WirSourceGlobal = wir_direct_global(ref state, ref source, node);
         if (has_wir_source_global(global)) {
             let global_id: WirGlobalID = wir_find_global(program, global.name);
@@ -6595,18 +6767,23 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 state.errors.append("global '" + global.name + "' was not declared before WIR lowering");
                 return wir_no_expr();
             }
+
             return WirExpr(value=wir_load(ref program, state.block, wir_global_value(ref program, global_id), "", no_wir_location()), source_type=global.source_type);
         }
+
         let module_symbol: String = wir_module_symbol(ref state, ref source, node);
         if (module_symbol.length() != 0) {
             throw_name_error(access.pos, "Undefined module variable '" + module_symbol + "'.");
             return wir_no_expr();
         }
+
         let bound_method: WirMemberCall = wir_lower_bound_method(ref state, ref types, ref source, ref program, access);
         if (bound_method.handled) { return bound_method.value; }
+
         let addressable: Bool = wir_addressable_node(ref source, access.obj);
         let object: WirExpr = wir_no_expr();
         let object_source_type: Int = TYPE_POISON;
+
         if addressable {
             object_source_type = wir_lvalue_type(ref state, ref source, access.obj);
         } else {
@@ -6616,39 +6793,49 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             }
             object_source_type = object.source_type;
         }
+
         let owner_type: Int = get_repr_type(ref source, object_source_type);
         let indirect: Bool = false;
-        let pointer: SymbolInfo = source.ptr_base_map.lookup("" + owner_type);
+        let pointer: SymbolInfo = source.ptr_base_map.lookup(owner_type);
         if (has_symbol(pointer)) {
             owner_type = get_repr_type(ref source, pointer.type);
             indirect = true;
         }
-        let owner: StructInfo = source.struct_id_map.lookup("" + owner_type);
+
+        let owner: StructInfo = source.struct_id_map.lookup(owner_type);
         let field: FieldInfo = find_field(owner, access.field_name);
         if (!has_struct(owner) || owner.is_interface || owner.is_enum || !has_field(field)) {
             let owner_name: String = "type " + owner_type;
             if (has_struct(owner)) { owner_name = "'" + owner.name + "'"; }
             state.errors.append("field '" + access.field_name + "' is not available on " + owner_name + " during WIR lowering");
+
             return wir_no_expr();
         }
+
         if (!owner.is_class && !indirect && addressable) {
             let address: WirExpr = wir_lower_field_lvalue(ref state, ref types, ref source, ref program, access.obj, access.field_name);
             if (address.value == NO_WIR_VALUE) { return wir_no_expr(); }
+
             return WirExpr(value=wir_load(ref program, state.block, address.value, "", no_wir_location()), source_type=field.type);
         }
+
         if (object.value == NO_WIR_VALUE) {
             object = wir_lower_expr(ref state, ref types, ref source, ref program, access.obj);
             if (object.value == NO_WIR_VALUE) {
                 return wir_no_expr();
             }
         }
+
         if (owner.is_class || indirect) {
             wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [object.value], [], no_wir_location());
             let address: WirValueID = wir_field_address(ref program, state.block, object.value, field.offset, "", no_wir_location());
+
             return WirExpr(value=wir_load(ref program, state.block, address, "", no_wir_location()), source_type=field.type);
         }
+
         return WirExpr(value=wir_field(ref program, state.block, object.value, field.offset, "", no_wir_location()), source_type=field.type);
     }
+
     if (kind == NODE_REF) {
         let reference: RefNode = get_ref_node(ref source.arena, node);
         if (has_node(reference.node) && node_tag(reference.node) == NODE_SLICE_ACCESS) {
@@ -6658,31 +6845,36 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             state.errors.append("const value reached WIR lowering as a mutable reference");
             return wir_no_expr();
         }
+
         let address: WirExpr = wir_lower_lvalue(ref state, ref types, ref source, ref program, reference.node);
         if (address.value == NO_WIR_VALUE) {
             return wir_no_expr();
         }
+
         return WirExpr(value=address.value, source_type=get_ptr_type_id(ref source, address.source_type));
     }
+
     if (kind == NODE_DEREF) {
         let dereference: DerefNode = get_deref_node(ref source.arena, node);
         let value: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, dereference.node);
         if (value.value == NO_WIR_VALUE) {
             return wir_no_expr();
         }
-        let level: Int = 0;
-        while (level < dereference.level) {
-            let pointer: SymbolInfo = source.ptr_base_map.lookup("" + value.source_type);
+
+        for (let level: Int = 0; level < dereference.level; level++) {
+            let pointer: SymbolInfo = source.ptr_base_map.lookup(value.source_type);
             if (!has_symbol(pointer) || pointer.type == TYPE_VOID) {
                 throw_type_error(dereference.pos, "Attempt to dereference non-pointer.");
                 return wir_no_expr();
             }
+
             wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [value.value], [], no_wir_location());
             value = WirExpr(value=wir_load(ref program, state.block, value.value, "", no_wir_location()), source_type=pointer.type);
-            level++;
         }
+
         return value;
     }
+
     if (kind == NODE_IS || kind == NODE_IS_NOT) {
         let identity: BinOpNode = get_binop_node(ref source.arena, node);
         let left: WirExpr = wir_identity_operand(ref state, ref types, ref source, ref program, identity.left);
@@ -6690,10 +6882,13 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         if (left.value == NO_WIR_VALUE || right.value == NO_WIR_VALUE) {
             return wir_no_expr();
         }
+
         let opcode: WirOpcode = WirOpcode.Equal;
         if (kind == NODE_IS_NOT) { opcode = WirOpcode.NotEqual; }
+
         return WirExpr(value=wir_binary(ref program, state.block, opcode, program.bool_type, left.value, right.value, "", no_wir_location()), source_type=TYPE_BOOL);
     }
+
     if (kind == NODE_INDEX_ACCESS) {
         return wir_lower_index_expr(ref state, ref types, ref source, ref program, get_index_access_node(ref source.arena, node), false);
     }
@@ -6710,6 +6905,7 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 state.errors.append("unary '+' reached WIR lowering with a non-numeric operand");
                 return wir_no_expr();
             }
+
             return operand;
         }
 
@@ -6727,6 +6923,7 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         } else {
             state.errors.append("unary operator '" + unary.op_tok.value + "' is not lowered to WIR yet");
         }
+
         if (opcode == WirOpcode.Invalid) {
             return wir_no_expr();
         }
@@ -6734,17 +6931,21 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, operand.source_type);
         return WirExpr(value=wir_unary(ref program, state.block, opcode, type_id, operand.value, "", no_wir_location()), source_type=operand.source_type);
     }
+
     if (kind == NODE_POSTFIX) {
         let postfix: PostfixOpNode = get_postfix_node(ref source.arena, node);
         if (!has_node(postfix.node)) {
             state.errors.append("postfix operator has no target in WIR lowering");
             return wir_no_expr();
         }
+
         if (wir_lvalue_const(ref state, ref source, postfix.node)) {
             let name: String = expr_root_name(ref source, postfix.node);
             throw_type_error(postfix.pos, "Cannot modify constant variable '" + name + "'.");
+
             return wir_no_expr();
         }
+
         let address: WirExpr = wir_lower_lvalue(ref state, ref types, ref source, ref program, postfix.node);
         if (address.value == NO_WIR_VALUE) {
             return wir_no_expr();
@@ -6763,8 +6964,10 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, address.source_type);
         let new_value: WirValueID = wir_binary(ref program, state.block, opcode, type_id, old_value, one, "", no_wir_location());
         wir_store(ref program, state.block, new_value, address.value, no_wir_location());
+
         return WirExpr(value=old_value, source_type=address.source_type);
     }
+
     if (kind == NODE_BINOP) {
         let binary: BinOpNode = get_binop_node(ref source.arena, node);
         if (binary.op_tok.type == TOK_AND || binary.op_tok.type == TOK_OR) {
@@ -6810,10 +7013,12 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 state.errors.append("logical operator reached WIR lowering with a non-Bool right operand");
                 return wir_no_expr();
             }
+
             wir_cleanup_temporaries(ref state, ref source, ref program, right_owned_start);
             wir_append(ref program, state.block, WirOpcode.Jump, program.void_type, [], [wir_edge(merge_block, [right.value])], no_wir_location());
             state.block = merge_block;
             let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(merge_block))];
+
             return WirExpr(value=block.parameters[0], source_type=TYPE_BOOL);
         }
 
@@ -6823,6 +7028,7 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         if (left.value == NO_WIR_VALUE || right.value == NO_WIR_VALUE) {
             return wir_no_expr();
         }
+
         let left_repr: Int = get_repr_type(ref source, left.source_type);
         let right_repr: Int = get_repr_type(ref source, right.source_type);
         if (binary.op_tok.type == TOK_PLUS && (left_repr == TYPE_STRING || right_repr == TYPE_STRING)) {
@@ -6830,14 +7036,17 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             if (left.source_type == right.source_type && left_repr == TYPE_STRING) {
                 result_type = left.source_type;
             }
+
             let left_stringable: Bool = left_repr == TYPE_STRING || left_repr == TYPE_NULL || left_repr == TYPE_NULLPTR || is_primitive_type(left_repr);
             let right_stringable: Bool = right_repr == TYPE_STRING || right_repr == TYPE_NULL || right_repr == TYPE_NULLPTR || is_primitive_type(right_repr);
             if (!left_stringable || !right_stringable) {
                 let other_type: Int = right.source_type;
                 if (left_repr != TYPE_STRING) { other_type = left.source_type; }
                 throw_type_error(binary.pos, "Cannot concatenate String and " + get_type_name(ref source, other_type));
+
                 return wir_no_expr();
             }
+
             if (left_repr != TYPE_STRING) {
                 left = wir_convert_to_string(ref state, ref types, ref source, ref program, left);
             }
@@ -6847,31 +7056,40 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             if (left.value == NO_WIR_VALUE || right.value == NO_WIR_VALUE) {
                 return wir_no_expr();
             }
+
             let target: FuncInfo = wir_compiler_link_function(ref source, "string_concat");
             if (!has_func(target)) {
                 state.errors.append("String concatenation runtime function is unavailable during WIR lowering");
                 return wir_no_expr();
             }
+
             let function_id: WirFuncID = wir_find_function(program, target.name);
             if (function_id == NO_WIR_FUNC) {
                 function_id = wir_lower_function_decl(ref types, ref source, ref program, target);
             }
             if (function_id == NO_WIR_FUNC) { return wir_no_expr(); }
+
             let result: WirValueID = wir_call(ref program, state.block, wir_function_value(ref program, function_id), [left.value, right.value], "", no_wir_location());
+
             wir_cleanup_temporaries(ref state, ref source, ref program, owned_start);
             wir_track_owned(ref state, result, TYPE_STRING);
+
             return WirExpr(value=result, source_type=result_type);
         }
+
         if ((binary.op_tok.type == TOK_EE || binary.op_tok.type == TOK_NE) && left_repr == TYPE_STRING && right_repr == TYPE_STRING) {
             let result: WirExpr = wir_compare_strings(ref state, ref types, ref source, ref program, left, right, binary.op_tok.type);
             wir_cleanup_temporaries(ref state, ref source, ref program, owned_start);
+
             return result;
         }
+
         if ((left.source_type == TYPE_ANY_ERROR || right.source_type == TYPE_ANY_ERROR) &&
             (binary.op_tok.type == TOK_EE || binary.op_tok.type == TOK_NE)) {
             let result: WirExpr = wir_compare_errors(ref state, ref types, ref source, ref program, left, right, binary.op_tok.type);
             if (result.value != NO_WIR_VALUE) { return result; }
         }
+
         if ((binary.op_tok.type == TOK_EE || binary.op_tok.type == TOK_NE) &&
             wir_is_enum_type(ref source, left.source_type) && wir_is_enum_type(ref source, right.source_type)) {
             let compatible: Bool = left.source_type == right.source_type ||
@@ -6884,26 +7102,31 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             if (binary.op_tok.type == TOK_NE) { opcode = WirOpcode.NotEqual; }
             return WirExpr(value=wir_binary(ref program, state.block, opcode, program.bool_type, left.value, right.value, "", no_wir_location()), source_type=TYPE_BOOL);
         }
+
         let protocol_comparison: WirMemberCall = wir_lower_protocol_comparison(ref state, ref types, ref source, ref program, left, right, binary.op_tok.type);
         if (protocol_comparison.handled) {
             wir_cleanup_temporaries(ref state, ref source, ref program, owned_start);
             return protocol_comparison.value;
         }
+
         if (binary.op_tok.type == TOK_POW) {
             if (!wir_source_numeric(left_repr) || !wir_source_numeric(right_repr)) {
                 throw_type_error(binary.pos, "Operator '**' requires numeric operands");
                 return wir_no_expr();
             }
+
             left = wir_cast_expr(ref state, ref types, ref source, ref program, left, TYPE_FLOAT, false);
             right = wir_cast_expr(ref state, ref types, ref source, ref program, right, TYPE_FLOAT, false);
             if (left.value == NO_WIR_VALUE || right.value == NO_WIR_VALUE) {
                 return wir_no_expr();
             }
+
             let target: FuncInfo = wir_compiler_link_function(ref source, "float_pow");
             if (!has_func(target)) {
                 state.errors.append("Floating-point exponentiation runtime function is unavailable during WIR lowering");
                 return wir_no_expr();
             }
+
             let function_id: WirFuncID = wir_find_function(program, target.name);
             if (function_id == NO_WIR_FUNC) {
                 function_id = wir_lower_function_decl(ref types, ref source, ref program, target);
@@ -6911,16 +7134,21 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             if (function_id == NO_WIR_FUNC) {
                 return wir_no_expr();
             }
+
             let result: WirValueID = wir_call(ref program, state.block, wir_function_value(ref program, function_id), [left.value, right.value], "", no_wir_location());
+
             return WirExpr(value=result, source_type=TYPE_FLOAT);
         }
+
         let common_type: Int = wir_binary_type(ref state, ref source, left, right, binary.left, binary.right);
         if (common_type == TYPE_POISON) {
             if (state.errors.length() == 0) {
                 state.errors.append("binary operands reached WIR lowering with incompatible types");
             }
+
             return wir_no_expr();
         }
+
         if ((binary.op_tok.type == TOK_LSHIFT || binary.op_tok.type == TOK_RSHIFT) && is_unsuffix_int_literal(ref source, binary.right)) {
             let bits: Int = get_type_bitwidth(get_repr_type(ref source, common_type));
             let amount: Long = eval_const_long(ref source, binary.right, binary.pos);
@@ -6929,6 +7157,7 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 return wir_no_expr();
             }
         }
+
         left = wir_cast_expr(ref state, ref types, ref source, ref program, left, common_type, false);
         right = wir_cast_expr(ref state, ref types, ref source, ref program, right, common_type, false);
         if (left.value == NO_WIR_VALUE || right.value == NO_WIR_VALUE) {
@@ -6964,10 +7193,13 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             state.errors.append("binary operator '" + binary.op_tok.value + "' is not lowered to WIR yet");
             return wir_no_expr();
         }
+
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, common_type);
         let value: WirValueID = wir_binary(ref program, state.block, opcode, type_id, left.value, right.value, "", no_wir_location());
+
         return WirExpr(value=value, source_type=common_type);
     }
+
     if (kind == NODE_TRY_UNWRAP) {
         return wir_lower_try_unwrap(ref state, ref types, ref source, ref program, get_try_unwrap_node(ref source.arena, node));
     }
@@ -6982,23 +7214,30 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 state.errors.append("type conversion reached WIR lowering with the wrong argument count");
                 return wir_no_expr();
             }
+
             let argument: ArgNode = call.args[0];
             if ((argument.name is !null && argument.name.length() != 0) || argument.is_spread) {
                 state.errors.append("named or spread argument reached WIR type conversion");
                 return wir_no_expr();
             }
+
             if (!validate_explicit_literal_cast(ref source, argument.val, cast_target, call.pos)) {
                 return wir_no_expr();
             }
+
             let value: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, argument.val);
             if (value.value == NO_WIR_VALUE) {
                 return wir_no_expr();
             }
+
             let source_info: StructInfo = StructInfo();
+
             if (source.struct_id_map is !null) {
-                source_info = source.struct_id_map.lookup("" + get_repr_type(ref source, value.source_type));
+                source_info = source.struct_id_map.lookup(get_repr_type(ref source, value.source_type));
             }
+
             let conversion: FuncInfo = FuncInfo();
+
             if (has_struct(source_info) && source_info.is_class) {
                 conversion = find_class_conversion(source_info, cast_target);
             }
@@ -7010,7 +7249,9 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 if (function_id == NO_WIR_FUNC) {
                     return wir_no_expr();
                 }
+
                 let receiver: WirExpr = value;
+
                 if (conversion.arg_types is !null && conversion.arg_types.length() != 0) {
                     let self_parameter: TypeListNode = conversion.arg_types[0];
                     receiver = wir_cast_expr(ref state, ref types, ref source, ref program, value, self_parameter.type, true);
@@ -7018,20 +7259,26 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                         return wir_no_expr();
                     }
                 }
+
                 let result: WirValueID = wir_call(ref program, state.block, wir_function_value(ref program, function_id), [receiver.value], "", no_wir_location());
                 wir_cleanup_temporaries(ref state, ref source, ref program, owned_start);
                 if (wir_value_needs_drop(ref source, conversion.ret_type)) {
                     wir_track_owned(ref state, result, conversion.ret_type);
                 }
+
                 let converted: WirExpr = WirExpr(value=result, source_type=conversion.ret_type);
+
                 if (is_fallible_type(ref source, conversion.ret_type) && !call.preserve_fallible) {
                     return wir_unwrap_conversion(ref state, ref source, ref program, converted, cast_target);
                 }
+
                 return converted;
             }
+
             if (cast_target == TYPE_STRING) {
                 return wir_convert_to_string(ref state, ref types, ref source, ref program, value);
             }
+
             let literal: Bool = node_tag(argument.val) == NODE_INT || node_tag(argument.val) == NODE_FLOAT || node_tag(argument.val) == NODE_CHAR;
             if (wir_cast_needs_check(ref source, value.source_type, cast_target) && !literal) {
                 let valid: WirValueID = wir_cast_condition(ref state, ref source, ref program, value, cast_target);
@@ -7039,15 +7286,20 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                     state.errors.append("checked type conversion has no validity condition");
                     return wir_no_expr();
                 }
+
                 if (call.preserve_fallible) {
                     return wir_lower_fallible_cast(ref state, ref types, ref source, ref program, value, cast_target, valid);
                 }
+
                 wir_guard_cast(ref state, ref program, valid);
             }
+
             return wir_cast_expr(ref state, ref types, ref source, ref program, value, cast_target, false);
         }
+
         let super_call: WirMemberCall = wir_lower_super_call(ref state, ref types, ref source, ref program, call);
         if (super_call.handled) { return super_call.value; }
+
         let info: FuncInfo = wir_direct_function(ref state, ref source, call.callee);
         if (!has_func(info)) { info = wir_generic_call_function(ref state, ref source, call); }
         if (has_func(info) && (info.compiler_link_name == "dict_key_hash" || info.compiler_link_name == "dict_keys_equal")) {
@@ -7060,9 +7312,12 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             if (info.base_name == "print") {
                 return wir_lower_print_call(ref state, ref types, ref source, ref program, call);
             }
+
             state.errors.append("Compiler intrinsic '" + info.base_name + "' is not lowered to WIR");
+
             return wir_no_expr();
         }
+
         let direct_arguments: BoundCallArgs = BoundCallArgs();
         if (has_func(info) && !info.is_varargs) {
             direct_arguments = bind_native_args(call.args, info, 0, call.pos);
@@ -7071,61 +7326,73 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 return wir_no_expr();
             }
         }
+
         let source_parameter_types: Vector(Int) = [];
         let source_parameter_modes: Vector(Int) = [];
         if (has_func(info)) {
-            let parameter_index: Int = 0;
-            while (info.arg_types is !null && parameter_index < info.arg_types.length()) {
+            for (let parameter_index: Int = 0; info.arg_types is !null && parameter_index < info.arg_types.length(); parameter_index++) {
                 let parameter: TypeListNode = info.arg_types[parameter_index];
                 source_parameter_types.append(parameter.type);
                 source_parameter_modes.append(parameter.pass_mode);
-                parameter_index++;
             }
         }
+
         if (!has_func(info)) {
             if (node_tag(call.callee) == NODE_FIELD_ACCESS) {
                 let access: FieldAccessNode = get_field_access_node(ref source.arena, call.callee);
                 let length_call: WirMemberCall = wir_lower_length_call(ref state, ref types, ref source, ref program, call, access);
                 if (length_call.handled) { return length_call.value; }
+
                 let string_call: WirMemberCall = wir_lower_string_call(ref state, ref types, ref source, ref program, call, access);
                 if (string_call.handled) { return string_call.value; }
+
                 let vector_append: WirMemberCall = wir_lower_vector_append(ref state, ref types, ref source, ref program, call, access);
                 if (vector_append.handled) { return vector_append.value; }
+
                 let vector_drop: WirMemberCall = wir_lower_vector_drop(ref state, ref types, ref source, ref program, call, access);
                 if (vector_drop.handled) { return vector_drop.value; }
+
                 let protocol_call: WirMemberCall = wir_lower_builtin_protocol_call(ref state, ref types, ref source, ref program, call, access);
                 if (protocol_call.handled) { return protocol_call.value; }
             }
+
             let generic_method_call: WirMemberCall = wir_lower_generic_method_call(ref state, ref types, ref source, ref program, call);
             if (generic_method_call.handled) { return generic_method_call.value; }
+
             let member_call: WirMemberCall = wir_lower_class_call(ref state, ref types, ref source, ref program, call);
             if (member_call.handled) { return member_call.value; }
         }
+
         let constructor: StructInfo = wir_struct_constructor(ref source, call.callee);
         if (has_struct(constructor) && !constructor.is_interface && !constructor.is_enum) {
             if (constructor.is_class) {
                 return wir_lower_class_constructor(ref state, ref types, ref source, ref program, call, constructor);
             }
+
             return wir_lower_struct_constructor(ref state, ref types, ref source, ref program, call, constructor);
         }
+
         if (!has_func(info)) {
             let unknown_root: String = wir_unknown_call_root(ref state, ref source, call.callee);
             if (unknown_root.length() != 0) {
                 throw_name_error(call.pos, "Undefined variable or function '" + unknown_root + "'.");
                 return wir_no_expr();
             }
+
             let module_symbol: String = wir_module_symbol(ref state, ref source, call.callee);
             if (module_symbol.length() != 0) {
                 throw_name_error(call.pos, "Function '" + module_symbol + "' is not defined.");
                 return wir_no_expr();
             }
         }
+
         let callee_value: WirValueID = NO_WIR_VALUE;
         let signature_info: SymbolInfo = SymbolInfo();
         let result_type: Int = TYPE_POISON;
         let callable_name: String = "function value";
         let indirect_call: Bool = false;
         let indirect_source_type: Int = TYPE_POISON;
+
         if (has_func(info)) {
             let function_id: WirFuncID = wir_find_function(program, info.name);
             if (function_id == NO_WIR_FUNC) {
@@ -7143,10 +7410,10 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 return wir_no_expr();
             }
             if (source.func_ret_map is !null) {
-                signature_info = source.func_ret_map.lookup("" + indirect.source_type);
+                signature_info = source.func_ret_map.lookup(indirect.source_type);
             }
             if (!has_symbol(signature_info) && source.method_ret_map is !null) {
-                signature_info = source.method_ret_map.lookup("" + indirect.source_type);
+                signature_info = source.method_ret_map.lookup(indirect.source_type);
                 if (has_symbol(signature_info)) { callable_name = "method value"; }
             }
             if (!has_symbol(signature_info)) {
@@ -7158,12 +7425,10 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             indirect_source_type = indirect.source_type;
             source_parameter_types = [];
             source_parameter_modes = [];
-            let source_index: Int = 0;
-            while (signature_info.func_arg_types is !null && source_index < signature_info.func_arg_types.length()) {
+            for (let source_index: Int = 0; signature_info.func_arg_types is !null && source_index < signature_info.func_arg_types.length(); source_index++) {
                 let parameter: TypeListNode = signature_info.func_arg_types[source_index];
                 source_parameter_types.append(parameter.type);
                 source_parameter_modes.append(parameter.pass_mode);
-                source_index++;
             }
             result_type = signature_info.type;
         }
@@ -7228,16 +7493,19 @@ func wir_lower_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 i++;
             }
         }
+
         let result: WirValueID = NO_WIR_VALUE;
         if indirect_call {
             result = wir_call_callable(ref state, ref types, ref source, ref program, callee_value, indirect_source_type, signature_info, arguments);
         } else {
             result = wir_call(ref program, state.block, callee_value, arguments, "", no_wir_location());
         }
+
         wir_cleanup_temporaries(ref state, ref source, ref program, owned_start);
         if (result != NO_WIR_VALUE && wir_value_needs_drop(ref source, result_type)) {
             wir_track_owned(ref state, result, result_type);
         }
+
         return WirExpr(value=result, source_type=result_type);
     }
 
@@ -7252,6 +7520,7 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
         let declared: Int = resolve_type(ref source, node.type_node);
         if (declared != TYPE_AUTO) { source_type = declared; }
     }
+
     if (source_type == TYPE_AUTO && has_node(node.value) && node_tag(node.value) == NODE_CALL) {
         let call: CallNode = get_call_node(ref source.arena, node.value);
         let info: FuncInfo = wir_direct_function(ref state, ref source, call.callee);
@@ -7261,6 +7530,7 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
             return;
         }
     }
+
     if (source_type != TYPE_AUTO && has_node(node.value)) {
         let expected_named: NamedTypeInfo = get_named_type(ref source, source_type);
         if (has_named_type(expected_named)) {
@@ -7274,6 +7544,7 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
             }
         }
     }
+
     let reference_binding: Bool = is_ref_binding_init(ref source, node.value) &&
                                   (source_type == TYPE_AUTO ||
                                    (!is_pointer_type(ref source, source_type) && source_type != TYPE_ANYPTR));
@@ -7281,6 +7552,7 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
     let infer_literal: Bool = has_node(node.value) && source_type == TYPE_AUTO &&
                               (node_tag(node.value) == NODE_VECTOR_LIT || node_tag(node.value) == NODE_MAP_LIT);
     let infer_call: Bool = has_node(node.value) && source_type == TYPE_AUTO && node_tag(node.value) == NODE_CALL;
+
     if (reference_binding && source_type == TYPE_AUTO) {
         let reference: RefNode = get_ref_node(ref source.arena, node.value);
         source_type = wir_lvalue_type(ref state, ref source, reference.node);
@@ -7295,10 +7567,12 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
             throw_type_error(node.pos, "Cannot bind a reference to storage that may move or be released.");
             return;
         }
+
         if (!node.is_const && wir_lvalue_const(ref state, ref source, reference.node)) {
             throw_type_error(node.pos, "Cannot bind a mutable reference to constant storage.");
             return;
         }
+
         let address: WirExpr = wir_lower_lvalue(ref state, ref types, ref source, ref program, reference.node);
         if (address.value == NO_WIR_VALUE) { return; }
         if (source_type == TYPE_AUTO) { source_type = address.source_type; }
@@ -7309,6 +7583,7 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
 
         let existing_index: Int = state.bindings.length() - 1;
         while (existing_index >= 0 && (state.bindings[existing_index].name != node.name_tok.value || !state.bindings[existing_index].pending_init)) { existing_index--; }
+
         if (existing_index >= 0) {
             let existing: WirBinding = state.bindings[existing_index];
             existing.address = address.value;
@@ -7317,19 +7592,22 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
             existing.is_reference = true;
             existing.is_const_access = const_access;
             state.bindings[existing_index] = existing;
+
             return;
         }
+
         state.bindings.append(WirBinding(name=node.name_tok.value, source_type=source_type, address=address.value, is_const=node.is_const, is_const_access=const_access, owns_value=false, pending_init=false, is_reference=true));
         return;
     }
+
     let value: WirExpr = wir_no_expr();
     if (has_node(node.value)) {
         value = wir_lower_expected_expr(ref state, ref types, ref source, ref program, node.value, source_type);
     } else {
-        let info: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, source_type));
-        let array: ArrayInfo = source.array_info_map.lookup("" + get_repr_type(ref source, source_type));
-        let vector: SymbolInfo = source.vector_base_map.lookup("" + get_repr_type(ref source, source_type));
-        let callable: SymbolInfo = source.func_ret_map.lookup("" + get_repr_type(ref source, source_type));
+        let info: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, source_type));
+        let array: ArrayInfo = source.array_info_map.lookup(get_repr_type(ref source, source_type));
+        let vector: SymbolInfo = source.vector_base_map.lookup(get_repr_type(ref source, source_type));
+        let callable: SymbolInfo = source.func_ret_map.lookup(get_repr_type(ref source, source_type));
         if (!has_struct(info) || info.is_enum || info.is_interface || has_array_info(array) || has_symbol(vector) || has_symbol(callable)) {
             state.errors.append("local '" + node.name_tok.value + "' reached WIR lowering without an initializer");
             return;
@@ -7343,18 +7621,21 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
             value = wir_lower_struct_constructor(ref state, ref types, ref source, ref program, call, info);
         }
     }
+
     if (value.value == NO_WIR_VALUE) {
         return;
     }
     if (source_type == TYPE_AUTO) { source_type = value.source_type; }
-    let source_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup("" + value.source_type))) ||
-                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup("" + value.source_type)));
-    let target_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup("" + source_type))) ||
-                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup("" + source_type)));
+
+    let source_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup(value.source_type))) ||
+                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup(value.source_type)));
+    let target_callable: Bool = (source.func_ret_map is !null && has_symbol(source.func_ret_map.lookup(source_type))) ||
+                                (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup(source_type)));
     if (source_callable && target_callable && !callable_types_compatible(ref source, value.source_type, source_type)) {
         throw_type_error(node.pos, "Type mismatch. Expected " + get_type_name(ref source, source_type) + ", got " + get_type_name(ref source, value.source_type) + ".");
         return;
     }
+
     value = wir_cast_expr(ref state, ref types, ref source, ref program, value, source_type, true);
     if (value.value == NO_WIR_VALUE) {
         return;
@@ -7362,18 +7643,21 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
 
     let existing_index: Int = state.bindings.length() - 1;
     while (existing_index >= 0 && (state.bindings[existing_index].name != node.name_tok.value || !state.bindings[existing_index].pending_init)) { existing_index--; }
+
     if (existing_index >= 0) {
         let existing: WirBinding = state.bindings[existing_index];
         if (existing.source_type != source_type) {
             state.errors.append("predeclared local '" + node.name_tok.value + "' has the wrong type in WIR lowering");
             return;
         }
+
         wir_move_or_retain(ref state, ref source, ref program, value);
         wir_emit_ownership_slot(ref state, ref source, ref program, existing.address, source_type, false);
         wir_store(ref program, state.block, value.value, existing.address, no_wir_location());
         existing.pending_init = false;
         existing.is_const_access = const_access;
         state.bindings[existing_index] = existing;
+
         return;
     }
 
@@ -7382,6 +7666,7 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
     wir_move_or_retain(ref state, ref source, ref program, value);
     wir_store(ref program, state.block, value.value, address, no_wir_location());
     let owns_value: Bool = wir_value_needs_drop(ref source, source_type);
+
     state.bindings.append(WirBinding(name=node.name_tok.value, source_type=source_type, address=address, is_const=node.is_const, is_const_access=const_access, owns_value=owns_value, pending_init=false));
 }
 
@@ -7412,31 +7697,38 @@ func wir_loop_has_break(ref source: Compiler, node: NodeID) -> Bool {
 
 func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: NodeID) -> Void {
     if (state.terminated || !has_node(node)) { return; }
+
     let kind: Int = node_tag(node);
     if (kind == NODE_BLOCK) {
         wir_lower_block(ref state, ref types, ref source, ref program, node);
         return;
     }
+
     if (kind == NODE_CATCH) {
         wir_lower_catch(ref state, ref types, ref source, ref program, get_catch_node(ref source.arena, node));
         return;
     }
+
     if (kind == NODE_TRY_UNWRAP) {
         wir_lower_expr(ref state, ref types, ref source, ref program, node);
         return;
     }
+
     if (kind == NODE_THROW) {
         wir_lower_throw(ref state, ref types, ref source, ref program, get_throw_node(ref source.arena, node));
         return;
     }
+
     if (kind == NODE_VAR_DECL) {
         wir_lower_var(ref state, ref types, ref source, ref program, get_var_decl_node(ref source.arena, node));
         return;
     }
+
     if (kind == NODE_FUNC_DEF) {
         wir_lower_local_function(ref state, ref types, ref source, ref program, get_func_def_node(ref source.arena, node));
         return;
     }
+
     if (kind == NODE_VAR_ASSIGN) {
         let statement: VarAssignNode = get_var_assign_node(ref source.arena, node);
         let binding: WirBinding = wir_find_binding(ref state, statement.name_tok.value)?;
@@ -7448,34 +7740,44 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 state.errors.append("unknown value '" + statement.name_tok.value + "' in WIR lowering");
                 return;
             }
+
             if (global.is_const) {
                 state.errors.append("const global '" + statement.name_tok.value + "' reached WIR lowering with an assignment");
                 return;
             }
+
             let global_value: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, statement.value, global.source_type);
             if (global_value.value == NO_WIR_VALUE) {
                 return;
             }
+
             global_value = wir_cast_expr(ref state, ref types, ref source, ref program, global_value, global.source_type, true);
             if (global_value.value == NO_WIR_VALUE) {
                 return;
             }
+
             let global_address: WirValueID = wir_global_value(ref program, global_id);
+
             wir_move_or_retain(ref state, ref source, ref program, global_value);
             wir_emit_ownership_slot(ref state, ref source, ref program, global_address, global.source_type, false);
             wir_store(ref program, state.block, global_value.value, global_address, no_wir_location());
+
             return;
         }
+
         if (binding.is_const) {
             state.errors.append("const local '" + statement.name_tok.value + "' reached WIR lowering with an assignment");
             return;
         }
+
         let value: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, statement.value, binding.source_type);
         if (value.value == NO_WIR_VALUE) { return; }
+
         value = wir_cast_expr(ref state, ref types, ref source, ref program, value, binding.source_type, true);
         if (value.value == NO_WIR_VALUE) {
             return;
         }
+
         wir_move_or_retain(ref state, ref source, ref program, value);
         wir_emit_ownership_slot(ref state, ref source, ref program, binding.address, binding.source_type, false);
         wir_store(ref program, state.block, value.value, binding.address, no_wir_location());
@@ -7484,13 +7786,16 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         while (binding_index >= 0 && state.bindings[binding_index].name != statement.name_tok.value) {
             binding_index--;
         }
+
         if (binding_index >= 0) {
             let updated: WirBinding = state.bindings[binding_index];
             updated.is_const_access = wir_lvalue_const(ref state, ref source, statement.value);
             state.bindings[binding_index] = updated;
         }
+
         return;
     }
+
     if (kind == NODE_FIELD_ASSIGN) {
         let statement: FieldAssignNode = get_field_assign_node(ref source.arena, node);
         let global: WirSourceGlobal = wir_member_global(ref state, ref source, statement.obj, statement.field_name);
@@ -7500,63 +7805,77 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 state.errors.append("global '" + global.name + "' was not declared before WIR lowering");
                 return;
             }
+
             if (global.is_const) {
                 state.errors.append("const global '" + global.name + "' reached WIR lowering with an assignment");
                 return;
             }
+
             let global_value: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, statement.value, global.source_type);
             if (global_value.value == NO_WIR_VALUE) {
                 return;
             }
+
             global_value = wir_cast_expr(ref state, ref types, ref source, ref program, global_value, global.source_type, true);
             if (global_value.value == NO_WIR_VALUE) { return; }
+
             let global_address: WirValueID = wir_global_value(ref program, global_id);
+
             wir_move_or_retain(ref state, ref source, ref program, global_value);
             wir_emit_ownership_slot(ref state, ref source, ref program, global_address, global.source_type, false);
             wir_store(ref program, state.block, global_value.value, global_address, no_wir_location());
+
             return;
         }
+
         if (wir_field_const(ref state, ref source, statement.obj, statement.field_name)) {
             let name: String = expr_root_name(ref source, statement.obj);
             throw_type_error(statement.pos, "Cannot modify value through const access '" + name + "'");
+
             return;
         }
+
         let address: WirExpr = wir_lower_field_lvalue(ref state, ref types, ref source, ref program, statement.obj, statement.field_name);
         if (address.value == NO_WIR_VALUE) {
             return;
         }
+
         let value: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, statement.value, address.source_type);
         if (value.value == NO_WIR_VALUE) {
             return;
         }
+
         value = wir_cast_expr(ref state, ref types, ref source, ref program, value, address.source_type, true);
         if (value.value == NO_WIR_VALUE) {
             return;
         }
+
         wir_move_or_retain(ref state, ref source, ref program, value);
         wir_emit_ownership_slot(ref state, ref source, ref program, address.value, address.source_type, false);
         wir_store(ref program, state.block, value.value, address.value, no_wir_location());
+
         return;
     }
+
     if (kind == NODE_INDEX_ASSIGN) {
         let statement: IndexAssignNode = get_index_assign_node(ref source.arena, node);
         if (wir_lvalue_const(ref state, ref source, statement.target)) {
             state.errors.append("const array reached WIR lowering with an index assignment");
             return;
         }
+
         let target_type: Int = get_repr_type(ref source, wir_lvalue_type(ref state, ref source, statement.target));
-        let owner: StructInfo = source.struct_id_map.lookup("" + target_type);
+        let owner: StructInfo = source.struct_id_map.lookup(target_type);
         if (has_struct(owner) && owner.is_class) {
             let has_put: Bool = false;
-            let method_index: Int = 0;
-            while (owner.vtable is !null && method_index < owner.vtable.length()) {
+            for (let method_index: Int = 0; owner.vtable is !null && method_index < owner.vtable.length(); method_index++) {
                 let candidate: FuncInfo = owner.vtable[method_index];
                 if (candidate.base_name == "put") {
                     has_put = true;
                     break;
                 }
-                method_index++;
             }
+
             if has_put {
                 let callee: NodeID = add_field_access_node(ref source.arena, FieldAccessNode(type=NODE_FIELD_ACCESS, obj=statement.target, field_name="put", pos=statement.pos));
                 let arguments: Vector(ArgNode) = [ArgNode(val=statement.index_node, name=null), ArgNode(val=statement.value, name=null)];
@@ -7565,24 +7884,31 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 if (!result.handled) {
                     state.errors.append("index assignment method was not lowered to WIR");
                 }
+
                 return;
             }
         }
+
         let address: WirExpr = wir_lower_index_lvalue(ref state, ref types, ref source, ref program, statement.target, statement.index_node);
         if (address.value == NO_WIR_VALUE) {
             return;
         }
+
         let value: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, statement.value, address.source_type);
         if (value.value == NO_WIR_VALUE) { return; }
+
         value = wir_cast_expr(ref state, ref types, ref source, ref program, value, address.source_type, true);
         if (value.value == NO_WIR_VALUE) {
             return;
         }
+
         wir_move_or_retain(ref state, ref source, ref program, value);
         wir_emit_ownership_slot(ref state, ref source, ref program, address.value, address.source_type, false);
         wir_store(ref program, state.block, value.value, address.value, no_wir_location());
+
         return;
     }
+
     if (kind == NODE_PTR_ASSIGN) {
         let statement: PtrAssignNode = get_ptr_assign_node(ref source.arena, node);
         let dereference: DerefNode = get_deref_node(ref source.arena, statement.pointer);
@@ -7590,51 +7916,63 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             state.errors.append("const pointer reached WIR lowering with an indirect assignment");
             return;
         }
+
         let pointer: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, dereference.node);
         if (pointer.value == NO_WIR_VALUE) {
             return;
         }
+
         let level: Int = 0;
         while (level + 1 < dereference.level) {
-            let base: SymbolInfo = source.ptr_base_map.lookup("" + pointer.source_type);
+            let base: SymbolInfo = source.ptr_base_map.lookup(pointer.source_type);
             if (!has_symbol(base) || base.type == TYPE_VOID) {
                 state.errors.append("invalid pointer assignment reached WIR lowering");
                 return;
             }
+
             wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [pointer.value], [], no_wir_location());
             pointer = WirExpr(value=wir_load(ref program, state.block, pointer.value, "", no_wir_location()), source_type=base.type);
             level++;
         }
-        let target: SymbolInfo = source.ptr_base_map.lookup("" + pointer.source_type);
+
+        let target: SymbolInfo = source.ptr_base_map.lookup(pointer.source_type);
         if (!has_symbol(target) || target.type == TYPE_VOID) {
             state.errors.append("pointer assignment target is not a typed pointer in WIR lowering");
             return;
         }
+
         wir_append(ref program, state.block, WirOpcode.NullCheck, program.void_type, [pointer.value], [], no_wir_location());
         let value: WirExpr = wir_lower_expected_expr(ref state, ref types, ref source, ref program, statement.value, target.type);
         if (value.value == NO_WIR_VALUE) {
             return;
         }
+
         value = wir_cast_expr(ref state, ref types, ref source, ref program, value, target.type, true);
         if (value.value == NO_WIR_VALUE) { return; }
+
         wir_move_or_retain(ref state, ref source, ref program, value);
         wir_emit_ownership_slot(ref state, ref source, ref program, pointer.value, target.type, false);
         wir_store(ref program, state.block, value.value, pointer.value, no_wir_location());
+
         return;
     }
+
     if (kind == NODE_POSTFIX) {
         wir_lower_expr(ref state, ref types, ref source, ref program, node);
         return;
     }
+
     if (kind == NODE_CALL) {
         wir_lower_expr(ref state, ref types, ref source, ref program, node);
         return;
     }
+
     if (kind == NODE_RETURN) {
         let statement: ReturnNode = get_return_node(ref source.arena, node);
         let function: WirFunction = program.arena.functions[wir_id_index(UInt32(state.function))];
         let signature: WirType = program.arena.types[wir_id_index(UInt32(function.type_id))];
         let result: WirExpr = wir_no_expr();
+
         if (is_fallible_type(ref source, state.return_type)) {
             let inner_type: Int = get_inner_fallible_type(ref source, state.return_type);
             let value: WirExpr = wir_no_expr();
@@ -7667,6 +8005,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         } else if (has_node(statement.value)) {
             result = wir_lower_expected_expr(ref state, ref types, ref source, ref program, statement.value, state.return_type);
         }
+
         if (signature.result == program.void_type) {
             if (result.value != NO_WIR_VALUE) {
                 state.errors.append("Void function reached WIR lowering with a return value");
@@ -7683,12 +8022,15 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             }
             wir_move_or_retain(ref state, ref source, ref program, result);
         }
+
         wir_cleanup_temporaries(ref state, ref source, ref program, 0);
         wir_cleanup_bindings(ref state, ref source, ref program, 0);
         wir_return(ref program, state.block, result.value, no_wir_location());
         state.terminated = true;
+
         return;
     }
+
     if (kind == NODE_IF) {
         let statement: IfNode = get_if_node(ref source.arena, node);
         let selected: Int = fold_target_cond(ref source, statement.condition);
@@ -7696,6 +8038,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             wir_lower_block(ref state, ref types, ref source, ref program, statement.body);
             return;
         }
+
         if (selected == 0) {
             if (!has_node(statement.else_body)) {
                 return;
@@ -7705,8 +8048,10 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             } else {
                 wir_lower_block(ref state, ref types, ref source, ref program, statement.else_body);
             }
+
             return;
         }
+
         let condition_owned_start: Int = state.owned_values.length();
         let condition: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, statement.condition);
         if (condition.value == NO_WIR_VALUE) {
@@ -7716,6 +8061,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             state.errors.append("if condition reached WIR lowering with a non-Bool type");
             return;
         }
+
         let condition_owned: Vector(WirOwnedValue) = wir_copy_owned(state.owned_values);
 
         let parent_bindings: Int = state.bindings.length();
@@ -7736,6 +8082,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             state.terminated = false;
             state.owned_values = condition_owned;
             wir_cleanup_temporaries(ref state, ref source, ref program, condition_owned_start);
+
             return;
         }
 
@@ -7757,6 +8104,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         } else {
             wir_lower_block(ref state, ref types, ref source, ref program, statement.else_body);
         }
+
         let else_end: WirBlockID = state.block;
         let else_terminated: Bool = state.terminated;
 
@@ -7773,17 +8121,21 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         if (!else_terminated) {
             wir_append(ref program, else_end, WirOpcode.Jump, program.void_type, [], [wir_edge(merge_block, [])], no_wir_location());
         }
+
         state.block = merge_block;
         state.terminated = false;
         state.owned_values = condition_owned;
         wir_cleanup_temporaries(ref state, ref source, ref program, condition_owned_start);
+
         return;
     }
+
     if (kind == NODE_WHILE) {
         let statement: WhileNode = get_while_node(ref source.arena, node);
         let condition_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "while.cond."), []);
         let body_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "while.body."), []);
         let end_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "while.end."), []);
+
         wir_append(ref program, state.block, WirOpcode.Jump, program.void_type, [], [wir_edge(condition_block, [])], no_wir_location());
 
         state.block = condition_block;
@@ -7796,6 +8148,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             state.errors.append("while condition reached WIR lowering with a non-Bool type");
             return;
         }
+
         let constant_true: Bool = node_tag(statement.condition) == NODE_BOOL && get_bool_node(ref source.arena, statement.condition).value == 1;
         let constant_false: Bool = node_tag(statement.condition) == NODE_BOOL && get_bool_node(ref source.arena, statement.condition).value == 0;
         if constant_true {
@@ -7813,12 +8166,14 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         if (!state.terminated) {
             wir_append(ref program, state.block, WirOpcode.Jump, program.void_type, [], [wir_edge(condition_block, [])], no_wir_location());
         }
+
         let loops: Vector(WirLoop) = [];
         let loop_index: Int = 0;
         while (loop_index + 1 < state.loops.length()) {
             loops.append(state.loops[loop_index]);
             loop_index++;
         }
+
         state.loops = loops;
         state.block = end_block;
         if (constant_true && !wir_loop_has_break(ref source, statement.body)) {
@@ -7827,8 +8182,10 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         } else {
             state.terminated = false;
         }
+
         return;
     }
+
     if (kind == NODE_FOR) {
         let statement: ForNode = get_for_node(ref source.arena, node);
         let outer_bindings: Int = state.bindings.length();
@@ -7847,6 +8204,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
         let body_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "for.body."), []);
         let step_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "for.step."), []);
         let end_block: WirBlockID = wir_add_block(ref program, state.function, wir_next_block_name(ref state, "for.end."), []);
+
         wir_append(ref program, state.block, WirOpcode.Jump, program.void_type, [], [wir_edge(condition_block, [])], no_wir_location());
 
         state.block = condition_block;
@@ -7883,6 +8241,7 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
                 wir_cleanup_temporaries(ref state, ref source, ref program, temporary_count);
             }
         }
+
         if (!state.terminated) {
             wir_append(ref program, state.block, WirOpcode.Jump, program.void_type, [], [wir_edge(condition_block, [])], no_wir_location());
         }
@@ -7893,33 +8252,42 @@ func wir_lower_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, ref s
             loops.append(state.loops[loop_index]);
             loop_index++;
         }
+
         state.loops = loops;
         state.block = end_block;
         if (constant_true && !wir_loop_has_break(ref source, statement.body)) {
             wir_append(ref program, end_block, WirOpcode.Unreachable, program.void_type, [], [], no_wir_location());
             state.terminated = true;
             wir_restore_bindings(ref state, outer_bindings);
+
             return;
         }
+
         state.terminated = false;
         wir_cleanup_bindings(ref state, ref source, ref program, outer_bindings);
         wir_restore_bindings(ref state, outer_bindings);
+
         return;
     }
+
     if (kind == NODE_BREAK || kind == NODE_CONTINUE) {
         if (state.loops.length() == 0) {
             state.errors.append("loop control reached WIR lowering outside a loop");
             return;
         }
+
         let loop: WirLoop = state.loops[state.loops.length() - 1];
         let target: WirBlockID = loop.break_block;
         if (kind == NODE_CONTINUE) { target = loop.continue_block; }
+
         wir_cleanup_temporaries(ref state, ref source, ref program, 0);
         wir_cleanup_bindings(ref state, ref source, ref program, loop.binding_count);
         wir_append(ref program, state.block, WirOpcode.Jump, program.void_type, [], [wir_edge(target, [])], no_wir_location());
         state.terminated = true;
+
         return;
     }
+
     state.errors.append("statement kind " + kind + " is not lowered to WIR yet");
 }
 

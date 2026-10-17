@@ -175,9 +175,10 @@ func wir_queue_method_body(ref source: Compiler, fallback: StructInfo, method_in
     let owner: StructInfo = fallback;
     if (method_info.arg_types is !null && method_info.arg_types.length() != 0) {
         let receiver: TypeListNode = method_info.arg_types[0];
-        let declared: StructInfo = source.struct_id_map.lookup("" + get_repr_type(ref source, receiver.type));
+        let declared: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, receiver.type));
         if (has_struct(declared) && declared.is_class) { owner = declared; }
     }
+
     queue_generic_class_method(ref source, owner, method_info.base_name);
 }
 
@@ -243,26 +244,28 @@ func wir_emit_class_vtable(ref types: WirTypeMap, ref source: Compiler, ref prog
 
 func wir_emit_interface_tables_info(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, info: StructInfo) -> Void {
     if (!has_struct(info) || !info.is_class) { return; }
+
     let raw_pointer: WirTypeID = wir_opaque_pointer(ref types, ref program);
-    let interface_index: Int = 0;
-    while (info.interfaces is !null && interface_index < info.interfaces.length()) {
+    for (let interface_index: Int = 0; info.interfaces is !null && interface_index < info.interfaces.length(); interface_index++) {
         let interface_type: TypeListNode = info.interfaces[interface_index];
-        let interface_info: StructInfo = source.struct_id_map.lookup("" + interface_type.type);
+        let interface_info: StructInfo = source.struct_id_map.lookup(interface_type.type);
         if (!has_struct(interface_info) || !interface_info.is_interface) {
             types.errors.append("Class '" + info.name + "' contains an invalid interface entry");
             return;
         }
+
         let name: String = wir_interface_table_name(info, interface_info);
         if (wir_find_global(program, name) == NO_WIR_GLOBAL) {
             let entries: Vector(WirValueID) = [];
-            let method_index: Int = 0;
-            while (interface_info.vtable is !null && method_index < interface_info.vtable.length()) {
+            for (let method_index: Int = 0; interface_info.vtable is !null && method_index < interface_info.vtable.length(); method_index++) {
                 let required: MethodDefNode = interface_info.vtable[method_index];
                 let implementation: FuncInfo = find_interface_implementation(ref source, info, interface_info, required);
                 if (has_func(implementation)) {
                     wir_queue_method_body(ref source, info, implementation);
                 }
+
                 let function_id: WirFuncID = NO_WIR_FUNC;
+
                 if (has_func(implementation)) {
                     function_id = wir_find_function(program, implementation.name);
                 }
@@ -273,13 +276,13 @@ func wir_emit_interface_tables_info(ref types: WirTypeMap, ref source: Compiler,
                     types.errors.append("Interface method '" + interface_info.name + "." + required.name_tok.value + "' has no WIR implementation");
                     return;
                 }
+
                 entries.append(wir_const_address(ref program, raw_pointer, wir_function_value(ref program, function_id), 0L));
-                method_index++;
             }
+
             let table_type: WirTypeID = wir_dispatch_table_type(ref types, ref program, entries.length());
             wir_add_global(ref program, name, table_type, wir_const_aggregate(ref program, table_type, entries), WirLinkage.Internal, true);
         }
-        interface_index++;
     }
 }
 
@@ -291,31 +294,29 @@ func wir_emit_interface_tables(ref types: WirTypeMap, ref source: Compiler, ref 
 }
 
 func wir_declare_generic_classes(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule) -> Void {
-    let i: Int = 0;
-    while (source.generic_class_worklist is !null && i < source.generic_class_worklist.length()) {
+    for (let i: Int = 0; source.generic_class_worklist is !null && i < source.generic_class_worklist.length(); i++) {
         let instance: GenericClassInstance = source.generic_class_worklist[i];
-        let info: StructInfo = source.struct_id_map.lookup("" + instance.type_id);
+        let info: StructInfo = source.struct_id_map.lookup(instance.type_id);
         let previous_bindings: Dict(String, SymbolInfo) = source.generic_bindings;
         let previous: GenericTemplate = use_generic_context(ref source, instance.template, instance.bindings);
+
         wir_declare_concrete_class(ref types, ref source, ref program, info);
         wir_emit_class_vtable_info(ref types, ref source, ref program, info);
         wir_emit_interface_tables_info(ref types, ref source, ref program, info);
         restore_generic_context(ref source, previous, previous_bindings);
-        i++;
     }
 }
 
 func wir_refresh_generic_vtables(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule) -> Void {
-    let i: Int = 0;
-    while (source.generic_class_worklist is !null && i < source.generic_class_worklist.length()) {
+    for (let i: Int = 0; source.generic_class_worklist is !null && i < source.generic_class_worklist.length(); i++) {
         let instance: GenericClassInstance = source.generic_class_worklist[i];
-        let info: StructInfo = source.struct_id_map.lookup("" + instance.type_id);
+        let info: StructInfo = source.struct_id_map.lookup(instance.type_id);
         let previous_bindings: Dict(String, SymbolInfo) = source.generic_bindings;
         let previous: GenericTemplate = use_generic_context(ref source, instance.template, instance.bindings);
+
         wir_emit_class_vtable_info(ref types, ref source, ref program, info);
         wir_emit_interface_tables_info(ref types, ref source, ref program, info);
         restore_generic_context(ref source, previous, previous_bindings);
-        i++;
     }
 }
 

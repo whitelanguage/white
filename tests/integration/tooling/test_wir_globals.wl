@@ -69,12 +69,14 @@ func main() -> Int {
         print("FAIL: null String global");
         return 1;
     }
+
     let symbols: Dict(String, SymbolInfo) = Dict();
     let aliases: Dict(String, String) = Dict();
     let imported_aliases: Dict(String, String) = Dict();
-    let named_types: Dict(String, NamedTypeInfo) = Dict();
+    let named_types: Dict(Int, NamedTypeInfo) = Dict();
     let generics: Dict(String, SymbolInfo) = Dict();
     let locals: Dict(String, SymbolInfo) = Dict();
+
     symbols.put("counter", SymbolInfo(reg="poison", type=TYPE_INT, origin_type=TYPE_INT, is_const=false));
     symbols.put("limit", SymbolInfo(reg="poison", type=TYPE_INT, origin_type=TYPE_INT, is_const=true));
     symbols.put("ready", SymbolInfo(reg="poison", type=TYPE_BOOL, origin_type=TYPE_BOOL, is_const=true));
@@ -90,6 +92,7 @@ func main() -> Int {
     let ready_value: NodeID = add_bool_node(ref source.arena, BooleanNode(type=NODE_BOOL, tok=global_token(TOK_TRUE, "true"), value=1, pos=pos));
     let ready: VarDeclareNode = global_decl(source.arena, "ready", "Bool", ready_value, true, pos);
     let mask: VarDeclareNode = global_decl(source.arena, "mask", "UInt32", global_int(source.arena, "0x00ff_ffffU", pos), true, pos);
+
     wir_lower_global_decl(ref types, ref source, ref program, counter);
     wir_lower_global_decl(ref types, ref source, ref program, limit);
     wir_lower_global_decl(ref types, ref source, ref program, ready);
@@ -99,12 +102,14 @@ func main() -> Int {
     let return_value: NodeID = add_return_node(ref source.arena, ReturnNode(type=NODE_RETURN, value=global_access(source.arena, "counter", pos), pos=pos));
     let body: NodeID = add_block_node(ref source.arena, BlockNode(type=NODE_BLOCK, stmts=[assignment, return_value]));
     let info: FuncInfo = FuncInfo(name="use_global", base_name="use_global", ret_type=TYPE_INT, arg_types=[], arg_names=[], is_varargs=false, abi_name="");
+
     wir_lower_function_body(ref types, ref source, ref program, info, body);
 
     if (types.errors.length() != 0) {
         print("FAIL: valid globals were rejected: ", types.errors[0]);
         return 1;
     }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) {
         print("FAIL: globals produced invalid WIR: ", errors[0]);
@@ -116,12 +121,15 @@ func main() -> Int {
         print("FAIL: global WIR could not be printed");
         return 1;
     }
+
     let expected: String = "internal global @counter:i32 = 1\ninternal const @limit:i32 = -2\ninternal const @ready:bool = true\ninternal const @mask:u32 = 16777215\n\ninternal func @use_global() -> i32 {\n^entry:\n    store 7, @counter\n    %10:i32 = load @counter\n    ret %10\n}\n";
     if (text != expected) {
         print("FAIL: lowered global text is not stable");
         print(text);
+
         return 1;
     }
+
     print("PASS: WIR global lowering");
     return 0;
 }

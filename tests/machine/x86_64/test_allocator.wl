@@ -17,11 +17,17 @@ func main() -> Int {
     let third: WirValueID = wir_const_int(ref program, int_type, UInt128(3U));
     let near: WirValueID = wir_binary(ref program, entry, WirOpcode.Add, int_type, first, second, "near", no_wir_location());
     let far: WirValueID = wir_binary(ref program, entry, WirOpcode.Add, int_type, third, second, "far", no_wir_location());
+
     wir_binary(ref program, entry, WirOpcode.Add, int_type, near, third, "consume_near", no_wir_location());
     wir_return(ref program, entry, far, no_wir_location());
 
     let order: Vector(WirBlockID) = [entry];
     let plan: X86RegisterPlan = x86_new_register_plan(ref program, order);
+    if (plan.wide_low.length() != plan.bindings.length() || plan.wide_high.length() != plan.bindings.length()) {
+        print("FAIL: pair state grew with the function value table");
+        return 1;
+    }
+
     let free: X86RegisterChoice = x86_choose_register(ref program, ref plan, 0);
     if (free.register != X86Register.RAX || free.evicted != NO_WIR_VALUE) {
         print("FAIL: allocator did not select the first free register");
@@ -50,6 +56,7 @@ func main() -> Int {
         print("FAIL: allocator treated an unread current operand as dead");
         return 1;
     }
+
     x86_consume_uses(ref plan.uses, near, 2);
     if (x86_pending_use(ref plan.uses, near, 2) != X86_NO_NEXT_USE) {
         print("FAIL: allocator kept a consumed operand live");

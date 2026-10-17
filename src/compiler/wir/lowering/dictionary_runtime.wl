@@ -131,6 +131,7 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
     let check_float: WirBlockID = wir_add_block(ref program, function_id, "check.float", []);
     let check_class: WirBlockID = wir_add_block(ref program, function_id, "check.class", []);
     let string_key: WirBlockID = wir_add_block(ref program, function_id, "string", []);
+
     let float_key: WirBlockID = wir_add_block(ref program, function_id, "float", []);
     let float_zero: WirBlockID = wir_add_block(ref program, function_id, "float.zero", []);
     let float_bits: WirBlockID = wir_add_block(ref program, function_id, "float.bits", []);
@@ -154,6 +155,7 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
         "is.string",
         no_wir_location()
     );
+
     wir_append(ref program, read, WirOpcode.Branch, program.void_type, [is_string], [wir_edge(string_key, []), wir_edge(check_float, [])], no_wir_location());
 
     let is_float64: WirValueID = wir_binary(
@@ -176,6 +178,7 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
         "is.float32",
         no_wir_location()
     );
+
     let is_float: WirValueID = wir_binary(ref program, check_float, WirOpcode.BitOr, program.bool_type, is_float64, is_float32, "is.float", no_wir_location());
     wir_append(ref program, check_float, WirOpcode.Branch, program.void_type, [is_float], [wir_edge(float_key, []), wir_edge(check_class, [])], no_wir_location());
 
@@ -183,6 +186,7 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
     let string_value: WirValueID = wir_cast(ref program, string_key, low, string_type, "value", no_wir_location());
     let string_hash: WirFuncID = wir_dict_string_hash_function(ref types, ref source, ref program, TYPE_STRING);
     let string_result: WirValueID = wir_call(ref program, string_key, wir_function_value(ref program, string_hash), [string_value], "hash", no_wir_location());
+
     wir_return(ref program, string_key, string_result, no_wir_location());
 
     let float_type: WirTypeID = wir_float_type(ref program, 64);
@@ -197,6 +201,7 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
         "is.zero",
         no_wir_location()
     );
+
     wir_append(ref program, float_key, WirOpcode.Branch, program.void_type, [is_zero], [wir_edge(float_zero, []), wir_edge(float_bits, [])], no_wir_location());
     let zero_payload: WirValueID = wir_const_int(ref program, wir_signed_int_type(ref program, 64), UInt128(0U));
     wir_append(ref program, float_zero, WirOpcode.Jump, program.void_type, [], [wir_edge(float_done, [zero_payload])], no_wir_location());
@@ -212,13 +217,13 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
         "hash",
         no_wir_location()
     );
+
     wir_return(ref program, float_done, float_result, no_wir_location());
 
     let class_check: WirBlockID = check_class;
     let hash_interface: StructInfo = source.struct_table.lookup("hashing.Hash");
-    let type_id: Int = 100;
-    while (type_id < source.type_counter) {
-        let info: StructInfo = source.struct_id_map.lookup("" + type_id);
+    for (let type_id: Int = 100; type_id < source.type_counter; type_id++) {
+        let info: StructInfo = source.struct_id_map.lookup(type_id);
         let hashable: Bool = has_struct(info) && info.is_class && has_struct(hash_interface) && implements_interface(ref source, type_id, hash_interface.type_id);
         if hashable {
             let class_key: WirBlockID = wir_add_block(ref program, function_id, "class." + type_id, []);
@@ -233,6 +238,7 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
                 "matches",
                 no_wir_location()
             );
+
             wir_append(ref program, class_check, WirOpcode.Branch, program.void_type, [matches], [wir_edge(class_key, []), wir_edge(next, [])], no_wir_location());
 
             let class_type: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, type_id);
@@ -244,18 +250,21 @@ func wir_dict_variant_hash_function(ref types: WirTypeMap, ref source: Compiler,
             } else {
                 wir_append(ref program, class_key, WirOpcode.Jump, program.void_type, [], [wir_edge(bits, [])], no_wir_location());
             }
+
             class_check = next;
         }
-        type_id++;
     }
+
     wir_append(ref program, class_check, WirOpcode.Jump, program.void_type, [], [wir_edge(bits, [])], no_wir_location());
 
     let low_bits: WirValueID = wir_cast(ref program, bits, low, tag_type, "low.bits", no_wir_location());
     let high_bits: WirValueID = wir_cast(ref program, bits, high, tag_type, "high.bits", no_wir_location());
     let mix: WirFuncID = wir_dict_mix_function(ref program);
     let result: WirValueID = wir_call(ref program, bits, wir_function_value(ref program, mix), [tag, low_bits, high_bits], "hash", no_wir_location());
+
     wir_return(ref program, bits, result, no_wir_location());
     wir_return(ref program, invalid, wir_const_int(ref program, i32_type, UInt128(0U)), no_wir_location());
+
     return function_id;
 }
 
@@ -276,6 +285,7 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
         WirABI.White
     );
     let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
+
     let left: WirValueID = function.parameters[0];
     let right: WirValueID = function.parameters[1];
     let entry: WirBlockID = wir_add_block(ref program, function_id, "entry", []);
@@ -287,6 +297,7 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
     let string_key: WirBlockID = wir_add_block(ref program, function_id, "string", []);
     let float_key: WirBlockID = wir_add_block(ref program, function_id, "float", []);
     let bits: WirBlockID = wir_add_block(ref program, function_id, "bits", []);
+
     let equal: WirBlockID = wir_add_block(ref program, function_id, "equal", []);
     let different: WirBlockID = wir_add_block(ref program, function_id, "different", []);
 
@@ -305,6 +316,7 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
         no_wir_location()
     );
     let has_null: WirValueID = wir_binary(ref program, null_check, WirOpcode.BitOr, program.bool_type, left_null, right_null, "has.null", no_wir_location());
+
     wir_append(ref program, null_check, WirOpcode.Branch, program.void_type, [has_null], [wir_edge(different, []), wir_edge(read, [])], no_wir_location());
 
     let left_tag: WirValueID = wir_load(ref program, read, wir_field_address(ref program, read, left, 0, "", no_wir_location()), "left.tag", no_wir_location());
@@ -322,6 +334,7 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
         "is.string",
         no_wir_location()
     );
+
     wir_append(ref program, dispatch, WirOpcode.Branch, program.void_type, [is_string], [wir_edge(string_key, []), wir_edge(check_float, [])], no_wir_location());
 
     let is_float64: WirValueID = wir_binary(
@@ -344,6 +357,7 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
         "is.float32",
         no_wir_location()
     );
+
     let is_float: WirValueID = wir_binary(ref program, check_float, WirOpcode.BitOr, program.bool_type, is_float64, is_float32, "is.float", no_wir_location());
     wir_append(ref program, check_float, WirOpcode.Branch, program.void_type, [is_float], [wir_edge(float_key, []), wir_edge(check_class, [])], no_wir_location());
 
@@ -354,6 +368,7 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
     let right_string: WirValueID = wir_cast(ref program, string_key, right_low, string_type, "right.value", no_wir_location());
     let string_equal: WirFuncID = wir_dict_string_equal_function(ref types, ref source, ref program, TYPE_STRING);
     let string_result: WirValueID = wir_call(ref program, string_key, wir_function_value(ref program, string_equal), [left_string, right_string], "equal", no_wir_location());
+
     wir_return(ref program, string_key, string_result, no_wir_location());
 
     let float_left_low: WirValueID = wir_load(ref program, float_key, wir_field_address(ref program, float_key, left, 1, "", no_wir_location()), "left.low", no_wir_location());
@@ -362,13 +377,13 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
     let left_float: WirValueID = wir_unary(ref program, float_key, WirOpcode.Bitcast, float_type, float_left_low, "left.value", no_wir_location());
     let right_float: WirValueID = wir_unary(ref program, float_key, WirOpcode.Bitcast, float_type, float_right_low, "right.value", no_wir_location());
     let float_result: WirValueID = wir_binary(ref program, float_key, WirOpcode.Equal, program.bool_type, left_float, right_float, "equal", no_wir_location());
+
     wir_return(ref program, float_key, float_result, no_wir_location());
 
     let class_check: WirBlockID = check_class;
     let hash_interface: StructInfo = source.struct_table.lookup("hashing.Hash");
-    let type_id: Int = 100;
-    while (type_id < source.type_counter) {
-        let info: StructInfo = source.struct_id_map.lookup("" + type_id);
+    for (let type_id: Int = 100; type_id < source.type_counter; type_id++) {
+        let info: StructInfo = source.struct_id_map.lookup(type_id);
         let comparable: Bool = has_struct(info) && info.is_class && has_struct(hash_interface) && implements_interface(ref source, type_id, hash_interface.type_id);
         if comparable {
             let class_key: WirBlockID = wir_add_block(ref program, function_id, "class." + type_id, []);
@@ -383,6 +398,7 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
                 "matches",
                 no_wir_location()
             );
+
             wir_append(ref program, class_check, WirOpcode.Branch, program.void_type, [matches], [wir_edge(class_key, []), wir_edge(next, [])], no_wir_location());
 
             let left_low: WirValueID = wir_load(ref program, class_key, wir_field_address(ref program, class_key, left, 1, "", no_wir_location()), "left.low", no_wir_location());
@@ -410,10 +426,11 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
             } else {
                 wir_append(ref program, class_key, WirOpcode.Jump, program.void_type, [], [wir_edge(bits, [])], no_wir_location());
             }
+
             class_check = next;
         }
-        type_id++;
     }
+
     wir_append(ref program, class_check, WirOpcode.Jump, program.void_type, [], [wir_edge(bits, [])], no_wir_location());
 
     let bits_left_low: WirValueID = wir_load(ref program, bits, wir_field_address(ref program, bits, left, 1, "", no_wir_location()), "left.low", no_wir_location());
@@ -423,9 +440,11 @@ func wir_dict_variant_equal_function(ref types: WirTypeMap, ref source: Compiler
     let same_low: WirValueID = wir_binary(ref program, bits, WirOpcode.Equal, program.bool_type, bits_left_low, bits_right_low, "same.low", no_wir_location());
     let same_high: WirValueID = wir_binary(ref program, bits, WirOpcode.Equal, program.bool_type, bits_left_high, bits_right_high, "same.high", no_wir_location());
     let same_bits: WirValueID = wir_binary(ref program, bits, WirOpcode.BitAnd, program.bool_type, same_low, same_high, "same.bits", no_wir_location());
+
     wir_return(ref program, bits, same_bits, no_wir_location());
     wir_return(ref program, equal, wir_const_bool(ref program, true), no_wir_location());
     wir_return(ref program, different, wir_const_bool(ref program, false), no_wir_location());
+
     return function_id;
 }
 
@@ -798,10 +817,12 @@ func wir_dict_typed_hash_function(ref types: WirTypeMap, ref source: Compiler, r
     if (repr == TYPE_STRING) {
         return wir_dict_string_hash_function(ref types, ref source, ref program, source_type);
     }
-    let info: StructInfo = source.struct_id_map.lookup("" + repr);
+
+    let info: StructInfo = source.struct_id_map.lookup(repr);
     if (has_struct(info) && info.is_class) {
         return wir_dict_class_hash_function(ref types, ref source, ref program, source_type, info);
     }
+
     return wir_dict_scalar_hash_function(ref types, ref source, ref program, source_type);
 }
 
@@ -810,9 +831,11 @@ func wir_dict_typed_equal_function(ref types: WirTypeMap, ref source: Compiler, 
     if (repr == TYPE_STRING) {
         return wir_dict_string_equal_function(ref types, ref source, ref program, source_type);
     }
-    let info: StructInfo = source.struct_id_map.lookup("" + repr);
+
+    let info: StructInfo = source.struct_id_map.lookup(repr);
     if (has_struct(info) && info.is_class) {
         return wir_dict_class_equal_function(ref types, ref source, ref program, source_type, info);
     }
+
     return wir_dict_scalar_equal_function(ref types, ref source, ref program, source_type);
 }

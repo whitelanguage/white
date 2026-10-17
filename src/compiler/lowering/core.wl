@@ -146,21 +146,27 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
         } else {
             target_type_id = get_expr_type(ref c, node.value);
         }
+
         if (target_type_id == TYPE_POISON) {
             let curr_scope: Scope = c.symbol_table;
             curr_scope.table.put(node.name_tok.value, SymbolInfo(reg="poison", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false));
+
             return void_result();
         }
+
         if (target_type_id == 0 || target_type_id == TYPE_AUTO) {
             throw_type_error(node.pos, "Failed to statically infer type for 'Auto'.");
             let curr_scope: Scope = c.symbol_table;
             curr_scope.table.put(node.name_tok.value, SymbolInfo(reg="poison", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false));
+
             return void_result();
         }
+
         if (target_type_id == TYPE_NULL || target_type_id == TYPE_NULLPTR || target_type_id == TYPE_VOID || target_type_id == TYPE_POISON) {
             throw_type_error(node.pos, "Cannot infer 'Auto' as null, Void");
             let curr_scope: Scope = c.symbol_table;
             curr_scope.table.put(node.name_tok.value, SymbolInfo(reg="poison", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false));
+
             return void_result();
         }
     }
@@ -169,12 +175,14 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
         throw_type_error(node.pos, "Fallible values cannot be stored; handle the call with '?'");
         let curr_scope: Scope = c.symbol_table;
         curr_scope.table.put(node.name_tok.value, SymbolInfo(reg="poison", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false));
+
         return void_result();
     }
 
     if (target_type_id == TYPE_VOID || target_type_id == TYPE_POISON) {
         let curr_scope: Scope = c.symbol_table;
         curr_scope.table.put(node.name_tok.value, SymbolInfo(reg="poison", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false));
+
         return void_result();
     }
 
@@ -186,6 +194,7 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
             throw_type_error(node.pos, "Reference bindings are only allowed for local variables.");
             return void_result();
         }
+
         let sys_anns: SystemAnnResult = consume_annotations(ref c, node.annotations, var_name);
 
         let full_var_name: String = var_name;
@@ -197,23 +206,26 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
                 throw_internal_compiler_error(node.pos, "Unknown intrinsic global '" + sys_anns.intrinsic_name + "'.");
                 return void_result();
             }
+
             if (!node.is_const) {
                 throw_type_error(node.pos, "Target intrinsics must be declared as const values.");
                 return void_result();
             }
+
             if (intrinsic == "target_pointer_bits") {
                 if (target_type_id != TYPE_INT) {
                     throw_type_error(node.pos, "Intrinsic 'sys.POINTER_BITS' must be declared as const Int.");
                     return void_result();
                 }
             } else {
-                let target_info: StructInfo = c.struct_id_map.lookup("" + target_type_id);
+                let target_info: StructInfo = c.struct_id_map.lookup(target_type_id);
                 let enum_name: String = target_enum_name(intrinsic);
                 if (!has_struct(target_info) || !target_info.is_enum || (target_info.name != enum_name && !target_info.name.ends_with("." + enum_name))) {
                     throw_type_error(node.pos, "Target intrinsics must use their target enum type.");
                     return void_result();
                 }
             }
+
             c.global_symbol_table.put(full_var_name, SymbolInfo(reg="$intrinsic." + intrinsic, type=target_type_id, origin_type=target_type_id, is_const=true));
             return void_result();
         }
@@ -226,7 +238,7 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
         let has_const_num: Bool = false;
         let const_num: Float = 0.0;
         if (is_nullable_reference_type(ref c, target_type_id)) {
-            let s_info: StructInfo = c.struct_id_map.lookup("" + target_type_id);
+            let s_info: StructInfo = c.struct_id_map.lookup(target_type_id);
             if (has_struct(s_info) && s_info.is_interface) {
                 init_val_str = "zeroinitializer";
             } else {
@@ -241,6 +253,7 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
             let target_repr: Int = get_repr_type(ref c, target_type_id);
             let named_target: NamedTypeInfo = get_named_type(ref c, target_type_id);
             let unwrapped_named_cast: Bool = false;
+
             if (has_named_type(named_target) && node_tag(value_node) == NODE_CALL) {
                 let cast_call: CallNode = get_call_node(ref c.arena, value_node);
                 if (node_tag(cast_call.callee) == NODE_VAR_ACCESS && cast_call.args is !null && cast_call.args.length() == 1) {
@@ -252,10 +265,12 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
                     }
                 }
             }
+
             if (has_named_type(named_target) && !unwrapped_named_cast) {
                 throw_type_error(node.pos, "Type mismatch. Expected " + get_type_name(ref c, target_type_id) + ", got " + get_type_name(ref c, get_expr_type(ref c, value_node)) + ".");
                 return void_result();
             }
+
             let val_node: Int = node_tag(value_node);
             if (val_node == NODE_STRING) {
                 let s_node: StringNode = get_string_node(ref c.arena, value_node);
@@ -389,6 +404,7 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
         if (node.is_const && has_const_num) {
             c.constant_nums.put(global_name, const_num);
         }
+
         return void_result();
     }
 
@@ -397,6 +413,7 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
         throw_name_error(node.pos, "Variable '" + var_name + "' is already declared in this scope");
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let ptr_reg: String = c.alloc_regs[node.alloc_id];
     let origin_id: Int = target_type_id;
 
@@ -406,10 +423,12 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
             throw_type_error(node.pos, "Cannot bind a reference to storage that may move or be released.");
             return void_result();
         }
+
         if (!node.is_const && const_access_root(ref c, reference.node).length() != 0) {
             throw_type_error(node.pos, "Cannot bind a mutable reference to constant storage.");
             return void_result();
         }
+
         let target: CompileResult = compile_lvalue_ptr(ref c, reference.node, reference.pos);
         if (!has_result(target) || target.type == TYPE_POISON) {
             return CompileResult(reg="poison", type=TYPE_POISON);
@@ -418,19 +437,21 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
             throw_type_error(node.pos, "Type mismatch. Expected " + get_type_name(ref c, target_type_id) + ", got " + get_type_name(ref c, target.type) + ".");
             return void_result();
         }
+
         let scope: Scope = c.symbol_table;
         scope.table.put(var_name, SymbolInfo(reg=target.reg, type=target_type_id, origin_type=target.origin_type, is_const=node.is_const, is_const_access=node.is_const, is_reference=true));
+
         return void_result();
     }
 
     if (!has_node(node.value)) {
-        let s_info: StructInfo = c.struct_id_map.lookup("" + target_type_id);
+        let s_info: StructInfo = c.struct_id_map.lookup(target_type_id);
         let is_valid_struct: Bool = false;
 
         if (has_struct(s_info)) {
-            if (!has_array_info(c.array_info_map.lookup("" + target_type_id)) &&
-                !has_symbol(c.vector_base_map.lookup("" + target_type_id)) &&
-                !has_symbol(c.func_ret_map.lookup("" + target_type_id)) &&
+            if (!has_array_info(c.array_info_map.lookup(target_type_id)) &&
+                !has_symbol(c.vector_base_map.lookup(target_type_id)) &&
+                !has_symbol(c.func_ret_map.lookup(target_type_id)) &&
                 !s_info.is_enum) {
                 is_valid_struct = true;
             }
@@ -461,7 +482,7 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
     } else {
         let is_array_init: Bool = false;
         let val_base: Int = node_tag(node.value);
-        let target_arr: ArrayInfo = c.array_info_map.lookup("" + target_type_id);
+        let target_arr: ArrayInfo = c.array_info_map.lookup(target_type_id);
         if (has_array_info(target_arr) && val_base == NODE_VECTOR_LIT) {
             if (target_arr.size == -1) {
                 throw_type_error(node.pos, "Cannot initialise Array(Type) slice directly from a literal.");
@@ -711,6 +732,7 @@ func compile_ptr_assign(ref c: Compiler, node: PtrAssignNode) -> CompileResult {
     if (reject_const_write(ref c, d_node.node, node.pos)) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let ptr_res: CompileResult = compile_node(ref c, d_node.node);
 
     let i: Int = 0;
@@ -722,7 +744,8 @@ func compile_ptr_assign(ref c: Compiler, node: PtrAssignNode) -> CompileResult {
             throw_type_error(node.pos, "Cannot dereference 'nullptr'.");
             return void_result();
         }
-        let base_info: SymbolInfo = c.ptr_base_map.lookup("" + curr_type);
+
+        let base_info: SymbolInfo = c.ptr_base_map.lookup(curr_type);
         if (!has_symbol(base_info)) {
             throw_type_error(node.pos, "Cannot dereference non-pointer.");
             return void_result();
@@ -733,6 +756,7 @@ func compile_ptr_assign(ref c: Compiler, node: PtrAssignNode) -> CompileResult {
             throw_type_error(d_node.pos, "Cannot dereference 'ptr Void'. Cast it to a specific pointer type first.");
             return void_result();
         }
+
         emit_pointer_null_check(ref c, curr_reg, curr_type, node.pos);
         let ty_str: String = get_llvm_type_str(ref c, next_type);
         let next_reg: String = next_reg(ref c);
@@ -748,7 +772,7 @@ func compile_ptr_assign(ref c: Compiler, node: PtrAssignNode) -> CompileResult {
         return void_result();
     }
 
-    let final_base_info: SymbolInfo = c.ptr_base_map.lookup("" + curr_type);
+    let final_base_info: SymbolInfo = c.ptr_base_map.lookup(curr_type);
     if (!has_symbol(final_base_info)) {
         throw_type_error(node.pos, "Cannot assign to non-pointer.");
         return void_result();
@@ -769,6 +793,7 @@ func compile_ptr_assign(ref c: Compiler, node: PtrAssignNode) -> CompileResult {
         if (!val_res.owns_ref) {
             emit_retain_value(ref c, val_res.reg, target_type_id);
         }
+
         emit_drop_slot(ref c, curr_reg, target_type_id);
     }
 
@@ -816,8 +841,9 @@ func compile_print_call(ref c: Compiler, node: CallNode) -> CompileResult {
     let separator: CompileResult = CompileResult();
     let ending: CompileResult = CompileResult();
     let saw_named: Bool = false;
+
     let i: Int = 0;
-    while (node.args is !null && i < node.args.length()) {
+    for (; node.args is !null && i < node.args.length(); i++) {
         let arg: ArgNode = node.args[i];
         if (arg.name is !null && arg.name.length() > 0) {
             saw_named = true;
@@ -825,10 +851,12 @@ func compile_print_call(ref c: Compiler, node: CallNode) -> CompileResult {
                 throw_name_error(node.pos, "Unknown print argument '" + arg.name + "'.");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             if ((arg.name == "sep" && has_result(separator)) || (arg.name == "end" && has_result(ending))) {
                 throw_name_error(node.pos, "Argument '" + arg.name + "' is specified more than once.");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             let old_expected: Int = c.expected_type;
             c.expected_type = TYPE_STRING;
             let text: CompileResult = compile_node(ref c, arg.val);
@@ -837,9 +865,10 @@ func compile_print_call(ref c: Compiler, node: CallNode) -> CompileResult {
             if (text.type == TYPE_POISON) { return text; }
             if (arg.name == "sep") { separator = text; }
             else { ending = text; }
-            i += 1;
+
             continue;
         }
+
         if saw_named {
             throw_invalid_syntax(node.pos, "Positional argument cannot follow a named argument.");
             return CompileResult(reg="poison", type=TYPE_POISON);
@@ -857,8 +886,8 @@ func compile_print_call(ref c: Compiler, node: CallNode) -> CompileResult {
         let data: String = "";
         let elem_type: Int = value.type;
         if (arg.is_spread) {
-            let array_info: ArrayInfo = c.array_info_map.lookup("" + value.type);
-            let vector_info: SymbolInfo = c.vector_base_map.lookup("" + value.type);
+            let array_info: ArrayInfo = c.array_info_map.lookup(value.type);
+            let vector_info: SymbolInfo = c.vector_base_map.lookup(value.type);
             let size_ty: String = get_size_llvm_type();
             if (has_array_info(array_info)) {
                 elem_type = array_info.base_type;
@@ -894,21 +923,22 @@ func compile_print_call(ref c: Compiler, node: CallNode) -> CompileResult {
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
         }
+
         if (!is_printable_type(ref c, elem_type)) {
             throw_type_error(node.pos, "Type " + get_type_name(ref c, elem_type) + " cannot be printed.");
             emit_release_owned(ref c, value);
+
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         values.append(PrintArgument(value=value, spread=arg.is_spread, length=length, data=data, elem_type=elem_type));
-        i += 1;
     }
 
     let printed: String = next_reg(ref c);
     c.output_file.write(c.indent + printed + " = alloca i1\n");
     c.output_file.write(c.indent + "store i1 false, i1* " + printed + "\n");
 
-    i = 0;
-    while (i < values.length()) {
+    for (i = 0; i < values.length(); i++) {
         let item: PrintArgument = values[i];
         if (!item.spread) {
             emit_print_item(ref c, item.value.reg, item.elem_type, item.value.origin_type, printed, separator, node.pos);
@@ -938,7 +968,7 @@ func compile_print_call(ref c: Compiler, node: CallNode) -> CompileResult {
             c.output_file.write(c.indent + slot + " = getelementptr inbounds " + elem_ty + ", " + elem_ty + "* " + item.data + ", " + size_ty + " " + current + "\n");
 
             let value_reg: String = slot;
-            let nested_array: ArrayInfo = c.array_info_map.lookup("" + item.elem_type);
+            let nested_array: ArrayInfo = c.array_info_map.lookup(item.elem_type);
             if (!has_array_info(nested_array) || nested_array.size < 0) {
                 value_reg = next_reg(ref c);
                 c.output_file.write(c.indent + value_reg + " = load " + elem_ty + ", " + elem_ty + "* " + slot + "\n");
@@ -950,12 +980,14 @@ func compile_print_call(ref c: Compiler, node: CallNode) -> CompileResult {
             c.output_file.write(c.indent + "br label %" + cond_label + "\n");
             c.output_file.write("\n" + done_label + ":\n");
         }
+
         emit_release_owned(ref c, item.value);
-        i += 1;
     }
+
     emit_print_text(ref c, ending, "\n", node.pos);
     emit_release_owned(ref c, separator);
     emit_release_owned(ref c, ending);
+
     return void_result();
 }
 
@@ -964,6 +996,7 @@ func compile_variadic_pack(ref c: Compiler, args: Vector(ArgNode), elem_type: In
     let size_ty: String = get_size_llvm_type();
     let elem_ty: String = get_llvm_type_str(ref c, elem_type);
     let elem_size_ptr: String = next_reg(ref c);
+
     c.output_file.write(c.indent + elem_size_ptr + " = getelementptr " + elem_ty + ", " + elem_ty + "* null, " + size_ty + " 1\n");
 
     let elem_size: String = next_reg(ref c);
@@ -974,13 +1007,14 @@ func compile_variadic_pack(ref c: Compiler, args: Vector(ArgNode), elem_type: In
 
     let total: String = "0";
     let i: Int = 0;
-
     while (args is !null && i < args.length()) {
         let arg: ArgNode = args[i];
         let old_expected: Int = c.expected_type;
         c.expected_type = 0;
         if (!arg.is_spread) { c.expected_type = elem_type; }
+
         let value: CompileResult = compile_node(ref c, arg.val);
+
         c.expected_type = old_expected;
         if (!has_result(value) || value.type == TYPE_POISON) {
             return CompileResult(reg="poison", type=TYPE_POISON);
@@ -990,8 +1024,8 @@ func compile_variadic_pack(ref c: Compiler, args: Vector(ArgNode), elem_type: In
         let data: String = "";
         if (arg.is_spread) {
             let source_elem: Int = 0;
-            let array_info: ArrayInfo = c.array_info_map.lookup("" + value.type);
-            let vector_info: SymbolInfo = c.vector_base_map.lookup("" + value.type);
+            let array_info: ArrayInfo = c.array_info_map.lookup(value.type);
+            let vector_info: SymbolInfo = c.vector_base_map.lookup(value.type);
             if (has_array_info(array_info)) {
                 source_elem = array_info.base_type;
                 if (array_info.size == -1) {
@@ -1098,8 +1132,7 @@ func compile_variadic_pack(ref c: Compiler, args: Vector(ArgNode), elem_type: In
     c.output_file.write(c.indent + dest_index + " = alloca " + size_ty + "\n");
     c.output_file.write(c.indent + "store " + size_ty + " 0, " + size_ty + "* " + dest_index + "\n");
 
-    i = 0;
-    while (i < sources.length()) {
+    for (i = 0; i < sources.length(); i++) {
         let source: VariadicSource = sources[i];
         if (!source.spread) {
             let index: String = next_reg(ref c);
@@ -1165,7 +1198,6 @@ func compile_variadic_pack(ref c: Compiler, args: Vector(ArgNode), elem_type: In
 
             emit_release_owned(ref c, source.value);
         }
-        i += 1;
     }
 
     let owner: String = next_reg(ref c);
@@ -1460,12 +1492,15 @@ func compile_call_arg(ref c: Compiler, arg: ArgNode, expected: TypeListNode, pos
         if (!has_result(value) || value.type == TYPE_POISON) {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
-        let base: SymbolInfo = c.ptr_base_map.lookup("" + value.type);
+
+        let base: SymbolInfo = c.ptr_base_map.lookup(value.type);
         if (!has_symbol(base) || base.type != expected.type) {
             let actual: String = get_type_name(ref c, value.type);
             throw_type_error(pos, "Reference argument type mismatch. Expected ref " + get_type_name(ref c, expected.type) + ", got " + actual + ".");
+
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         return value;
     }
 
@@ -1475,6 +1510,7 @@ func compile_call_arg(ref c: Compiler, arg: ArgNode, expected: TypeListNode, pos
     if (!has_result(value) || value.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     return emit_implicit_cast(ref c, value, expected.type, pos);
 }
 
@@ -1506,14 +1542,17 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
             throw_type_error(n_call.pos, "Generic methods cannot be called through an interface value.");
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         let types: Vector(Struct) = resolve_generic_method_args(ref c, method_template, n_call.type_args, n_call.args, n_call.pos);
         if (types is null) {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         f_info = register_generic_method(ref c, method_template, s_info, types, n_call.pos);
         if (!has_func(f_info)) {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         found = true;
         generic_method = true;
     }
@@ -1533,6 +1572,7 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
                 break;
             }
         }
+
         m_idx += 1;
     }
 
@@ -1549,10 +1589,12 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
         throw_name_error(n_call.pos, "Method '" + method_name + "' not found in '" + s_info.name + "'.");
         return void_result();
     }
+
     if (!generic_method && n_call.type_args is !null) {
         throw_type_error(n_call.pos, "Method '" + method_name + "' is not generic.");
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     if (has_func(f_info) && (f_info.compiler_link_name == "hash_value" || f_info.compiler_link_name == "values_equal")) {
         let args: Vector(ArgNode) = n_call.args;
         let expected_count: Int = 1;
@@ -1571,12 +1613,10 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
         let llvm_type: String = get_llvm_type_str(ref c, key_type);
         let values: Vector(Struct) = [];
 
-        let index: Int = 0;
-        while (index < actual_count) {
+        for (let index: Int = 0; index < actual_count; index++) {
             let arg: ArgNode = args[index];
             let value: CompileResult = emit_implicit_cast(ref c, compile_node(ref c, arg.val), key_type, n_call.pos);
             values.append(value);
-            index++;
         }
 
         let result: String = next_reg(ref c);
@@ -1603,8 +1643,10 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
     if (has_func(f_info) && f_info.compiler_link_name == "zero_value") {
         let result: CompileResult = zero_value(ref c, f_info, n_call);
         emit_release_owned(ref c, obj_res);
+
         return result;
     }
+
     if (has_func(f_info)) {
         queue_generic_class_method(ref c, s_info, f_info.base_name);
     }
@@ -1698,6 +1740,7 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
     let args: Vector(ArgNode) = n_call.args;
     let a_len: Int = 0;
     if (args is !null) { a_len = args.length(); }
+
     let owned_args: Vector(Struct) = [];
 
     let exp_len: Int = 0;
@@ -1706,6 +1749,7 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
     } else if (expected_types is !null) {
         exp_len = expected_types.length();
     }
+
     if (!s_info.is_interface && exp_len > 0) { exp_len -= 1; }
 
     let native_args: BoundCallArgs = BoundCallArgs();
@@ -1720,31 +1764,31 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
         throw_type_error(n_call.pos, "Argument count mismatch in method call. Expected " + exp_len + ", got " + a_len);
         return CompileResult(reg="0", type=ret_type, origin_type=0);
     }
+
     if (s_info.is_interface) {
         let interface_names: Vector(String) = [];
-        let name_index: Int = 0;
-        while (interface_params is !null && name_index < interface_params.length()) {
+        for (let name_index: Int = 0; interface_params is !null && name_index < interface_params.length(); name_index++) {
             let param: ParamNode = interface_params[name_index];
             interface_names.append(param.name_tok.value);
-            name_index += 1;
         }
+
         args = bind_call_args(args, interface_names, 0, n_call.pos);
         if (args is null && exp_len > 0) {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
     }
 
-    let arg_idx: Int = 0;
-    while (arg_idx < a_len) {
+    for (let arg_idx: Int = 0; arg_idx < a_len; arg_idx++) {
         if (!s_info.is_interface && f_info.variadic_param > 0 && arg_idx == f_info.variadic_param - 1) {
             let pack_type: TypeListNode = expected_types[arg_idx + 1];
-            let pack_info: ArrayInfo = c.array_info_map.lookup("" + pack_type.type);
+            let pack_info: ArrayInfo = c.array_info_map.lookup(pack_type.type);
             let pack: CompileResult = compile_variadic_pack(ref c, native_args.variadic, pack_info.base_type, n_call.pos);
             if (pack.type == TYPE_POISON) { return pack; }
+
             args_str += ", " + get_llvm_type_str(ref c, pack.type) + " " + pack.reg;
-            arg_idx += 1;
             continue;
         }
+
         let arg_node_curr: ArgNode = args[arg_idx];
         let expected_param: TypeListNode = TypeListNode(type=TYPE_POISON, pass_mode=PARAM_VALUE);
 
@@ -1758,19 +1802,20 @@ func compile_class_method_call(ref c: Compiler, s_info: StructInfo, obj_res: Com
         let expected_type: Int = expected_param.type;
         let arg_val: CompileResult = compile_call_arg(ref c, arg_node_curr, expected_param, n_call.pos);
         if (arg_val.type == TYPE_POISON) { return arg_val; }
+
         let dynamic_key_arg: Bool = arg_idx == 0 && is_dynamic_dict(s_info) && is_dynamic_dict_key_method(method_name);
         if (dynamic_key_arg && has_result(arg_val) && arg_val.type != expected_type && !is_dict_key_type(ref c, arg_val.type)) {
             throw_type_error(n_call.pos, "Type " + get_type_name(ref c, arg_val.type) + " cannot be used as a Dict key");
             emit_release_owned(ref c, arg_val);
+
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         let ty_str: String = call_arg_type(ref c, expected_param, arg_val);
         args_str = args_str + ", " + ty_str + " " + arg_val.reg;
         if (arg_val.owns_ref) {
             owned_args.append(arg_val);
         }
-
-        arg_idx += 1;
     }
 
     let llvm_ret_type: String = get_llvm_type_str(ref c, ret_type);
@@ -1851,17 +1896,20 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
     let params: Vector(ParamNode) = func_def.params;
     let p_len: Int = 0;
     if (params is !null) { p_len = params.length(); }
+
     let local_variadic: Int = variadic_param_index(params);
+
     let p_i: Int = 0;
-    while (p_i < p_len) {
+    for (; p_i < p_len; p_i++) {
         let p_node: ParamNode = params[p_i];
         if (has_node(p_node.default_val)) {
             throw_type_error(p_node.pos, "A local function value cannot declare default parameters.");
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         scope.local_vars.put(p_node.name_tok.value, true);
-        p_i += 1;
     }
+
     if (func_def.name_tok.value.length() > 0) {
         scope.local_vars.put(func_def.name_tok.value, true);
     }
@@ -1891,6 +1939,7 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
                 is_global = true;
             }
         }
+
         if (is_visible_namespace(ref c, v_name)) { is_global = true; }
 
         if (!is_global) {
@@ -1899,17 +1948,21 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
                 throw_name_error(func_def.pos, "Cannot capture undefined variable '" + v_name + "'.");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             if (info.is_ref_param) {
                 throw_type_error(func_def.pos, "Cannot capture reference parameter '" + v_name + "'.");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             if (info.is_reference) {
                 throw_type_error(func_def.pos, "Cannot capture reference binding '" + v_name + "'.");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             captures.append(v_name);
             capture_types.append(TypeListNode(type=info.type));
         }
+
         c_i += 1;
     }
 
@@ -1920,15 +1973,16 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
     let env_struct_name: String = "env." + env_id;
     let env_body: String = "";
     let env_fields: Vector(Struct) = [];
+
     let t_i: Int = 0;
-    while (t_i < t_len) {
+    for (; t_i < t_len; t_i++) {
         let t_node: TypeListNode = capture_types[t_i];
         let f_llvm: String = get_llvm_type_str(ref c, t_node.type);
         if (t_i > 0) { env_body += ", "; }
         env_body += f_llvm;
         env_fields.append(FieldInfo(name=captures[t_i], type=t_node.type, llvm_type=f_llvm, offset=t_i));
-        t_i += 1;
     }
+
     let llvm_env_name: String = "{ " + env_body + " }";
 
     let env_info: StructInfo = StructInfo(
@@ -1948,7 +2002,9 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
         ann_flags=0,
         compiler_link_name=""
     );
-    c.struct_id_map.put("" + env_id, env_info);
+
+    c.struct_id_map.put(env_id, env_info);
+    c.type_revision++;
     c.type_drop_list.append(TypeListNode(type=env_id));
 
     let size_ptr: String = next_reg(ref c);
@@ -1962,8 +2018,7 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
     let env_payload_i8: String = next_reg(ref c);
     c.output_file.write(c.indent + env_payload_i8 + " = bitcast " + llvm_env_name + "* " + env_payload + " to i8*\n");
 
-    t_i = 0;
-    while (t_i < t_len) {
+    for (t_i = 0; t_i < t_len; t_i++) {
         let v_name: String = captures[t_i];
         let t_node: TypeListNode = capture_types[t_i];
         let v_type: Int = t_node.type;
@@ -1980,7 +2035,6 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
         if (needs_drop(ref c, v_type)) {
             emit_retain_slot(ref c, slot_ptr, v_type);
         }
-        t_i += 1;
     }
 
     let old_file: file.File = c.output_file;
@@ -2009,24 +2063,23 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
         throw_type_error(func_def.pos, "Auto return type deduction is not supported in closures.");
         return void_result();
     }
+
     let ret_ty_str: String = get_llvm_type_str(ref c, ret_type_id);
     let arg_types: Vector(Struct) = [];
-    p_i = 0;
-    while (p_i < p_len) {
+    for (p_i = 0; p_i < p_len; p_i++) {
         let p_node: ParamNode = params[p_i];
         arg_types.append(TypeListNode(type=callable_param_type(ref c, p_node), pass_mode=p_node.pass_mode));
-        p_i += 1;
     }
+
     let specific_type_id: Int = get_func_type_id(ref c, arg_types, ret_type_id, local_variadic, callable_param_names(params));
     let sig_def: String = "i8* %raw_env";
     let sig_ty: String = "i8*";
-    p_i = 0;
-    while (p_i < p_len) {
+
+    for (p_i = 0; p_i < p_len; p_i++) {
         let p_node: ParamNode = params[p_i];
         let p_ty: String = param_llvm_type(ref c, TypeListNode(type=callable_param_type(ref c, p_node), pass_mode=p_node.pass_mode));
         sig_def = sig_def + ", " + p_ty + " %arg" + p_i;
         sig_ty = sig_ty + ", " + p_ty;
-        p_i += 1;
     }
 
     c.output_file.write("define internal " + ret_ty_str + " @" + lambda_name + "(" + sig_def + ") {\nentry:\n");
@@ -2051,6 +2104,7 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
         let self_function: String = next_reg(ref c);
         let self_closure: String = next_reg(ref c);
         let self_address: String = next_reg(ref c);
+
         c.output_file.write("  " + self_storage + " = alloca [2 x i8*]\n");
         c.output_file.write("  " + self_function_slot + " = getelementptr inbounds [2 x i8*], [2 x i8*]* " + self_storage + ", i32 0, i32 0\n");
         c.output_file.write("  " + self_environment_slot + " = getelementptr inbounds [2 x i8*], [2 x i8*]* " + self_storage + ", i32 0, i32 1\n");
@@ -2068,8 +2122,7 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
 
     c.output_file.write("  " + lambda_env_ptr + " = bitcast i8* %raw_env to " + llvm_env_name + "*\n");
 
-    t_i = 0;
-    while (t_i < t_len) {
+    for (t_i = 0; t_i < t_len; t_i++) {
         let v_name: String = captures[t_i];
         let t_node: TypeListNode = capture_types[t_i];
         let v_type: Int = t_node.type;
@@ -2080,18 +2133,15 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
         c.output_file.write("  " + slot_ptr + " = getelementptr inbounds " + llvm_env_name + ", " + llvm_env_name + "* " + lambda_env_ptr + ", i32 0, i32 " + t_i + "\n");
 
         c.symbol_table.table.put(v_name, SymbolInfo(reg=slot_ptr, type=v_type, origin_type=v_type, is_const=false));
-        t_i += 1;
     }
 
-    p_i = 0;
-    while (p_i < p_len) {
+    for (p_i = 0; p_i < p_len; p_i++) {
         let p_node: ParamNode = params[p_i];
         let p_ty_id: Int = callable_param_type(ref c, p_node);
         let p_ty: String = get_llvm_type_str(ref c, p_ty_id);
 
         if (p_node.pass_mode == PARAM_REF) {
             c.symbol_table.table.put(p_node.name_tok.value, SymbolInfo(reg="%arg" + p_i, type=p_ty_id, origin_type=p_ty_id, is_const=false, is_ref_param=true, is_reference=true));
-            p_i += 1;
             continue;
         }
 
@@ -2104,7 +2154,6 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
             emit_retain_slot(ref c, addr_reg, p_ty_id);
             c.symbol_table.gc_vars.append(GCTracker(reg=addr_reg, type=p_ty_id));
         }
-        p_i += 1;
     }
 
     c.hoist_scope = Scope(parent=-1, table=Dict(), gc_vars=[], depth=0);
@@ -2113,6 +2162,7 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
     hoist_allocas(ref c, func_def.body);
     check_local_init(ref c, func_def.body);
     let lambda_terminates: Bool = must_terminate(ref c, func_def.body);
+
     compile_node(ref c, func_def.body);
 
     if (!lambda_terminates) {
@@ -2146,11 +2196,13 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
         throw_internal_compiler_error(func_def.pos, "Cannot reopen closure IR file '" + tmp_name + "' (error " + Int(err) + ").");
         return void_result();
     }
+
     let lambda_ir: String = tmp_read.read_all()?;
     catch(err) {
         throw_internal_compiler_error(func_def.pos, "Cannot read closure IR file '" + tmp_name + "' (error " + Int(err) + ").");
         return void_result();
     }
+
     tmp_read.close();
     file.remove(tmp_name)?;
     catch(err) { }
@@ -2418,14 +2470,15 @@ func zero_value(ref c: Compiler, info: FuncInfo, node: CallNode) -> CompileResul
     } else if (is_nullable_reference_type(ref c, type_id) || is_pointer_type(ref c, type_id)) {
         value = "null";
     } else {
-        let type_info: StructInfo = c.struct_id_map.lookup("" + type_id);
-        let array_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
+        let type_info: StructInfo = c.struct_id_map.lookup(type_id);
+        let array_info: ArrayInfo = c.array_info_map.lookup(type_id);
         if ((has_struct(type_info) && type_info.is_interface) ||
             (has_array_info(array_info) && array_info.size >= 0) ||
             is_fallible_type(ref c, type_id) || is_value_struct(ref c, type_id)) {
             value = "zeroinitializer";
         }
     }
+
     return CompileResult(reg=value, type=type_id);
 }
 
@@ -2442,8 +2495,8 @@ func compile_class_init(ref c: Compiler, s_info: StructInfo, n_call: CallNode) -
     let fields_vec: Vector(Struct) = s_info.fields;
     let f_len: Int = 0;
     if (fields_vec is !null) { f_len = fields_vec.length(); }
-    let f_idx: Int = 0;
 
+    let f_idx: Int = 0;
     while (f_idx < f_len) {
         let f_curr: FieldInfo = fields_vec[f_idx];
         let f_ptr: String = next_reg(ref c);
@@ -2457,8 +2510,8 @@ func compile_class_init(ref c: Compiler, s_info: StructInfo, n_call: CallNode) -
             let zero_val: String = "0";
             if (f_curr.type == TYPE_FLOAT) { zero_val = "0.0"; }
             else {
-                let field_info: StructInfo = c.struct_id_map.lookup("" + f_curr.type);
-                let field_array: ArrayInfo = c.array_info_map.lookup("" + f_curr.type);
+                let field_info: StructInfo = c.struct_id_map.lookup(f_curr.type);
+                let field_array: ArrayInfo = c.array_info_map.lookup(f_curr.type);
                 if (is_fallible_type(ref c, f_curr.type) ||
                     is_value_struct(ref c, f_curr.type) ||
                     (has_struct(field_info) && field_info.is_interface) ||
@@ -2471,6 +2524,7 @@ func compile_class_init(ref c: Compiler, s_info: StructInfo, n_call: CallNode) -
 
             c.output_file.write(c.indent + "store " + f_curr.llvm_type + " " + zero_val + ", " + f_curr.llvm_type + "* " + f_ptr + "\n");
         }
+
         f_idx += 1;
     }
 
@@ -2507,7 +2561,7 @@ func compile_class_init(ref c: Compiler, s_info: StructInfo, n_call: CallNode) -
         while (arg_idx < a_len) {
             if (init_func.variadic_param > 0 && arg_idx == init_func.variadic_param - 1) {
                 let pack_type: TypeListNode = arg_types[arg_idx + 1];
-                let pack_info: ArrayInfo = c.array_info_map.lookup("" + pack_type.type);
+                let pack_info: ArrayInfo = c.array_info_map.lookup(pack_type.type);
                 let pack: CompileResult = compile_variadic_pack(ref c, native_args.variadic, pack_info.base_type, n_call.pos);
                 if (pack.type == TYPE_POISON) { return pack; }
                 args_str += ", " + get_llvm_type_str(ref c, pack.type) + " " + pack.reg;
@@ -2614,7 +2668,7 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
     let raw_name: String = node.name_tok.value;
     let class_name: String = c.current_package_prefix + raw_name;
     if (c.generic_class_type != 0) {
-        let generic_info: StructInfo = c.struct_id_map.lookup("" + c.generic_class_type);
+        let generic_info: StructInfo = c.struct_id_map.lookup(c.generic_class_type);
         class_name = generic_info.name;
     }
 
@@ -2628,10 +2682,10 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
     let parent_info: StructInfo = StructInfo();
     let has_analyzed_metadata: Bool = c.generic_class_type == 0;
     if (has_analyzed_metadata && info.parent_id != 0) {
-        parent_info = c.struct_id_map.lookup("" + info.parent_id);
+        parent_info = c.struct_id_map.lookup(info.parent_id);
     } else if (!has_analyzed_metadata && has_node(node.parent_tok)) {
         let parent_type: Int = resolve_type(ref c, node.parent_tok);
-        parent_info = c.struct_id_map.lookup("" + parent_type);
+        parent_info = c.struct_id_map.lookup(parent_type);
         if (!has_struct(parent_info) || !parent_info.is_class) {
             throw_type_error(node.pos, "Type " + get_type_name(ref c, parent_type) + " is not a class.");
             return void_result();
@@ -2642,23 +2696,21 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
     if (!has_analyzed_metadata) {
         let effective_interfaces: Vector(Struct) = [];
         if (has_struct(parent_info)) {
-            let inherited_idx: Int = 0;
-            while (parent_info.interfaces is !null && inherited_idx < parent_info.interfaces.length()) {
+            for (let inherited_idx: Int = 0; parent_info.interfaces is !null && inherited_idx < parent_info.interfaces.length(); inherited_idx++) {
                 let inherited: TypeListNode = parent_info.interfaces[inherited_idx];
                 if (!add_interface_type(ref c, effective_interfaces, inherited.type, node.pos)) {
                     return void_result();
                 }
-                inherited_idx += 1;
             }
         }
-        let declared_idx: Int = 0;
-        while (node.interfaces is !null && declared_idx < node.interfaces.length()) {
+
+        for (let declared_idx: Int = 0; node.interfaces is !null && declared_idx < node.interfaces.length(); declared_idx++) {
             let declared: NodeID = node.interfaces[declared_idx];
             if (!add_interface(ref c, effective_interfaces, declared, node.pos)) {
                 return void_result();
             }
-            declared_idx += 1;
         }
+
         info.interfaces = effective_interfaces;
         store_struct(ref c, info);
 
@@ -2671,8 +2723,7 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
     let current_offset: Int = 0;
 
     if has_analyzed_metadata {
-        let analyzed_index: Int = 0;
-        while (info.fields is !null && analyzed_index < info.fields.length()) {
+        for (let analyzed_index: Int = 0; info.fields is !null && analyzed_index < info.fields.length(); analyzed_index++) {
             let field: FieldInfo = info.fields[analyzed_index];
             if (field.name == "_vptr" && field.type == TYPE_VOID) {
                 field.llvm_type = "i8*";
@@ -2682,32 +2733,25 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
             if (analyzed_index > 0) { llvm_body += ", "; }
             llvm_body += field.llvm_type;
             fields_vec.append(field);
-            analyzed_index++;
         }
-        let analyzed_method_index: Int = 0;
-        while (info.vtable is !null && analyzed_method_index < info.vtable.length()) {
+        for (let analyzed_method_index: Int = 0; info.vtable is !null && analyzed_method_index < info.vtable.length(); analyzed_method_index++) {
             vtable_vec.append(info.vtable[analyzed_method_index]);
-            analyzed_method_index++;
         }
     } else if (has_struct(parent_info)) {
         let p_fields: Vector(Struct) = parent_info.fields;
         let pf_len: Int = p_fields.length();
-        let pf_i: Int = 0;
-        while (pf_i < pf_len) {
+        for (let pf_i: Int = 0; pf_i < pf_len; pf_i++) {
             let pf: FieldInfo = p_fields[pf_i];
             fields_vec.append(FieldInfo(name=pf.name, type=pf.type, llvm_type=pf.llvm_type, offset=pf.offset, is_const=pf.is_const));
             if (pf_i > 0) { llvm_body += ", "; }
             llvm_body += pf.llvm_type;
             current_offset += 1;
-            pf_i += 1;
         }
 
         let p_vt: Vector(Struct) = parent_info.vtable;
         let pvt_len: Int = p_vt.length();
-        let pvt_i: Int = 0;
-        while (pvt_i < pvt_len) {
+        for (let pvt_i: Int = 0; pvt_i < pvt_len; pvt_i++) {
             vtable_vec.append(p_vt[pvt_i]);
-            pvt_i += 1;
         }
     } else {
         fields_vec.append(FieldInfo(name="_vptr", type=TYPE_VOID, llvm_type="i8*", offset=0, is_const=true));
@@ -2718,14 +2762,15 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
     let my_fields: Vector(NodeID) = node.fields;
     let mf_len: Int = 0;
     if (my_fields is !null) { mf_len = my_fields.length(); }
+
     let mf_idx: Int = 0;
     let class_field_names: Dict(String, StringConstant) = Dict();
-    let inherited_field_idx: Int = 0;
-    while (inherited_field_idx < fields_vec.length()) {
+
+    for (let inherited_field_idx: Int = 0; inherited_field_idx < fields_vec.length(); inherited_field_idx++) {
         let inherited_field: FieldInfo = fields_vec[inherited_field_idx];
         class_field_names.put(inherited_field.name, StringConstant(id=0, value=inherited_field.name));
-        inherited_field_idx += 1;
     }
+
     while (!has_analyzed_metadata && mf_idx < mf_len) {
         let p: VarDeclareNode = get_var_decl_node(ref c.arena, my_fields[mf_idx]);
         let f_name: String = p.name_tok.value;
@@ -2733,10 +2778,12 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
             throw_name_error(p.pos, "field '" + f_name + "' is already defined in class '" + class_name + "'");
             return void_result();
         }
+
         if (has_func(find_method(vtable_vec, f_name))) {
             throw_name_error(p.pos, "Class '" + class_name + "' cannot use '" + f_name + "' as both a field and a method.");
             return void_result();
         }
+
         class_field_names.put(f_name, StringConstant(id=0, value=f_name));
         let f_type_id: Int = resolve_type(ref c, p.type_node);
 
@@ -2745,6 +2792,7 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
                 throw_type_error(p.pos, "field '" + f_name + "' needs an explicit type when it has no initializer.");
                 return void_result();
             }
+
             f_type_id = get_expr_type(ref c, p.value);
             if (f_type_id == 0 || f_type_id == TYPE_AUTO) {
                 throw_type_error(p.pos, "Failed to statically infer type for 'Auto' in class field '" + f_name + "'.");
@@ -2760,6 +2808,7 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
         current_offset += 1;
         mf_idx += 1;
     }
+
     info.fields = fields_vec;
 
     let def_str: String = info.llvm_name + " = type { " + llvm_body + " }\n";
@@ -2768,8 +2817,9 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
     let my_methods: Vector(NodeID) = node.methods;
     let mm_len: Int = 0;
     if (my_methods is !null) { mm_len = my_methods.length(); }
+
     let mm_idx: Int = 0;
-    while (!has_analyzed_metadata && mm_idx < mm_len) {
+    for (; !has_analyzed_metadata && mm_idx < mm_len; mm_idx++) {
         let m_node: MethodDefNode = get_method_def_node(ref c.arena, my_methods[mm_idx]);
         let raw_m_name: String = method_base_name(ref c, m_node);
 
@@ -2779,7 +2829,6 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
         }
 
         if (m_node.type_params is !null && m_node.type_params.length() > 0) {
-            mm_idx++;
             continue;
         }
 
@@ -2791,17 +2840,19 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
                 throw_name_error(m_node.pos, "Compiler internal error: Method '" + m_name + "' was not properly registered.");
                 return void_result();
             }
+
             f_info.mutates_self = method_mutates_self(ref c, m_node.body);
             c.func_table.put(m_name, f_info);
 
             if (f_info.compiler_link_name is !null &&
                 f_info.compiler_link_name.length() > 0) {
-                mm_idx += 1;
                 continue;
             }
+
             let vt_len: Int = vtable_vec.length();
             let vt_i: Int = 0;
             let is_override: Bool = false;
+
             while (vt_i < vt_len) {
                 let p_func: FuncInfo = vtable_vec[vt_i];
                 if (p_func.base_name == raw_m_name) {
@@ -2809,18 +2860,21 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
                         throw_type_error(m_node.pos, "Override of '" + raw_m_name + "' does not match the parent method signature");
                         return void_result();
                     }
+
                     vtable_vec[vt_i] = f_info;
                     is_override = true;
                     break;
                 }
+
                 vt_i += 1;
             }
+
             if (!is_override) {
                 vtable_vec.append(f_info);
             }
         }
-        mm_idx += 1;
     }
+
     info.vtable = vtable_vec;
     store_struct(ref c, info);
 
@@ -2854,15 +2908,15 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
 
     if (info.interfaces is !null) {
         let i_len: Int = info.interfaces.length();
-        let i_idx: Int = 0;
-        while (i_idx < i_len) {
+        for (let i_idx: Int = 0; i_idx < i_len; i_idx++) {
             let interface_type: TypeListNode = info.interfaces[i_idx];
-            let i_info: StructInfo = c.struct_id_map.lookup("" + interface_type.type);
+            let i_info: StructInfo = c.struct_id_map.lookup(interface_type.type);
             let raw_i_name: String = get_type_name(ref c, interface_type.type);
             if (!has_struct(i_info) || !i_info.is_interface) {
                 throw_name_error(node.pos, "Interface '" + raw_i_name + "' is not defined or is not an interface.");
                 return void_result();
             }
+
             let i_name: String = i_info.name;
 
             let im_methods: Vector(Struct) = i_info.vtable;
@@ -2879,8 +2933,7 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
                 it_str += " zeroinitializer\n\n";
             } else {
                 it_str += " [ ";
-                let im_idx: Int = 0;
-                while (im_idx < im_len) {
+                for (let im_idx: Int = 0; im_idx < im_len; im_idx++) {
                     let req_m: MethodDefNode = im_methods[im_idx];
                     let req_name: String = req_m.name_tok.value;
                     let found_impl: FuncInfo = find_interface_implementation(ref c, info, i_info, req_m);
@@ -2893,25 +2946,20 @@ func compile_class_def(ref c: Compiler, node: ClassDefNode) -> CompileResult {
                     queue_generic_class_method(ref c, info, found_impl.base_name);
                     if (im_idx > 0) { it_str += ", "; }
                     it_str += "i8* bitcast (" + sig + " @" + found_impl.name + " to i8*)";
-                    im_idx += 1;
                 }
                 it_str += " ]\n\n";
             }
 
             c.output_file.write(it_str);
-
-            i_idx += 1;
         }
     }
 
     if (c.generic_class_type == 0) {
-        mm_idx = 0;
-        while (mm_idx < mm_len) {
+        for (mm_idx = 0; mm_idx < mm_len; mm_idx++) {
             let m_node: MethodDefNode = get_method_def_node(ref c.arena, my_methods[mm_idx]);
             if (m_node.type_params is null || m_node.type_params.length() == 0) {
                 compile_method_def(ref c, class_name, m_node);
             }
-            mm_idx += 1;
         }
     }
 
@@ -2935,6 +2983,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
         curr_obj = inner_f.obj;
         curr_base = node_tag(curr_obj);
     }
+
     if (curr_base == NODE_VAR_ACCESS) {
         let inner_v: VarAccessNode = get_var_access_node(ref c.arena, curr_obj);
         let root_name: String = inner_v.name_tok.value;
@@ -2961,7 +3010,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
                     if (mapped_root is null) {
                         let alias_info: NamedTypeInfo = find_named_decl(ref c, root_name);
                         if (has_named_type(alias_info) && alias_info.is_alias) {
-                            owner_type = c.struct_id_map.lookup("" + resolve_named_type(ref c, alias_info));
+                            owner_type = c.struct_id_map.lookup(resolve_named_type(ref c, alias_info));
                             if (has_struct(owner_type)) { mapped_root = owner_type.name; }
                         }
                     }
@@ -3035,9 +3084,9 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
     }
 
     if (is_pointer_type(ref c, obj_res.type)) {
-        let base_info: SymbolInfo = c.ptr_base_map.lookup("" + obj_res.type);
+        let base_info: SymbolInfo = c.ptr_base_map.lookup(obj_res.type);
         if (has_symbol(base_info)) {
-            let s_check: StructInfo = c.struct_id_map.lookup("" + base_info.type);
+            let s_check: StructInfo = c.struct_id_map.lookup(base_info.type);
             if (has_struct(s_check)) {
                 let ptr_is_null: String = next_reg(ref c);
                 let ptr_ty_str: String = get_llvm_type_str(ref c, obj_res.type);
@@ -3070,7 +3119,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
     let obj_reg: String = obj_res.reg;
 
     let obj_llvm_ty: String = get_llvm_type_str(ref c, obj_res.type);
-    let null_info: StructInfo = c.struct_id_map.lookup("" + obj_res.type);
+    let null_info: StructInfo = c.struct_id_map.lookup(obj_res.type);
     if (is_nullable_reference_type(ref c, obj_res.type)) {
         let is_null: String = next_reg(ref c);
         let null_check_reg: String = obj_reg;
@@ -3106,7 +3155,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
                 type_id = info.origin_type;
 
                 // i8* -> %struct.Test*
-                let s_info_temp: StructInfo = c.struct_id_map.lookup("" + type_id);
+                let s_info_temp: StructInfo = c.struct_id_map.lookup(type_id);
                 if (has_struct(s_info_temp)) {
                     let cast_reg: String = next_reg(ref c);
                     c.output_file.write(c.indent + cast_reg + " = bitcast i8* " + obj_reg + " to " + s_info_temp.llvm_name + "*\n");
@@ -3116,7 +3165,8 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
             }
         }
     }
-    let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
+
+    let s_info: StructInfo = c.struct_id_map.lookup(type_id);
     if (!has_struct(s_info)) {
         throw_type_error(node.pos, "Cannot access field on non-struct type (or generic Struct/Class without origin inference).");
         return CompileResult(reg="poison", type=TYPE_POISON);
@@ -3124,14 +3174,13 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
 
     if (node.field_name.starts_with("__")) {
         let class_prefix: String = "";
-        let dot_idx: Int = s_info.name.length() - 1;
-        while (dot_idx >= 0) {
+        for (let dot_idx: Int = s_info.name.length() - 1; dot_idx >= 0; dot_idx--) {
             if (s_info.name[dot_idx] == '.') {
                 class_prefix = s_info.name.slice(0, dot_idx + 1);
                 break;
             }
-            dot_idx -= 1;
         }
+
         if (c.current_package_prefix != class_prefix) {
             throw_name_error(node.pos, "Member '" + node.field_name + "' is private to '" + s_info.name + "'.");
             return void_result();
@@ -3142,7 +3191,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
 
     if (has_field(field)) {
         if (!s_info.is_class && !s_info.is_interface) {
-            let arr_check: ArrayInfo = c.array_info_map.lookup("" + field.type);
+            let arr_check: ArrayInfo = c.array_info_map.lookup(field.type);
             if (has_array_info(arr_check) && arr_check.size != -1) {
                 let value_slot: String = next_reg(ref c);
                 c.output_file.write(c.indent + value_slot + " = alloca " + s_info.llvm_name + "\n");
@@ -3163,7 +3212,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
         let f_ptr: String = next_reg(ref c);
         c.output_file.write(c.indent + f_ptr + " = getelementptr inbounds " + s_info.llvm_name + ", " + s_info.llvm_name + "* " + obj_reg + ", i32 0, i32 " + field.offset + "\n");
 
-        let arr_check: ArrayInfo = c.array_info_map.lookup("" + field.type);
+        let arr_check: ArrayInfo = c.array_info_map.lookup(field.type);
         if (has_array_info(arr_check)) {
             if (arr_check.size != -1) {
                 return CompileResult(reg=f_ptr, type=field.type, is_const_access=obj_res.is_const_access);
@@ -3180,18 +3229,22 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
         let methods: Vector(Struct) = s_info.vtable;
         let method_count: Int = 0;
         if (methods is !null) { method_count = methods.length(); }
+
         let method_index: Int = 0;
         while (method_index < method_count) {
             let candidate: MethodDefNode = methods[method_index];
             if (candidate.name_tok.value == node.field_name) { break; }
+
             method_index += 1;
         }
+
         if (method_index < method_count) {
             let method_node: MethodDefNode = methods[method_index];
             if (obj_res.is_const_access) {
                 throw_type_error(node.pos, "Cannot bind a method through const value");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             let object_ptr: String = next_reg(ref c);
             let table_ptr: String = next_reg(ref c);
             c.output_file.write(c.indent + object_ptr + " = extractvalue { i8*, i8* } " + obj_reg + ", 0\n");
@@ -3207,16 +3260,16 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
             c.output_file.write(c.indent + method_ptr + " = load i8*, i8** " + method_addr + "\n");
 
             let bound_args: Vector(Struct) = [];
-            let param_index: Int = 0;
-            while (method_node.params is !null && param_index < method_node.params.length()) {
+            for (let param_index: Int = 0; method_node.params is !null && param_index < method_node.params.length(); param_index++) {
                 let param: ParamNode = method_node.params[param_index];
                 bound_args.append(TypeListNode(type=resolve_type(ref c, param.type_tok), pass_mode=param.pass_mode));
-                param_index += 1;
             }
+
             let return_type: Int = resolve_type(ref c, method_node.return_type);
             let specific_type_id: Int = get_method_type_id(ref c, bound_args, return_type, 0, []);
             let closure: String = emit_alloc_closure(ref c, specific_type_id);
             let function_slot: String = next_reg(ref c);
+
             c.output_file.write(c.indent + function_slot + " = bitcast i8* " + closure + " to i8**\n");
             c.output_file.write(c.indent + "store i8* " + method_ptr + ", i8** " + function_slot + "\n");
 
@@ -3237,6 +3290,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
         let vtable_vec: Vector(Struct) = s_info.vtable;
         let v_len: Int = 0;
         if (vtable_vec is !null) { v_len = vtable_vec.length(); }
+
         let m_idx: Int = 0;
         let target_func: FuncInfo = FuncInfo();
 
@@ -3246,6 +3300,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
                 target_func = m;
                 break;
             }
+
             m_idx += 1;
         }
 
@@ -3254,6 +3309,7 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
                 throw_type_error(node.pos, "Cannot bind a method through const value");
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             let class_llvm_ty: String = s_info.llvm_name;
             let vptr_addr: String = next_reg(ref c);
             c.output_file.write(c.indent + vptr_addr + " = getelementptr inbounds " + class_llvm_ty + ", " + class_llvm_ty + "* " + obj_reg + ", i32 0, i32 0\n");
@@ -3271,11 +3327,10 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
             c.output_file.write(c.indent + method_i8ptr + " = load i8*, i8** " + method_i8ptr_addr + "\n");
 
             let bound_args: Vector(Struct) = [];
-            let ba_idx: Int = 1;
-            while (ba_idx < target_func.arg_types.length()) {
+            for (let ba_idx: Int = 1; ba_idx < target_func.arg_types.length(); ba_idx++) {
                 bound_args.append(target_func.arg_types[ba_idx]);
-                ba_idx += 1;
             }
+
             if (!validate_callable_value(target_func, 1, node.pos, "Method")) {
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
@@ -3311,6 +3366,7 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
     if (reject_const_write(ref c, node.obj, node.pos)) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let obj_base: Int = node_tag(node.obj);
 
     let is_module: Bool = false;
@@ -3324,6 +3380,7 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
         curr_obj = inner_f.obj;
         curr_base = node_tag(curr_obj);
     }
+
     if (curr_base == NODE_VAR_ACCESS) {
         let root_node: VarAccessNode = get_var_access_node(ref c.arena, curr_obj);
         let root_name: String = root_node.name_tok.value;
@@ -3352,10 +3409,12 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
             throw_name_error(node.pos, "Undefined module variable '" + full_name + "'.");
             return void_result();
         }
+
         if (!has_symbol(g_info)) {
             throw_name_error(node.pos, "Undefined module variable '" + full_name + "'.");
             return void_result();
         }
+
         if (g_info.is_const) {
             throw_type_error(node.pos, "Cannot assign to constant module variable '" + full_name + "'.");
             return void_result();
@@ -3373,6 +3432,7 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
             if (!val_res.owns_ref) {
                 emit_retain_value(ref c, val_res.reg, g_info.type);
             }
+
             emit_drop_slot(ref c, f_ptr, g_info.type);
         }
 
@@ -3392,13 +3452,14 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
     let struct_type_id: Int = object_type;
     let struct_ptr_reg: String = "";
     let obj_res: CompileResult = CompileResult();
+
     if (is_pointer_type(ref c, object_type)) {
         obj_res = compile_node(ref c, node.obj);
         if (!has_result(obj_res) || obj_res.type == TYPE_POISON) {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
 
-        let base_info: SymbolInfo = c.ptr_base_map.lookup("" + object_type);
+        let base_info: SymbolInfo = c.ptr_base_map.lookup(object_type);
         if (!has_symbol(base_info)) {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
@@ -3427,7 +3488,7 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
 
     if ((struct_type_id == TYPE_GENERIC_STRUCT || struct_type_id == TYPE_GENERIC_CLASS) && obj_res.origin_type >= 100) {
         struct_type_id = obj_res.origin_type;
-        let s_info_temp: StructInfo = c.struct_id_map.lookup("" + struct_type_id);
+        let s_info_temp: StructInfo = c.struct_id_map.lookup(struct_type_id);
         if (has_struct(s_info_temp)) {
             let cast_reg: String = next_reg(ref c);
             c.output_file.write(c.indent + cast_reg + " = bitcast i8* " + struct_ptr_reg + " to " + s_info_temp.llvm_name + "*\n");
@@ -3436,7 +3497,7 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
         }
     }
 
-    let s_info: StructInfo = c.struct_id_map.lookup("" + struct_type_id);
+    let s_info: StructInfo = c.struct_id_map.lookup(struct_type_id);
     if (!has_struct(s_info)) {
         throw_type_error(node.pos, "Cannot assign field to non-struct type.");
         return void_result();
@@ -3444,14 +3505,13 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
 
     if (node.field_name.starts_with("__")) {
         let class_prefix: String = "";
-        let dot_idx: Int = s_info.name.length() - 1;
-        while (dot_idx >= 0) {
+        for (let dot_idx: Int = s_info.name.length() - 1; dot_idx >= 0; dot_idx--) {
             if (s_info.name[dot_idx] == '.') {
                 class_prefix = s_info.name.slice(0, dot_idx + 1);
                 break;
             }
-            dot_idx -= 1;
         }
+
         if (c.current_package_prefix != class_prefix) {
             throw_name_error(node.pos, "Member '" + node.field_name + "' is private to '" + s_info.name + "'.");
             return void_result();
@@ -3477,6 +3537,7 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
         if (!val_res.owns_ref) {
             emit_retain_value(ref c, val_res.reg, field.type);
         }
+
         emit_drop_slot(ref c, f_ptr, field.type);
     }
 
@@ -3489,7 +3550,7 @@ func compile_field_assign(ref c: Compiler, node: FieldAssignNode) -> CompileResu
 
 // todo: add the White Language ABI
 func compile_array_literal(ref c: Compiler, lit_node: VectorLitNode, target_arr_id: Int, ptr_reg: String) -> Void {
-    let target_arr: ArrayInfo = c.array_info_map.lookup("" + target_arr_id);
+    let target_arr: ArrayInfo = c.array_info_map.lookup(target_arr_id);
     if (!has_array_info(target_arr)) { return; }
 
     if (lit_node.count > target_arr.size) {
@@ -3511,7 +3572,7 @@ func compile_array_literal(ref c: Compiler, lit_node: VectorLitNode, target_arr_
 
         let is_nested: Bool = false;
         if (elem_base == NODE_VECTOR_LIT) {
-            let inner_arr_info: ArrayInfo = c.array_info_map.lookup("" + target_arr.base_type);
+            let inner_arr_info: ArrayInfo = c.array_info_map.lookup(target_arr.base_type);
             if (has_array_info(inner_arr_info)) {
                 is_nested = true;
                 let inner_lit: VectorLitNode = get_vector_lit_node(ref c.arena, elem_node.val);
@@ -3541,6 +3602,7 @@ func compile_vector_append(ref c: Compiler, vec_node: NodeID, call_node: CallNod
     if (reject_const_write(ref c, vec_node, call_node.pos)) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let args: Vector(ArgNode) = call_node.args;
     let a_len: Int = 0;
     if (args is !null) { a_len = args.length(); }
@@ -3548,6 +3610,7 @@ func compile_vector_append(ref c: Compiler, vec_node: NodeID, call_node: CallNod
         throw_type_error(call_node.pos, "'append' expects exactly 1 argument.");
         return void_result();
     }
+
     let append_names: Vector(String) = ["value"];
     args = bind_call_args(args, append_names, 0, call_node.pos);
     if (args is null) {
@@ -3560,7 +3623,7 @@ func compile_vector_append(ref c: Compiler, vec_node: NodeID, call_node: CallNod
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
 
-    let v_info: SymbolInfo = c.vector_base_map.lookup("" + vec_res.type);
+    let v_info: SymbolInfo = c.vector_base_map.lookup(vec_res.type);
     if (!has_symbol(v_info)) {
         throw_type_error(call_node.pos, "'append' is only for Vectors.");
         return void_result();
@@ -3699,6 +3762,7 @@ func compile_vector_drop(ref c: Compiler, vec_node: NodeID, call_node: CallNode)
     if (reject_const_write(ref c, vec_node, call_node.pos)) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let args: Vector(ArgNode) = call_node.args;
     let a_len: Int = 0;
     if (args is !null) { a_len = args.length(); }
@@ -3712,7 +3776,7 @@ func compile_vector_drop(ref c: Compiler, vec_node: NodeID, call_node: CallNode)
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
 
-    let v_info: SymbolInfo = c.vector_base_map.lookup("" + vec_res.type);
+    let v_info: SymbolInfo = c.vector_base_map.lookup(vec_res.type);
     let elem_type: Int = v_info.type;
     let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
     let struct_ty: String = get_vector_llvm_type(ref c, elem_type);
@@ -3777,7 +3841,7 @@ func compile_vector_lit(ref c: Compiler, node: VectorLitNode) -> CompileResult {
 
     let has_expected: Bool = false;
     if (c.expected_type > 0) {
-        let v_info: SymbolInfo = c.vector_base_map.lookup("" + c.expected_type);
+        let v_info: SymbolInfo = c.vector_base_map.lookup(c.expected_type);
         if (has_symbol(v_info)) {
             elem_type_id = v_info.type;
             has_expected = true;
@@ -3792,6 +3856,7 @@ func compile_vector_lit(ref c: Compiler, node: VectorLitNode) -> CompileResult {
         let old_exp: Int = c.expected_type;
         c.expected_type = 0;
         let first_res: CompileResult = compile_node(ref c, first_arg.val);
+
         c.expected_type = old_exp;
         elem_type_id = first_res.type;
     }
@@ -3841,8 +3906,7 @@ func compile_vector_lit(ref c: Compiler, node: VectorLitNode) -> CompileResult {
     c.output_file.write(c.indent + data_field_ptr + " = getelementptr inbounds " + struct_name + ", " + struct_name + "* " + vec_ptr + ", i32 0, i32 2\n");
     c.output_file.write(c.indent + "store " + elem_ty_str + "* " + data_ptr + ", " + elem_ty_str + "** " + data_field_ptr + "\n");
 
-    let idx: Int = 0;
-    while (idx < e_len) {
+    for (let idx: Int = 0; idx < e_len; idx++) {
         let curr: ArgNode = elements[idx];
 
         let old_exp: Int = c.expected_type;
@@ -3860,8 +3924,6 @@ func compile_vector_lit(ref c: Compiler, node: VectorLitNode) -> CompileResult {
         }
 
         c.output_file.write(c.indent + "store " + elem_ty_str + " " + val_res.reg + ", " + elem_ty_str + "* " + slot_ptr + "\n");
-
-        idx += 1;
     }
 
     return CompileResult(reg=vec_ptr, type=vec_type_id);
@@ -3898,11 +3960,11 @@ func compile_length_method(ref c: Compiler, obj_node: NodeID, call_node: CallNod
     // Vector.length() is the number of initialized elements
     let is_vec: Bool = false;
     if (type_id >= 100) {
-        let v_info: SymbolInfo = c.vector_base_map.lookup("" + type_id);
+        let v_info: SymbolInfo = c.vector_base_map.lookup(type_id);
         if (has_symbol(v_info)) { is_vec = true; }
     }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(type_id);
         if (has_array_info(arr_info)) {
             if (arr_info.size == -1) {
                 let parts: SliceParts = emit_slice_parts(ref c, obj_res.reg, type_id, call_node.pos);
@@ -3914,7 +3976,7 @@ func compile_length_method(ref c: Compiler, obj_node: NodeID, call_node: CallNod
         }
 
     if is_vec {
-        let v_info: SymbolInfo = c.vector_base_map.lookup("" + type_id);
+        let v_info: SymbolInfo = c.vector_base_map.lookup(type_id);
         let struct_ty: String = get_vector_llvm_type(ref c, v_info.type);
         let size_ty: String = get_size_llvm_type();
 
@@ -3939,27 +4001,28 @@ func compile_index_access(ref c: Compiler, node: IndexAccessNode, handled: Bool)
     if (has_result(target_res) && target_res.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let target_type: Int = get_repr_type(ref c, target_res.type);
 
-    let s_info: StructInfo = c.struct_id_map.lookup("" + target_type);
+    let s_info: StructInfo = c.struct_id_map.lookup(target_type);
     if (has_struct(s_info) && s_info.is_class) {
         let has_get: Bool = false;
         let v_len: Int = 0;
         if (s_info.vtable is !null) { v_len = s_info.vtable.length(); }
-        let m_idx: Int = 0;
-        while (m_idx < v_len) {
+
+        for (let m_idx: Int = 0; m_idx < v_len; m_idx++) {
             let m: FuncInfo = s_info.vtable[m_idx];
             if (m.base_name == "get") {
                 has_get = true;
                 break;
             }
-            m_idx += 1;
         }
 
         if has_get {
             let fake_args: Vector(ArgNode) = [];
             fake_args.append(ArgNode(val=node.index_node, name=null));
             let fake_call: CallNode = CallNode(type=NODE_CALL, callee=NO_NODE, args=fake_args, type_args=null, pos=node.pos, preserve_fallible=handled);
+
             return compile_class_method_call(ref c, s_info, target_res, "get", fake_call);
         }
     }
@@ -4002,7 +4065,7 @@ func compile_index_access(ref c: Compiler, node: IndexAccessNode, handled: Bool)
     }
 
     if (is_pointer_type(ref c, target_type)) {
-        let base_info: SymbolInfo = c.ptr_base_map.lookup("" + target_type);
+        let base_info: SymbolInfo = c.ptr_base_map.lookup(target_type);
         if (has_symbol(base_info)) {
             let elem_type: Int = base_info.type;
 
@@ -4010,6 +4073,7 @@ func compile_index_access(ref c: Compiler, node: IndexAccessNode, handled: Bool)
                 throw_type_error(node.pos, "Cannot index 'ptr Void'. Cast it to a specific pointer type first.");
                 return void_result();
             }
+
             emit_pointer_null_check(ref c, target_res.reg, target_type, node.pos);
 
             let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
@@ -4025,7 +4089,7 @@ func compile_index_access(ref c: Compiler, node: IndexAccessNode, handled: Bool)
     }
 
     // array / slice access
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + target_type);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(target_type);
     if (has_array_info(arr_info)) {
         let elem_type: Int = arr_info.base_type;
         let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
@@ -4050,7 +4114,7 @@ func compile_index_access(ref c: Compiler, node: IndexAccessNode, handled: Bool)
         let ptr_reg: String = next_reg(ref c);
         c.output_file.write(c.indent + ptr_reg + " = getelementptr inbounds " + elem_ty_str + ", " + elem_ty_str + "* " + data_ptr + ", i32 " + idx_i32 + "\n");
 
-        if (has_array_info(c.array_info_map.lookup("" + elem_type))) {
+        if (has_array_info(c.array_info_map.lookup(elem_type))) {
             return CompileResult(reg=ptr_reg, type=elem_type, origin_type=elem_type, is_const_access=target_res.is_const_access);
         }
 
@@ -4063,11 +4127,11 @@ func compile_index_access(ref c: Compiler, node: IndexAccessNode, handled: Bool)
     // vector access
     let is_vec: Bool = false;
     if (target_res.type >= 100) {
-        if (has_symbol(c.vector_base_map.lookup("" + target_res.type))) { is_vec = true; }
+        if (has_symbol(c.vector_base_map.lookup(target_res.type))) { is_vec = true; }
     }
 
     if is_vec {
-        let v_info: SymbolInfo = c.vector_base_map.lookup("" + target_res.type);
+        let v_info: SymbolInfo = c.vector_base_map.lookup(target_res.type);
         let elem_type: Int = v_info.type;
         let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
 
@@ -4101,25 +4165,25 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
     if (reject_const_write(ref c, node.target, node.pos)) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     check_out_index(ref c, node.target, node.index_node, node.pos);
     let target_res: CompileResult = compile_node(ref c, node.target);
     if (has_result(target_res) && target_res.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
 
-    let s_info: StructInfo = c.struct_id_map.lookup("" + target_res.type);
+    let s_info: StructInfo = c.struct_id_map.lookup(target_res.type);
     if (has_struct(s_info) && s_info.is_class) {
         let has_put: Bool = false;
         let v_len: Int = 0;
         if (s_info.vtable is !null) { v_len = s_info.vtable.length(); }
-        let m_idx: Int = 0;
-        while (m_idx < v_len) {
+
+        for (let m_idx: Int = 0; m_idx < v_len; m_idx++) {
             let m: FuncInfo = s_info.vtable[m_idx];
             if (m.base_name == "put") {
                 has_put = true;
                 break;
             }
-            m_idx += 1;
         }
 
         if has_put {
@@ -4127,6 +4191,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
             fake_args.append(ArgNode(val=node.index_node, name=null));
             fake_args.append(ArgNode(val=node.value, name=null));
             let fake_call: CallNode = CallNode(type=NODE_CALL, callee=NO_NODE, args=fake_args, type_args=null, pos=node.pos, preserve_fallible=false);
+
             compile_class_method_call(ref c, s_info, target_res, "put", fake_call);
             return void_result();
         }
@@ -4146,7 +4211,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
     }
 
     if (is_pointer_type(ref c, target_res.type)) {
-        let base_info: SymbolInfo = c.ptr_base_map.lookup("" + target_res.type);
+        let base_info: SymbolInfo = c.ptr_base_map.lookup(target_res.type);
         if (has_symbol(base_info)) {
             let elem_type: Int = base_info.type;
 
@@ -4154,6 +4219,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
                 throw_type_error(node.pos, "Cannot index 'ptr Void'. Cast it to a specific pointer type first.");
                 return void_result();
             }
+
             emit_pointer_null_check(ref c, target_res.reg, target_res.type, node.pos);
 
             c.expected_type = elem_type;
@@ -4173,6 +4239,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
                 if (!val_res.owns_ref) {
                     emit_retain_value(ref c, val_res.reg, elem_type);
                 }
+
                 emit_drop_slot(ref c, addr_reg, elem_type);
             }
 
@@ -4183,7 +4250,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
     }
 
     // array / slice assignment
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + target_res.type);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(target_res.type);
     if (has_array_info(arr_info)) {
         let elem_type: Int = arr_info.base_type;
         let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
@@ -4219,6 +4286,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
             if (!val_res.owns_ref) {
                 emit_retain_value(ref c, val_res.reg, elem_type);
             }
+
             emit_drop_slot(ref c, ptr_reg, elem_type);
         }
 
@@ -4229,7 +4297,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
 
     let is_vec: Bool = false;
     if (target_res.type >= 100) {
-        if (has_symbol(c.vector_base_map.lookup("" + target_res.type))) { is_vec = true; }
+        if (has_symbol(c.vector_base_map.lookup(target_res.type))) { is_vec = true; }
     }
 
     if (target_res.type == TYPE_STRING) {
@@ -4263,7 +4331,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
     }
 
     if is_vec {
-        let v_info: SymbolInfo = c.vector_base_map.lookup("" + target_res.type);
+        let v_info: SymbolInfo = c.vector_base_map.lookup(target_res.type);
         let elem_type: Int = v_info.type;
         let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
 
@@ -4290,6 +4358,7 @@ func compile_index_assign(ref c: Compiler, node: IndexAssignNode) -> CompileResu
             if (!val_res.owns_ref) {
                 emit_retain_value(ref c, val_res.reg, elem_type);
             }
+
             emit_drop_slot(ref c, slot_ptr, elem_type);
         }
 
@@ -4316,6 +4385,7 @@ func compile_slice_access(ref c: Compiler, node: SliceAccessNode, shared: Bool) 
     if (has_result(target_res) && target_res.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let target_type: Int = get_repr_type(ref c, target_res.type);
 
     let omitted: Bool = !has_node(node.start_idx) && !has_node(node.end_idx);
@@ -4331,6 +4401,7 @@ func compile_slice_access(ref c: Compiler, node: SliceAccessNode, shared: Bool) 
                 throw_type_error(node.pos, "String views currently require a full slice expression.");
                 return void_result();
             }
+
             return target_res;
         }
 
@@ -4344,6 +4415,7 @@ func compile_slice_access(ref c: Compiler, node: SliceAccessNode, shared: Bool) 
             start = start_res.reg;
             end = end_res.reg;
         }
+
         emit_slice_bounds_check(ref c, start, end, source_len, node.pos);
         let slice_hook: String = get_mangled_symbol(ref c, "string_slice", node.pos);
         let result: String = next_reg(ref c);
@@ -4352,6 +4424,7 @@ func compile_slice_access(ref c: Compiler, node: SliceAccessNode, shared: Bool) 
         emit_release_owned(ref c, target_res);
         let result_type: Int = TYPE_STRING;
         if (has_named_type(get_named_type(ref c, target_res.type))) { result_type = target_res.type; }
+
         return CompileResult(reg=result, type=result_type, owns_ref=true);
     }
 
@@ -4364,8 +4437,8 @@ func compile_slice_access(ref c: Compiler, node: SliceAccessNode, shared: Bool) 
     let vec_size_slot: String = "";
     let vec_owner: String = "";
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + target_type);
-    let vec_info: SymbolInfo = c.vector_base_map.lookup("" + target_type);
+    let arr_info: ArrayInfo = c.array_info_map.lookup(target_type);
+    let vec_info: SymbolInfo = c.vector_base_map.lookup(target_type);
     if (has_array_info(arr_info)) {
         elem_type = arr_info.base_type;
         let elem_ty: String = get_llvm_type_str(ref c, elem_type);
@@ -4417,6 +4490,7 @@ func compile_slice_access(ref c: Compiler, node: SliceAccessNode, shared: Bool) 
         start = start_res.reg;
         end = end_res.reg;
     }
+
     emit_slice_bounds_check(ref c, start, end, current_len, node.pos);
 
     let length: String = next_reg(ref c);
@@ -4439,6 +4513,7 @@ func compile_slice_access(ref c: Compiler, node: SliceAccessNode, shared: Bool) 
 
         return emit_make_slice(ref c, elem_type, source_parts.owner, source_parts.data_slot, source_parts.size_slot, absolute_start, size_length);
     }
+
     return emit_make_slice(ref c, elem_type, vec_owner, vec_data_slot, vec_size_slot, size_start, size_length);
 }
 
@@ -4450,11 +4525,12 @@ func compile_map_lit(ref c: Compiler, node: MapLitNode) -> CompileResult {
     let cap: Int = pair_count * 2;
     if (cap < 8) { cap = 8; }
 
-    let dict_info: StructInfo = c.struct_id_map.lookup("" + c.expected_type);
+    let dict_info: StructInfo = c.struct_id_map.lookup(c.expected_type);
     if (!is_typed_dict(ref c, dict_info)) {
         dict_info = c.struct_table.lookup("Dict");
         if (!has_struct(dict_info)) { dict_info = c.struct_table.lookup("dict.Dict"); }
     }
+
     if (!has_struct(dict_info)) {
         throw_type_error(node.pos, "Compiler error: 'Dict' class not found in prelude.");
     }
@@ -4465,13 +4541,13 @@ func compile_map_lit(ref c: Compiler, node: MapLitNode) -> CompileResult {
         let cap_node: NodeID = add_int_node(ref c.arena, IntNode(type=NODE_INT, tok=cap_tok, pos=node.pos));
         init_args.append(ArgNode(val=cap_node, name=null));
     }
+
     let fake_init_call: CallNode = CallNode(type=NODE_CALL, callee=NO_NODE, args=init_args, type_args=null, pos=node.pos, preserve_fallible=false);
 
     let dict_res: CompileResult = compile_class_init(ref c, dict_info, fake_init_call);
 
     // dict.put(k, v)
-    let i: Int = 0;
-    while (i < pair_count) {
+    for (let i: Int = 0; i < pair_count; i++) {
         let pair: MapPairNode = pairs[i];
         let put_args: Vector(ArgNode) = [];
         put_args.append(ArgNode(val=pair.key, name=null));
@@ -4479,7 +4555,6 @@ func compile_map_lit(ref c: Compiler, node: MapLitNode) -> CompileResult {
         let fake_put_call: CallNode = CallNode(type=NODE_CALL, callee=NO_NODE, args=put_args, type_args=null, pos=node.pos, preserve_fallible=false);
 
         compile_class_method_call(ref c, dict_info, dict_res, "put", fake_put_call);
-        i += 1;
     }
 
     return CompileResult(reg=dict_res.reg, type=dict_info.type_id, origin_type=0);
@@ -4692,6 +4767,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
     if (!has_node(node)) {
         return CompileResult();
     }
+
     let base: Int = node_tag(node);
 
     if (base == NODE_VAR_ACCESS) {
@@ -4703,6 +4779,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
             if (info.type == TYPE_POISON) {
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             return CompileResult(reg=info.reg, type=info.type, origin_type=info.origin_type);
         }
 
@@ -4719,6 +4796,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
             let sig: String = get_func_sig_str(ref c, f_info);
             let func_ptr: String = "@" + f_info.name;
             let cast_reg: String = next_reg(ref c);
+
             c.output_file.write(c.indent + cast_reg + " = bitcast " + sig + " " + func_ptr + " to i8*\n");
 
             let clo_payload: String = emit_alloc_closure(ref c, specific_type_id);
@@ -4739,6 +4817,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
         throw_name_error(v.pos, "Unknown variable or function '" + name + "'.");
         let curr_scope: Scope = c.symbol_table;
         curr_scope.table.put(name, SymbolInfo(reg="poison", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false));
+
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
 
@@ -4747,7 +4826,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
         check_out_index(ref c, ia.target, ia.index_node, ia.pos);
         let target_res: CompileResult = compile_node(ref c, ia.target);
 
-        let s_info: StructInfo = c.struct_id_map.lookup("" + target_res.type);
+        let s_info: StructInfo = c.struct_id_map.lookup(target_res.type);
         if (has_struct(s_info) && s_info.is_class) {
             throw_invalid_syntax(ia.pos, "Cannot take ref of overloaded class index access.");
             return CompileResult();
@@ -4760,13 +4839,14 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
         }
 
         if (is_pointer_type(ref c, target_res.type)) {
-            let base_info: SymbolInfo = c.ptr_base_map.lookup("" + target_res.type);
+            let base_info: SymbolInfo = c.ptr_base_map.lookup(target_res.type);
             if (has_symbol(base_info)) {
                 let elem_type: Int = base_info.type;
                 if (elem_type == TYPE_VOID) {
                     throw_type_error(ia.pos, "Cannot index 'ptr Void'.");
                     return CompileResult();
                 }
+
                 emit_pointer_null_check(ref c, target_res.reg, target_res.type, ia.pos);
                 let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
                 let addr_reg: String = next_reg(ref c);
@@ -4776,12 +4856,13 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
             }
         }
 
-        let arr_info: ArrayInfo = c.array_info_map.lookup("" + target_res.type);
+        let arr_info: ArrayInfo = c.array_info_map.lookup(target_res.type);
         if (has_array_info(arr_info)) {
             let elem_type: Int = arr_info.base_type;
             let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
             let curr_len: String = "";
             let data_ptr: String = "";
+
             if (arr_info.size == -1) {
                 let parts: SliceParts = emit_slice_parts(ref c, target_res.reg, target_res.type, ia.pos);
                 curr_len = emit_size_to_int(ref c, parts.length);
@@ -4792,6 +4873,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
                 data_ptr = next_reg(ref c);
                 c.output_file.write(c.indent + data_ptr + " = getelementptr inbounds " + arr_info.llvm_name + ", " + arr_info.llvm_name + "* " + target_res.reg + ", i32 0, i32 0\n");
             }
+
             emit_array_bounds_check(ref c, index_res.reg, curr_len, ia.pos);
             let ptr_reg: String = next_reg(ref c);
             c.output_file.write(c.indent + ptr_reg + " = getelementptr inbounds " + elem_ty_str + ", " + elem_ty_str + "* " + data_ptr + ", i32 " + index_res.reg + "\n");
@@ -4799,11 +4881,12 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
             return CompileResult(reg=ptr_reg, type=elem_type, origin_type=elem_type);
         }
 
-        if (target_res.type >= 100 && has_symbol(c.vector_base_map.lookup("" + target_res.type))) {
-            let v_info: SymbolInfo = c.vector_base_map.lookup("" + target_res.type);
+        if (target_res.type >= 100 && has_symbol(c.vector_base_map.lookup(target_res.type))) {
+            let v_info: SymbolInfo = c.vector_base_map.lookup(target_res.type);
             let elem_type: Int = v_info.type;
             let elem_ty_str: String = get_llvm_type_str(ref c, elem_type);
             let struct_ty: String = get_vector_llvm_type(ref c, elem_type);
+
             emit_vector_bounds_check(ref c, target_res.reg, index_res.reg, struct_ty, ia.pos);
 
             let data_field_ptr: String = next_reg(ref c);
@@ -4831,7 +4914,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
         let obj_res: CompileResult = CompileResult();
 
         if (is_pointer_type(ref c, struct_type_id)) {
-            let base_info: SymbolInfo = c.ptr_base_map.lookup("" + struct_type_id);
+            let base_info: SymbolInfo = c.ptr_base_map.lookup(struct_type_id);
             if (has_symbol(base_info)) {
                 obj_res = compile_node(ref c, f_acc.obj);
                 struct_ptr_reg = obj_res.reg;
@@ -4839,7 +4922,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
                 struct_type_id = base_info.type;
             }
         } else {
-            let info: StructInfo = c.struct_id_map.lookup("" + struct_type_id);
+            let info: StructInfo = c.struct_id_map.lookup(struct_type_id);
             if (has_struct(info) && info.is_class) {
                 obj_res = compile_node(ref c, f_acc.obj);
                 struct_ptr_reg = obj_res.reg;
@@ -4853,7 +4936,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
 
         if ((struct_type_id == TYPE_GENERIC_STRUCT || struct_type_id == TYPE_GENERIC_CLASS) && obj_res.origin_type >= 100) {
             struct_type_id = obj_res.origin_type;
-            let s_info_temp: StructInfo = c.struct_id_map.lookup("" + struct_type_id);
+            let s_info_temp: StructInfo = c.struct_id_map.lookup(struct_type_id);
             if (has_struct(s_info_temp)) {
                 let cast_reg: String = next_reg(ref c);
                 c.output_file.write(c.indent + cast_reg + " = bitcast i8* " + struct_ptr_reg + " to " + s_info_temp.llvm_name + "*\n");
@@ -4862,7 +4945,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
             }
         }
 
-        let s_info: StructInfo = c.struct_id_map.lookup("" + struct_type_id);
+        let s_info: StructInfo = c.struct_id_map.lookup(struct_type_id);
         if (!has_struct(s_info)) {
             throw_type_error(f_acc.pos, "Cannot access field on non-struct type.");
             return CompileResult();
@@ -4870,14 +4953,13 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
 
         if (f_acc.field_name.starts_with("__")) {
             let class_prefix: String = "";
-            let dot_idx: Int = s_info.name.length() - 1;
-            while (dot_idx >= 0) {
+            for (let dot_idx: Int = s_info.name.length() - 1; dot_idx >= 0; dot_idx--) {
                 if (s_info.name[dot_idx] == '.') {
                     class_prefix = s_info.name.slice(0, dot_idx + 1);
                     break;
                 }
-                dot_idx -= 1;
             }
+
             if (c.current_package_prefix != class_prefix) {
                 throw_name_error(f_acc.pos, "Member '" + f_acc.field_name + "' is private to '" + s_info.name + "'.");
                 return CompileResult();
@@ -4890,23 +4972,24 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
                 let vtable_vec: Vector(Struct) = s_info.vtable;
                 let v_len: Int = 0;
                 if (vtable_vec is !null) { v_len = vtable_vec.length(); }
+
                 let m_idx: Int = 0;
                 let m_info: FuncInfo = FuncInfo();
+
                 while (m_idx < v_len) {
                     let m: FuncInfo = vtable_vec[m_idx];
                     if (m.base_name == f_acc.field_name) {
                         m_info = m;
                         break;
                     }
+
                     m_idx += 1;
                 }
 
                 if (has_func(m_info)) {
                     let bound_args: Vector(Struct) = [];
-                    let ba_idx: Int = 1;
-                    while (ba_idx < m_info.arg_types.length()) {
+                    for (let ba_idx: Int = 1; ba_idx < m_info.arg_types.length(); ba_idx++) {
                         bound_args.append(m_info.arg_types[ba_idx]);
-                        ba_idx += 1;
                     }
 
                     if (!validate_callable_value(m_info, 1, f_acc.pos, "Method")) {
@@ -4949,6 +5032,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
                     return CompileResult(reg=clo_payload, type=specific_type_id, origin_type=specific_type_id);
                 }
             }
+
             throw_name_error(f_acc.pos, "Field '" + f_acc.field_name + "' not found.");
             return CompileResult();
         }
@@ -4965,6 +5049,7 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
         if (!has_result(res) || res.type == TYPE_POISON || res.reg == "") {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         let i: Int = 0;
         let curr_reg: String = res.reg;
         let curr_type: Int = res.type;
@@ -4974,16 +5059,19 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
                 throw_null_dereference_error(d_node.pos, "Cannot dereference 'nullptr'.");
                 return CompileResult();
             }
-            let base_info: SymbolInfo = c.ptr_base_map.lookup("" + curr_type);
+
+            let base_info: SymbolInfo = c.ptr_base_map.lookup(curr_type);
             if (!has_symbol(base_info)) {
                 throw_type_error(d_node.pos, "Attempt to dereference non-pointer.");
                 return CompileResult();
             }
+
             let next_type: Int = base_info.type;
             if (next_type == TYPE_VOID) {
                 throw_type_error(d_node.pos, "Cannot dereference 'ptr Void'.");
                 return CompileResult();
             }
+
             emit_pointer_null_check(ref c, curr_reg, curr_type, d_node.pos);
             let ty_str: String = get_llvm_type_str(ref c, next_type);
             let next_reg: String = next_reg(ref c);
@@ -4994,11 +5082,12 @@ func compile_lvalue_ptr(ref c: Compiler, node: NodeID, pos: Position) -> Compile
             i += 1;
         }
 
-        let base_info: SymbolInfo = c.ptr_base_map.lookup("" + curr_type);
+        let base_info: SymbolInfo = c.ptr_base_map.lookup(curr_type);
         if (!has_symbol(base_info)) {
             throw_type_error(d_node.pos, "Attempt to take ref of non-pointer deref.");
             return CompileResult();
         }
+
         return CompileResult(reg=curr_reg, type=base_info.type, origin_type=base_info.type);
     }
 
@@ -5038,7 +5127,8 @@ func compile_protocol_comparison(ref c: Compiler, left: CompileResult, right: Co
     if (left.type != right.type || left.type < 100) {
         return CompileResult();
     }
-    let info: StructInfo = c.struct_id_map.lookup("" + left.type);
+
+    let info: StructInfo = c.struct_id_map.lookup(left.type);
     if (!has_struct(info) || !info.is_class) {
         return CompileResult();
     }
@@ -5050,6 +5140,7 @@ func compile_protocol_comparison(ref c: Compiler, left: CompileResult, right: Co
         method_name = "compare";
         protocol_name = "comparison.Comparable";
     }
+
     if (!class_has_named_interface(ref c, info, protocol_name)) { return CompileResult(); }
 
     let method_index: Int = 0;
@@ -5060,8 +5151,10 @@ func compile_protocol_comparison(ref c: Compiler, left: CompileResult, right: Co
             method_info = candidate;
             break;
         }
+
         method_index += 1;
     }
+
     if (!has_func(method_info) || method_info.arg_types is null || method_info.arg_types.length() != 2) {
         throw_internal_compiler_error(pos, "Protocol method '" + method_name + "' is missing from '" + info.name + "'.");
         return CompileResult(reg="poison", type=TYPE_POISON);
@@ -5100,7 +5193,9 @@ func compile_protocol_comparison(ref c: Compiler, left: CompileResult, right: Co
         if (op_type == TOK_EE) {
             return CompileResult(reg=call_result, type=TYPE_BOOL);
         }
+
         let inverted: String = next_reg(ref c);
+
         c.output_file.write(c.indent + inverted + " = xor i1 " + call_result + ", true\n");
 
         return CompileResult(reg=inverted, type=TYPE_BOOL);
@@ -5128,6 +5223,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
     if (has_result(left) && left.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let op_type: Int = node.op_tok.type;
 
     if (op_type == TOK_AND || op_type == TOK_OR) {
@@ -5137,10 +5233,12 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             throw_type_error(node.pos, "Logic operators '&&' and '||' require Bool operands. ");
             return void_result();
         }
+
         left.type = logic_repr;
         let label_rhs: String = "logic_rhs_" + c.type_counter;
         let label_merge: String = "logic_merge_" + c.type_counter;
         let label_left: String = "logic_left_" + c.type_counter;
+
         c.type_counter += 1;
 
         c.output_file.write(c.indent + "br label %" + label_left + "\n");
@@ -5158,6 +5256,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
         if (right_res.type != logic_type) {
             throw_type_error(node.pos, "Both logic operands must have type " + get_type_name(ref c, logic_type) + ".");
         }
+
         right_res.type = get_repr_type(ref c, right_res.type);
 
         let label_rhs_end: String = "logic_rhs_end_" + c.type_counter;
@@ -5179,6 +5278,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
     if (has_result(right) && right.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let named_result: Int = 0;
     let left_named: NamedTypeInfo = get_named_type(ref c, left.type);
     let right_named: NamedTypeInfo = get_named_type(ref c, right.type);
@@ -5187,10 +5287,12 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             throw_type_error(node.pos, "Cannot mix " + get_type_name(ref c, left.type) + " and " + get_type_name(ref c, right.type) + " without an explicit conversion.");
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         named_result = left.type;
         left.type = get_repr_type(ref c, left.type);
         right.type = get_repr_type(ref c, right.type);
     }
+
     if (op_type == TOK_EE || op_type == TOK_NE) {
         if (left.type == TYPE_NULL || left.type == TYPE_NULLPTR ||
             right.type == TYPE_NULL || right.type == TYPE_NULLPTR) {
@@ -5204,10 +5306,12 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             throw_type_error(node.pos, "Operator '" + node.op_tok.value + "' is not defined for error values");
             return void_result();
         }
+
         if (!is_error_type(ref c, left.type) || !is_error_type(ref c, right.type)) {
             let other_type: Int = right.type;
             if (left.type != TYPE_ANY_ERROR) { other_type = left.type; }
             throw_type_error(node.pos, "Cannot compare an error value with " + get_type_name(ref c, other_type));
+
             return void_result();
         }
 
@@ -5218,6 +5322,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
         let right_domain: String = next_reg(ref c);
         let left_code: String = next_reg(ref c);
         let right_code: String = next_reg(ref c);
+
         c.output_file.write(c.indent + left_domain + " = extractvalue { i64, i32 } " + left.reg + ", 0\n");
         c.output_file.write(c.indent + right_domain + " = extractvalue { i64, i32 } " + right.reg + ", 0\n");
         c.output_file.write(c.indent + left_code + " = extractvalue { i64, i32 } " + left.reg + ", 1\n");
@@ -5254,8 +5359,10 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
                 let invalid_type: Int = left.type;
                 if left_stringable { invalid_type = right.type; }
                 throw_type_error(node.pos, "Cannot concatenate String and " + get_type_name(ref c, invalid_type));
+
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             // convert type
             if (left.type != TYPE_STRING) { left = convert_to_string(ref c, left); }
             if (right.type != TYPE_STRING) { right = convert_to_string(ref c, right); }
@@ -5268,6 +5375,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             emit_release_owned(ref c, right);
             let result_type: Int = TYPE_STRING;
             if (named_result != 0) { result_type = named_result; }
+
             return CompileResult(reg=new_str_ptr, type=result_type, owns_ref=true);
         }
 
@@ -5309,6 +5417,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             throw_type_error(node.pos, "Operator '**' requires numeric operands");
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         left = promote_to_float(ref c, left);
         right = promote_to_float(ref c, right);
         let res_reg: String = next_reg(ref c);
@@ -5384,15 +5493,15 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
     if is_cmp {
         let is_enum_cmp: Bool = false;
         if (left.type >= 100 && left.type == right.type) {
-            let s_info: StructInfo = c.struct_id_map.lookup("" + left.type);
+            let s_info: StructInfo = c.struct_id_map.lookup(left.type);
             if (has_struct(s_info) && s_info.is_enum) { is_enum_cmp = true; }
         } else if (left.type == TYPE_GENERIC_ENUM && right.type == TYPE_GENERIC_ENUM) {
             is_enum_cmp = true;
         } else if (left.type == TYPE_GENERIC_ENUM && right.type >= 100) {
-            let s_info: StructInfo = c.struct_id_map.lookup("" + right.type);
+            let s_info: StructInfo = c.struct_id_map.lookup(right.type);
             if (has_struct(s_info) && s_info.is_enum) { is_enum_cmp = true; }
         } else if (right.type == TYPE_GENERIC_ENUM && left.type >= 100) {
-            let s_info: StructInfo = c.struct_id_map.lookup("" + left.type);
+            let s_info: StructInfo = c.struct_id_map.lookup(left.type);
             if (has_struct(s_info) && s_info.is_enum) { is_enum_cmp = true; }
         }
 
@@ -5401,6 +5510,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
                 throw_type_error(node.pos, "Enum type only supports == and !=.");
                 return void_result();
             }
+
             let res_reg: String = next_reg(ref c);
             let op_code: String = "icmp eq";
             if (op_type == TOK_NE) { op_code = "icmp ne"; }
@@ -5414,15 +5524,18 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             throw_type_error(node.pos, "Pointer comparison is not supported yet. Please use loop counters.");
             return void_result();
         }
+
         if (left.type == TYPE_BOOL || right.type == TYPE_BOOL) {
             if (left.type != right.type) {
                 throw_type_error(node.pos, "Cannot mix Bool with other types.");
                 return void_result();
             }
+
             if (op_type != TOK_EE && op_type != TOK_NE) {
                 throw_type_error(node.pos, "Invalid Bool operator.");
                 return void_result();
             }
+
             let res_reg: String = next_reg(ref c);
             let op_code: String = "icmp eq";
             if (op_type == TOK_NE) { op_code = "icmp ne"; }
@@ -5565,12 +5678,14 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             throw_zero_division_error(node.pos, "Cannot divide by zero. ");
             return void_result();
         }
+
         let is_zero_reg: String = next_reg(ref c);
         if (target_type == TYPE_FLOAT || target_type == TYPE_FLOAT32) {
             c.output_file.write(c.indent + is_zero_reg + " = fcmp oeq " + type_str + " " + right.reg + ", 0.0\n");
         } else {
             c.output_file.write(c.indent + is_zero_reg + " = icmp eq " + type_str + " " + right.reg + ", 0\n");
         }
+
         let err_label: String = "div_zero_" + c.type_counter;
         let ok_label: String = "div_ok_" + c.type_counter;
         c.type_counter += 1;
@@ -5650,12 +5765,14 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             hook_name = "int128_rem";
             if (target_type == TYPE_UINT128) { hook_name = "uint128_rem"; }
         }
+
         let arithmetic_hook: String = get_mangled_symbol(ref c, hook_name, node.pos);
 
         c.output_file.write(c.indent + res_reg + " = call i128 @" + arithmetic_hook + "(i128 " + left.reg + ", i128 " + right.reg + ")\n");
 
         let result_type: Int = target_type;
         if (named_result != 0) { result_type = named_result; }
+
         return CompileResult(reg=res_reg, type=result_type);
     }
 
@@ -5671,6 +5788,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
             left_reg = widened_left;
             right_reg = widened_right;
         }
+
         let mod_hook: String = get_mangled_symbol(ref c, "float_mod", node.pos);
         let mod_result: String = res_reg;
         if (target_type == TYPE_FLOAT32) { mod_result = next_reg(ref c); }
@@ -5679,8 +5797,10 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
         if (target_type == TYPE_FLOAT32) {
             c.output_file.write(c.indent + res_reg + " = fptrunc double " + mod_result + " to float\n");
         }
+
         let result_type: Int = target_type;
         if (named_result != 0) { result_type = named_result; }
+
         return CompileResult(reg=res_reg, type=result_type);
     }
 
@@ -5688,6 +5808,7 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
 
     let result_type: Int = target_type;
     if (named_result != 0) { result_type = named_result; }
+
     return CompileResult(reg=res_reg, type=result_type);
 }
 
@@ -5725,13 +5846,14 @@ func emit_generic_method_value(ref c: Compiler, generic: GenericTypeNode) -> Com
         throw_type_error(generic.pos, "A generic method instance must name a class method.");
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     let field: FieldAccessNode = get_field_access_node(ref c.arena, generic.base_type);
     let object: CompileResult = compile_node(ref c, field.obj);
     if (!has_result(object) || object.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
 
-    let info: StructInfo = c.struct_id_map.lookup("" + object.type);
+    let info: StructInfo = c.struct_id_map.lookup(object.type);
     if (!has_struct(info) || !info.is_class) {
         throw_type_error(generic.pos, "Generic methods can only be bound from class values.");
         return CompileResult(reg="poison", type=TYPE_POISON);
@@ -5756,16 +5878,15 @@ func emit_generic_method_value(ref c: Compiler, generic: GenericTypeNode) -> Com
         throw_type_error(generic.pos, "Cannot bind mutating method '" + field.field_name + "' through const value");
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
+
     if (!validate_callable_value(method_info, 1, generic.pos, "Method")) {
         return CompileResult(reg="poison", type=TYPE_POISON);
     }
 
     emit_method_nullcheck(ref c, object.reg, info.llvm_name, field.field_name, generic.pos);
     let args: Vector(Struct) = [];
-    let i: Int = 1;
-    while (i < method_info.arg_types.length()) {
+    for (let i: Int = 1; i < method_info.arg_types.length(); i++) {
         args.append(method_info.arg_types[i]);
-        i++;
     }
 
     let method_type: Int = get_method_type_id(ref c, args, method_info.ret_type, method_info.variadic_param, callable_arg_names(method_info, 1));
@@ -5943,6 +6064,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
         let id: Int = register_string_constant(ref c, val);
         let len: Int = val.length() + 1;
         let res_reg: String = next_reg(ref c);
+
         c.output_file.write(c.indent + res_reg + " = getelementptr inbounds { i32, i32, %struct.$String }, { i32, i32, %struct.$String }* @.str." + id + ", i32 0, i32 2\n");
 
         return CompileResult(reg=res_reg, type=TYPE_STRING, origin_type=0);
@@ -5961,6 +6083,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
     if (base == NODE_BINOP) {
         return compile_binop(ref c, get_binop_node(ref c.arena, node));
     }
+
     if (base == NODE_RETURN) {
         return compile_return(ref c, get_return_node(ref c.arena, node));
     }
@@ -5976,6 +6099,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
     if (base == NODE_FIELD_ASSIGN) {
         return compile_field_assign(ref c, get_field_assign_node(ref c.arena, node));
     }
+
     if (base == NODE_EXTERN_BLOCK) {
         return compile_extern_block(ref c, get_extern_block_node(ref c.arena, node));
     }
@@ -5988,6 +6112,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
     if (base == NODE_INDEX_ASSIGN) {
         return compile_index_assign(ref c, get_index_assign_node(ref c.arena, node));
     }
+
     if (base == NODE_SLICE_ACCESS) {
         return compile_slice_access(ref c, get_slice_access_node(ref c.arena, node), false);
     }
@@ -6003,6 +6128,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
     if (base == NODE_CATCH) {
         return compile_catch(ref c, get_catch_node(ref c.arena, node));
     }
+
     if (base == NODE_THROW) {
         return compile_throw(ref c, get_throw_node(ref c.arena, node));
     }
@@ -6036,6 +6162,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
     if (base == NODE_PTR_ASSIGN) {
         return compile_ptr_assign(ref c, get_ptr_assign_node(ref c.arena, node));
     }
+
     // ref
     if (base == NODE_REF) {
         let r_node: RefNode = get_ref_node(ref c.arena, node);
@@ -6058,6 +6185,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
         let ptr_id: Int = get_ptr_type_id(ref c, lval.type);
         return CompileResult(reg=lval.reg, type=ptr_id);
     }
+
     // deref
     if (base == NODE_DEREF) {
         let d_node: DerefNode = get_deref_node(ref c.arena, node);
@@ -6075,7 +6203,8 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 throw_null_dereference_error(d_node.pos, "Cannot dereference 'nullptr'. ");
                 return void_result();
             }
-            let base_info: SymbolInfo = c.ptr_base_map.lookup("" + curr_type);
+
+            let base_info: SymbolInfo = c.ptr_base_map.lookup(curr_type);
             if (!has_symbol(base_info)) {
                 throw_type_error(d_node.pos, "Attempt to dereference non-pointer. ");
                 return void_result();
@@ -6086,6 +6215,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 throw_type_error(d_node.pos, "Cannot dereference 'ptr Void'. Cast it to a specific pointer type first.");
                 return void_result();
             }
+
             emit_pointer_null_check(ref c, curr_reg, curr_type, d_node.pos);
             let ty_str: String = get_llvm_type_str(ref c, next_type);
             let next_reg: String = next_reg(ref c);
@@ -6095,6 +6225,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             curr_type = next_type;
             i += 1;
         }
+
         return CompileResult(reg=curr_reg, type=curr_type, is_const_access=res.is_const_access);
     }
 
@@ -6123,18 +6254,22 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             throw_type_error(b_node.pos, "Cannot use 'null' with explicit pointer types. Use 'nullptr'.");
             return void_result();
         }
+
         if (rhs_res.type == TYPE_NULL && is_pointer_type(ref c, lhs_res.type)) {
             throw_type_error(b_node.pos, "Cannot use 'null' with explicit pointer types. Use 'nullptr'.");
             return void_result();
         }
+
         if (lhs_res.type == TYPE_NULLPTR && !is_pointer_type(ref c, rhs_res.type) && rhs_res.type != TYPE_NULLPTR) {
             throw_type_error(b_node.pos, "Cannot use 'nullptr' with non-pointer types.");
             return void_result();
         }
+
         if (rhs_res.type == TYPE_NULLPTR && !is_pointer_type(ref c, lhs_res.type) && lhs_res.type != TYPE_NULLPTR) {
             throw_type_error(b_node.pos, "Cannot use 'nullptr' with non-pointer types.");
             return void_result();
         }
+
         if ((is_primitive_type(lhs_res.type) && lhs_res.type != TYPE_NULL && lhs_res.type != TYPE_NULLPTR) ||
             (is_primitive_type(rhs_res.type) && rhs_res.type != TYPE_NULL && rhs_res.type != TYPE_NULLPTR)) {
             throw_type_error(b_node.pos, "Operator 'is' requires reference or pointer operands");
@@ -6143,7 +6278,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
 
         // convert to i8* for address comparison
         if (lhs_res.type != TYPE_NULL && lhs_res.type != TYPE_NULLPTR) {
-            let lhs_info: StructInfo = c.struct_id_map.lookup("" + lhs_res.type);
+            let lhs_info: StructInfo = c.struct_id_map.lookup(lhs_res.type);
             if (has_struct(lhs_info) && lhs_info.is_interface) {
                 let object_l: String = next_reg(ref c);
                 c.output_file.write(c.indent + object_l + " = extractvalue { i8*, i8* } " + l_reg + ", 0\n");
@@ -6158,8 +6293,9 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 l_reg = cast_l;
             }
         }
+
         if (rhs_res.type != TYPE_NULL && rhs_res.type != TYPE_NULLPTR) {
-            let rhs_info: StructInfo = c.struct_id_map.lookup("" + rhs_res.type);
+            let rhs_info: StructInfo = c.struct_id_map.lookup(rhs_res.type);
             if (has_struct(rhs_info) && rhs_info.is_interface) {
                 let object_r: String = next_reg(ref c);
                 c.output_file.write(c.indent + object_r + " = extractvalue { i8*, i8* } " + r_reg + ", 0\n");
@@ -6215,9 +6351,11 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
 
         if is_i128 {
             if (t_id == 0 || !is_integer_type(t_id)) { t_id = TYPE_INT128; }
+
             let parsed_wide: UInt128 = parse_const_uint128(raw_val, n.pos);
             let bits: Int = get_type_bitwidth(t_id);
             let max_value: UInt128 = 340282366920938463463374607431768211455ULL;
+
             if (bits == 8) {
                 if (is_unsigned_integer(t_id)) { max_value = UInt128(255); }
                 else { max_value = UInt128(127); }
@@ -6233,19 +6371,24 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             } else if (!is_unsigned_integer(t_id)) {
                 max_value = 170141183460469231731687303715884105727ULL;
             }
+
             if (parsed_wide > max_value) {
                 throw_overflow_error(n.pos, "Literal '" + raw_val + "' overflows " + get_type_name(ref c, t_id) + " valid range.");
                 return void_result();
             }
+
             let actual_val: String = raw_val;
             if (suffix_len > 0) { actual_val = raw_val.slice(0, raw_val.length() - suffix_len); }
+
             let clean_val: String = "";
             let i: Int = 0;
             let act_len: Int = actual_val.length();
             while (i < act_len) {
                 if (actual_val[i] != '_') { clean_val = clean_val + actual_val.slice(i, i + 1); }
+
                 i += 1;
             }
+
             return CompileResult(reg=clean_val, type=t_id);
         }
 
@@ -6290,11 +6433,14 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
 
         return CompileResult(reg="" + parsed_val, type=t_id);
     }
+
     if (base == NODE_CHAR) {
         let cn: CharNode = get_char_node(ref c.arena, node);
         let char_val: Int = string_to_int(cn.tok.value, cn.pos);
+
         return CompileResult(reg="" + char_val, type=TYPE_CHAR);
     }
+
     if (base == NODE_FLOAT) {
         let n: FloatNode = get_float_node(ref c.arena, node);
         let val_str: String = n.tok.value;
@@ -6311,6 +6457,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
 
             return CompileResult(reg=tmp_reg, type=TYPE_FLOAT32);
         }
+
         return CompileResult(reg=val_str, type=TYPE_FLOAT);
     }
 
@@ -6318,6 +6465,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
         let b: BooleanNode = get_bool_node(ref c.arena, node);
         let val_str: String = "0";
         if (b.value == 1) { val_str = "1"; }
+
         return CompileResult(reg=val_str, type=TYPE_BOOL);
     }
 
@@ -6332,11 +6480,13 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 f_info = c.func_table.lookup(c.current_package_prefix + var_name);
                 if (has_func(f_info)) { var_name = c.current_package_prefix + var_name; }
             }
+
             if (has_func(f_info)) {
                 if ((f_info.ann_flags & FLAG_ANN_INTRINSIC) != 0) {
                     throw_type_error(v.pos, "Compiler intrinsic '" + f_info.base_name + "' cannot be used as a function value.");
                     return CompileResult(reg="poison", type=TYPE_POISON);
                 }
+
                 if (!validate_callable_value(f_info, 0, v.pos, "Function")) {
                     return CompileResult(reg="poison", type=TYPE_POISON);
                 }
@@ -6367,6 +6517,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             throw_name_error(v.pos, "Undefined variable or function '" + var_name + "'. ");
             let curr_scope: Scope = c.symbol_table;
             curr_scope.table.put(var_name, SymbolInfo(reg="poison", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false));
+
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
 
@@ -6384,7 +6535,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             return void_result();
         }
 
-        let arr_check: ArrayInfo = c.array_info_map.lookup("" + info.type);
+        let arr_check: ArrayInfo = c.array_info_map.lookup(info.type);
         if (has_array_info(arr_check)) {
             if (arr_check.size != -1) {
                 return CompileResult(reg=info.reg, type=info.type, origin_type=info.origin_type, is_const_access=info.is_const || info.is_const_access);
@@ -6425,13 +6576,13 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     throw_invalid_syntax(n_call.pos, "Cannot use 'super' outside of a method.");
                 }
 
-                let curr_class: StructInfo = c.struct_id_map.lookup("" + self_info.type);
+                let curr_class: StructInfo = c.struct_id_map.lookup(self_info.type);
                 if (!has_struct(curr_class) || !curr_class.is_class || curr_class.parent_id == 0) {
                     throw_type_error(n_call.pos, "Cannot use 'super', class has no parent.");
                     return void_result();
                 }
 
-                let p_info: StructInfo = c.struct_id_map.lookup("" + curr_class.parent_id);
+                let p_info: StructInfo = c.struct_id_map.lookup(curr_class.parent_id);
                 let target_m_name: String = f_acc.field_name;
                 if (target_m_name == "init") { target_m_name = "$init"; }
                 if (target_m_name == "deinit") { target_m_name = "$deinit"; }
@@ -6459,6 +6610,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 let args: Vector(ArgNode) = n_call.args;
                 let a_len: Int = 0;
                 if (args is !null) { a_len = args.length(); }
+
                 let arg_idx: Int = 0;
                 let owned_args: Vector(Struct) = [];
                 let expected_types: Vector(Struct) = f_info.arg_types;
@@ -6470,19 +6622,21 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 if (!has_bound_args(native_args)) {
                     return CompileResult(reg="poison", type=TYPE_POISON);
                 }
+
                 args = native_args.ordered;
                 a_len = expected_arg_count;
-
                 while (arg_idx < a_len) {
                     if (f_info.variadic_param > 0 && arg_idx == f_info.variadic_param - 1) {
                         let pack_type: TypeListNode = expected_types[arg_idx + 1];
-                        let pack_info: ArrayInfo = c.array_info_map.lookup("" + pack_type.type);
+                        let pack_info: ArrayInfo = c.array_info_map.lookup(pack_type.type);
                         let pack: CompileResult = compile_variadic_pack(ref c, native_args.variadic, pack_info.base_type, n_call.pos);
                         if (pack.type == TYPE_POISON) { return pack; }
+
                         args_str += ", " + get_llvm_type_str(ref c, pack.type) + " " + pack.reg;
                         arg_idx += 1;
                         continue;
                     }
+
                     let arg_node_curr: ArgNode = args[arg_idx];
                     let expected_type_node: TypeListNode = expected_types[arg_idx + 1];
                     let arg_val: CompileResult = compile_call_arg(ref c, arg_node_curr, expected_type_node, n_call.pos);
@@ -6522,6 +6676,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 curr_obj = inner_f.obj;
                 curr_base = node_tag(curr_obj);
             }
+
             if (curr_base == NODE_VAR_ACCESS) {
                 let inner_v: VarAccessNode = get_var_access_node(ref c.arena, curr_obj);
                 let root_name: String = inner_v.name_tok.value;
@@ -6548,11 +6703,12 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 if (has_result(protocol_call)) { return protocol_call; }
 
                 if (f_acc.field_name == "length") {
-                    if (guessed_type == TYPE_STRING || has_symbol(c.vector_base_map.lookup("" + guessed_type)) || has_array_info(c.array_info_map.lookup("" + guessed_type))) {
+                    if (guessed_type == TYPE_STRING || has_symbol(c.vector_base_map.lookup(guessed_type)) || has_array_info(c.array_info_map.lookup(guessed_type))) {
                         return compile_length_method(ref c, f_acc.obj, n_call);
                     }
                 }
-                if (has_symbol(c.vector_base_map.lookup("" + guessed_type))) {
+
+                if (has_symbol(c.vector_base_map.lookup(guessed_type))) {
                     if (f_acc.field_name == "append") {
                         return compile_vector_append(ref c, f_acc.obj, n_call);
                     }
@@ -6560,6 +6716,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                         return compile_vector_drop(ref c, f_acc.obj, n_call);
                     }
                 }
+
                 if (guessed_type == TYPE_STRING) { try_string_method = true; }
             }
 
@@ -6573,11 +6730,12 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 if (has_result(obj_res) && obj_res.type == TYPE_POISON) {
                     return CompileResult(reg="poison", type=TYPE_POISON);
                 }
+
                 let struct_type_id: Int = get_repr_type(ref c, obj_res.type);
                 if (struct_type_id == TYPE_GENERIC_STRUCT && obj_res.origin_type >= 100) {
                     struct_type_id = obj_res.origin_type;
                 }
-                let s_info: StructInfo = c.struct_id_map.lookup("" + struct_type_id);
+                let s_info: StructInfo = c.struct_id_map.lookup(struct_type_id);
                 if (has_struct(s_info) && (s_info.is_class || s_info.is_interface)) {
                     obj_res.type = struct_type_id;
                     return compile_class_method_call(ref c, s_info, obj_res, f_acc.field_name, n_call);
@@ -6606,7 +6764,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 instance_type = register_generic_struct(ref c, generic_type_template, types, n_call.pos);
             }
 
-            let instance: StructInfo = c.struct_id_map.lookup("" + instance_type);
+            let instance: StructInfo = c.struct_id_map.lookup(instance_type);
             if (template_base == NODE_CLASS_DEF) {
                 return compile_class_init(ref c, instance, n_call);
             }
@@ -6635,9 +6793,10 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
         if (func_name != "") {
             let type_alias: NamedTypeInfo = find_named_decl(ref c, func_name);
             if (has_named_type(type_alias) && type_alias.is_alias) {
-                let aliased_info: StructInfo = c.struct_id_map.lookup("" + resolve_named_type(ref c, type_alias));
+                let aliased_info: StructInfo = c.struct_id_map.lookup(resolve_named_type(ref c, type_alias));
                 if (has_struct(aliased_info)) { func_name = aliased_info.name; }
             }
+
             let cast_target: Int = get_cast_target(ref c, func_name);
             let is_cast: Bool = cast_target != 0;
 
@@ -6652,21 +6811,25 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     throw_type_error(n_call.pos, "Type cast expects exactly 1 argument.");
                     return void_result();
                 }
+
                 let arg_curr: ArgNode = args[0];
                 if (!validate_explicit_literal_cast(ref c, arg_curr.val, cast_target, n_call.pos)) {
                     return void_result();
                 }
+
                 let old_exp: Int = c.expected_type;
+
                 c.expected_type = 0;
                 let arg_base: Int = node_tag(arg_curr.val);
                 if (arg_base == NODE_INT && is_integer_type(cast_target) &&
                     cast_target != TYPE_CHAR) {
                     c.expected_type = cast_target;
                 }
+
                 let val_res: CompileResult = compile_node(ref c, arg_curr.val);
                 c.expected_type = old_exp;
 
-                let source_info: StructInfo = c.struct_id_map.lookup("" + val_res.type);
+                let source_info: StructInfo = c.struct_id_map.lookup(val_res.type);
                 let conversion: FuncInfo = find_class_conversion(source_info, cast_target);
                 if (has_func(conversion)) {
                     let no_args: Vector(ArgNode) = [];
@@ -6681,12 +6844,14 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     if (is_fallible_type(ref c, converted.type) && !n_call.preserve_fallible) {
                         return unwrap_conversion_or_panic(ref c, converted, val_res.type, cast_target, n_call.pos);
                     }
+
                     return converted;
                 }
 
                 if (is_numeric_literal_expression(ref c, arg_curr.val)) {
                     return compile_type_cast(ref c, val_res, cast_target, n_call.pos);
                 }
+
                 return compile_explicit_type_cast(ref c, val_res, cast_target, n_call.pos, n_call.preserve_fallible);
             }
 
@@ -6712,6 +6877,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     }
                 }
             }
+
             if is_package_call {
                 let f_acc: FieldAccessNode = get_field_access_node(ref c.arena, n_call.callee);
                 if (f_acc.field_name.starts_with("__")) {
@@ -6763,6 +6929,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 throw_name_error(n_call.pos, "Function '" + func_name + "' is not defined.");
                 return void_result();
             }
+
             if (func_info.compiler_link_name == "dict_key_hash" || func_info.compiler_link_name == "dict_keys_equal") {
                 return compile_dict_intrinsic(ref c, func_info, n_call);
             }
@@ -6779,13 +6946,16 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             let args: Vector(ArgNode) = n_call.args;
             let a_len: Int = 0;
             if (args is !null) { a_len = args.length(); }
+
             let arg_idx: Int = 0;
             let owned_args: Vector(Struct) = [];
 
             let arg_types: Vector(Struct) = func_info.arg_types;
             let type_len: Int = 0;
             if (arg_types is !null) { type_len = arg_types.length(); }
+
             let native_args: BoundCallArgs = BoundCallArgs();
+
             if (!func_info.is_varargs) {
                 native_args = bind_native_args(args, func_info, 0, n_call.pos);
                 if (!has_bound_args(native_args)) {
@@ -6804,7 +6974,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             while (arg_idx < a_len) {
                 if (func_info.variadic_param > 0 && arg_idx == func_info.variadic_param - 1) {
                     let pack_type: TypeListNode = arg_types[arg_idx];
-                    let pack_info: ArrayInfo = c.array_info_map.lookup("" + pack_type.type);
+                    let pack_info: ArrayInfo = c.array_info_map.lookup(pack_type.type);
                     let pack: CompileResult = compile_variadic_pack(ref c, native_args.variadic, pack_info.base_type, n_call.pos);
                     if (pack.type == TYPE_POISON) { return pack; }
                     if (!is_first) { args_str += ", "; }
@@ -6813,6 +6983,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     arg_idx += 1;
                     continue;
                 }
+
                 let arg_node_curr: ArgNode = args[arg_idx];
 
                 if (arg_idx >= type_len) {
@@ -6820,6 +6991,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                         throw_type_error(n_call.pos, "Too many arguments.");
                         return void_result();
                     }
+
                     let arg_val: CompileResult = compile_node(ref c, arg_node_curr.val);
                     if (has_result(arg_val) && arg_val.type == TYPE_POISON) {
                         return CompileResult(reg="poison", type=TYPE_POISON);
@@ -6837,7 +7009,9 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
 
                         arg_val = CompileResult(reg=zext_reg, type=TYPE_INT);
                     }
+
                     if (!is_first) { args_str = args_str + ", "; }
+
                     let ty_str: String = get_llvm_type_str(ref c, arg_val.type);
                     args_str += ty_str + " " + arg_val.reg;
                     if (arg_val.owns_ref) {
@@ -6877,6 +7051,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 let sig_args: String = "";
                 let p_idx: Int = 0;
                 let first_p: Bool = true;
+
                 while (p_idx < type_len) {
                     let p_curr: TypeListNode = arg_types[p_idx];
                     if (!first_p) { sig_args = sig_args + ", "; }
@@ -6884,6 +7059,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     first_p = false;
                     p_idx += 1;
                 }
+
                 if (!first_p) { sig_args = sig_args + ", ..."; }
                 else { sig_args = "..."; }
                 call_prefix = abi_callconv + ret_type_str + " (" + sig_args + ") ";
@@ -6925,6 +7101,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             if (has_result(callee_res) && callee_res.type == TYPE_POISON) {
                 return CompileResult(reg="poison", type=TYPE_POISON);
             }
+
             let ptr_type: Int = callee_res.type;
 
             let ret_type_id: Int = 0;
@@ -6935,12 +7112,12 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     let v_node: VarAccessNode = get_var_access_node(ref c.arena, callee_node);
                     let info: SymbolInfo = find_symbol(ref c, v_node.name_tok.value);
                     if (has_symbol(info) && info.origin_type >= 100) {
-                        let f_ret_info: SymbolInfo = c.func_ret_map.lookup("" + info.origin_type);
+                        let f_ret_info: SymbolInfo = c.func_ret_map.lookup(info.origin_type);
                         if (has_symbol(f_ret_info)) {
                             ret_type_id = f_ret_info.type;
                             is_valid_call = true;
                         } else {
-                            let m_ret_info: SymbolInfo = c.method_ret_map.lookup("" + info.origin_type);
+                            let m_ret_info: SymbolInfo = c.method_ret_map.lookup(info.origin_type);
                             if (has_symbol(m_ret_info)) {
                                 ret_type_id = m_ret_info.type;
                                 is_valid_call = true;
@@ -6958,12 +7135,12 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 }
             }
             else {
-                let f_ret_info: SymbolInfo = c.func_ret_map.lookup("" + ptr_type);
+                let f_ret_info: SymbolInfo = c.func_ret_map.lookup(ptr_type);
                 if (has_symbol(f_ret_info)) {
                     ret_type_id = f_ret_info.type;
                     is_valid_call = true;
                 } else {
-                    let m_ret_info: SymbolInfo = c.method_ret_map.lookup("" + ptr_type);
+                    let m_ret_info: SymbolInfo = c.method_ret_map.lookup(ptr_type);
                     if (has_symbol(m_ret_info)) {
                         ret_type_id = m_ret_info.type;
                         is_valid_call = true;
@@ -6975,11 +7152,12 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 if (!validate_fallible_call(ref c, ret_type_id, n_call.preserve_fallible, "", n_call.pos)) {
                     return CompileResult(reg="poison", type=TYPE_POISON);
                 }
+
                 let is_closure: Bool = false;
                 let actual_env_reg: String = "";
                 let raw_func_ptr: String = callee_res.reg;
-                let is_func: Bool = ptr_type == TYPE_GENERIC_FUNCTION || has_symbol(c.func_ret_map.lookup("" + ptr_type));
-                let is_meth: Bool = ptr_type == TYPE_GENERIC_METHOD || has_symbol(c.method_ret_map.lookup("" + ptr_type));
+                let is_func: Bool = ptr_type == TYPE_GENERIC_FUNCTION || has_symbol(c.func_ret_map.lookup(ptr_type));
+                let is_meth: Bool = ptr_type == TYPE_GENERIC_METHOD || has_symbol(c.method_ret_map.lookup(ptr_type));
                 if (is_func || is_meth) {
                     is_closure = true;
                     let env_ptr_i8_addr: String = next_reg(ref c);
@@ -7009,9 +7187,9 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 let signature_info: SymbolInfo = SymbolInfo();
                 let bound_args: BoundCallArgs = BoundCallArgs();
                 if (ptr_type != TYPE_GENERIC_FUNCTION && ptr_type != TYPE_GENERIC_METHOD) {
-                    signature_info = c.func_ret_map.lookup("" + ptr_type);
+                    signature_info = c.func_ret_map.lookup(ptr_type);
                     if (!has_symbol(signature_info)) {
-                        signature_info = c.method_ret_map.lookup("" + ptr_type);
+                        signature_info = c.method_ret_map.lookup(ptr_type);
                     }
                     if (has_symbol(signature_info)) {
                         expected_args = signature_info.func_arg_types;
@@ -7038,7 +7216,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                 while (a_idx < a_len) {
                     if (has_symbol(signature_info) && signature_info.variadic_param > 0 && a_idx == signature_info.variadic_param - 1) {
                         let pack_type: TypeListNode = expected_args[a_idx];
-                        let pack_info: ArrayInfo = c.array_info_map.lookup("" + pack_type.type);
+                        let pack_info: ArrayInfo = c.array_info_map.lookup(pack_type.type);
                         let pack: CompileResult = compile_variadic_pack(ref c, bound_args.variadic, pack_info.base_type, n_call.pos);
                         if (pack.type == TYPE_POISON) { return pack; }
 
@@ -7052,6 +7230,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                             sig_c += ", ";
                             args_c_str += ", ";
                         }
+
                         sig_g += pack_llvm;
                         args_g_str += pack_llvm + " " + pack.reg;
                         sig_c += pack_llvm;
@@ -7060,6 +7239,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                         a_idx += 1;
                         continue;
                     }
+
                     let curr_arg: ArgNode = args[a_idx];
                     let a_res: CompileResult = CompileResult();
                     if (expected_args is !null) {
@@ -7068,6 +7248,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     } else {
                         a_res = compile_node(ref c, curr_arg.val);
                     }
+
                     if (!has_result(a_res) || a_res.type == TYPE_POISON) {
                         return CompileResult(reg="poison", type=TYPE_POISON);
                     }
@@ -7094,6 +7275,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
                     if (a_res.owns_ref) {
                         owned_args.append(a_res);
                     }
+
                     first = false;
                     a_idx += 1;
                 }
@@ -7169,6 +7351,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             throw_invalid_syntax(n_break.pos, "'break' outside of loop. ");
             return void_result();
         }
+
         let ptr scope: LoopScope = c.loop_stack;
         cleanup_scopes_until(ref c, scope.loop_scope);
 
@@ -7183,6 +7366,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
             throw_invalid_syntax(n_cont.pos, "'continue' outside of loop. ");
             return void_result();
         }
+
         let ptr scope: LoopScope = c.loop_stack;
         cleanup_scopes_until(ref c, scope.loop_scope);
 
@@ -7284,6 +7468,7 @@ func compile_node(ref c: Compiler, node: NodeID) -> CompileResult {
         if (has_result(operand) && operand.type == TYPE_POISON) {
             return CompileResult(reg="poison", type=TYPE_POISON);
         }
+
         let operand_type: Int = operand.type;
         let operation_type: Int = get_repr_type(ref c, operand_type);
         let res_reg: String = next_reg(ref c);
@@ -7429,8 +7614,10 @@ func init_compiler_intrinsics(ref c: Compiler) -> Void {
         is_interface=false,
         interfaces=null
     );
+
     c.struct_table.put("$Variant", variant_info);
-    c.struct_id_map.put("" + variant_id, variant_info);
+    c.struct_id_map.put(variant_id, variant_info);
+    c.type_revision++;
 
     let string_info: StructInfo = StructInfo(
         name="String",
@@ -7448,8 +7635,10 @@ func init_compiler_intrinsics(ref c: Compiler) -> Void {
         is_interface=false,
         interfaces=null
     );
+
     c.struct_table.put("String", string_info);
-    c.struct_id_map.put("" + TYPE_STRING, string_info);
+    c.struct_id_map.put(TYPE_STRING, string_info);
+    c.type_revision++;
 }
 
 func emit_llvm_prelude(ref c: Compiler) -> Void {

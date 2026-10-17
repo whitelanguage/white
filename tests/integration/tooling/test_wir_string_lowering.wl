@@ -100,9 +100,10 @@ func main() -> Int {
     let symbols: Dict(String, SymbolInfo) = Dict();
     let functions: Dict(String, FuncInfo) = Dict();
     let aliases: Dict(String, String) = Dict();
-    let named_types: Dict(String, NamedTypeInfo) = Dict();
+    let named_types: Dict(Int, NamedTypeInfo) = Dict();
     let generics: Dict(String, SymbolInfo) = Dict();
     let locals: Dict(String, SymbolInfo) = Dict();
+
     symbols.put("message", SymbolInfo(reg="poison", type=TYPE_STRING, origin_type=TYPE_STRING, is_const=true));
     functions.put("message_text", FuncInfo(name="message_text", base_name="message_text", ret_type=TYPE_STRING, arg_types=[], arg_names=[], is_varargs=false, abi_name=""));
     let source: Compiler = Compiler(arena=new_ast_arena(), symbol_table=Scope(table=locals, parent=-1, gc_vars=[], depth=0), scope_stack=[], global_symbol_table=symbols, func_table=functions, current_package_prefix="", current_file_global_aliases=aliases, global_var_aliases=aliases, named_type_ids=named_types, generic_bindings=generics);
@@ -124,14 +125,18 @@ func main() -> Int {
 
     let text: String = print_wir(result.program)?;
     catch(err) { print("FAIL: String WIR could not be printed"); return 1; }
+
     let expected: String = "type !$String = {ptr<u8>, i32, i32}\n\ntype !t10 = {i32, i32, !$String}\n\nconst @.str.0.bytes:[u8; 6] align 1 = b\"White\\00\"\nconst @.str.0:!t10 align 8 = {-1, 5, {addr @.str.0.bytes, 5, 5}}\ninternal const @message:ptr<!$String> = addr @.str.0 + 8\n\ninternal func @message_text() -> ptr<!$String> {\n^entry:\n    retain addr @.str.0 + 8\n    ret addr @.str.0 + 8\n}\n";
     if (text != expected) { print("FAIL: lowered String WIR is not stable"); print(text); return 1; }
 
     let emitted: WirLLVMResult = emit_wir_llvm(result.program)?;
     catch(err) { print("FAIL: String LLVM emission failed"); return 1; }
+
     if (emitted.errors.length() != 0) { print("FAIL: String WIR was rejected: ", emitted.errors[0]); return 1; }
     if (!check_string_concat()) { print("FAIL: String concatenation lowering"); return 1; }
     if (!check_primitive_concat()) { print("FAIL: primitive String concatenation lowering"); return 1; }
+
     print("PASS: WIR String literal lowering");
+
     return 0;
 }

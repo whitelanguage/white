@@ -62,10 +62,11 @@ func main() -> Int {
     let pos: Position = ownership_position();
     let holder_type: Int = 103;
     let string_array_type: Int = 104;
-    source.struct_id_map.put("" + TYPE_STRING, StructInfo(name="$String", type_id=TYPE_STRING, fields=[], is_class=false, is_enum=false, is_interface=false));
+
+    source.struct_id_map.put(TYPE_STRING, StructInfo(name="$String", type_id=TYPE_STRING, fields=[], is_class=false, is_enum=false, is_interface=false));
     let fields: Vector(Struct) = [FieldInfo(name="text", type=TYPE_STRING, llvm_type="", offset=0, is_const=false)];
-    source.struct_id_map.put("" + holder_type, StructInfo(name="Holder", type_id=holder_type, fields=fields, is_class=false, is_enum=false, is_interface=false));
-    source.array_info_map.put("" + string_array_type, ArrayInfo(base_type=TYPE_STRING, size=2, llvm_name=""));
+    source.struct_id_map.put(holder_type, StructInfo(name="Holder", type_id=holder_type, fields=fields, is_class=false, is_enum=false, is_interface=false));
+    source.array_info_map.put(string_array_type, ArrayInfo(base_type=TYPE_STRING, size=2, llvm_name=""));
 
     let program: WirModule = new_wir_module("x86_64-pc-windows-msvc", 64);
     let types: WirTypeMap = new_wir_type_map();
@@ -73,6 +74,7 @@ func main() -> Int {
     let holder_info: FuncInfo = FuncInfo(name="copy_holder", base_name="copy_holder", ret_type=holder_type, arg_types=[TypeListNode(type=holder_type, pass_mode=PARAM_VALUE)], arg_names=["value"], is_varargs=false, abi_name="");
     let array_info: FuncInfo = FuncInfo(name="copy_string_array", base_name="copy_string_array", ret_type=string_array_type, arg_types=[TypeListNode(type=string_array_type, pass_mode=PARAM_VALUE)], arg_names=["value"], is_varargs=false, abi_name="");
     let discard_info: FuncInfo = FuncInfo(name="discard_string", base_name="discard_string", ret_type=TYPE_INT, arg_types=[], arg_names=[], is_varargs=false, abi_name="");
+
     source.func_table.put("copy_string", string_info);
     let string_id: WirFuncID = wir_lower_function_body(ref types, ref source, ref program, string_info, ownership_copy_body(source.arena, "value", pos));
     let holder_id: WirFuncID = wir_lower_function_body(ref types, ref source, ref program, holder_info, ownership_copy_body(source.arena, "value", pos));
@@ -83,27 +85,33 @@ func main() -> Int {
         print("FAIL: ownership lowering rejected a valid copy: ", types.errors[0]);
         return 1;
     }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) {
         print("FAIL: ownership lowering produced invalid WIR: ", errors[0]);
         return 1;
     }
+
     if (ownership_opcode_count(program, string_id, WirOpcode.Retain) != 4 || ownership_opcode_count(program, string_id, WirOpcode.Release) != 3) {
         print("FAIL: String ownership was not balanced");
         return 1;
     }
+
     if (ownership_opcode_count(program, holder_id, WirOpcode.Retain) != 4 || ownership_opcode_count(program, holder_id, WirOpcode.Release) != 3) {
         print("FAIL: value-struct field ownership was not balanced");
         return 1;
     }
+
     if (ownership_opcode_count(program, array_id, WirOpcode.Retain) != 8 || ownership_opcode_count(program, array_id, WirOpcode.Release) != 6) {
         print("FAIL: fixed-array element ownership was not balanced");
         return 1;
     }
+
     if (ownership_opcode_count(program, discard_id, WirOpcode.Retain) != 0 || ownership_opcode_count(program, discard_id, WirOpcode.Release) != 1) {
         print("FAIL: discarded owned call result was not released");
         return 1;
     }
+
     print("PASS: WIR ownership lowering");
     return 0;
 }
