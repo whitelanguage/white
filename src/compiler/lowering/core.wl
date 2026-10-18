@@ -26,6 +26,7 @@ import * from "../analysis.wl"
 import * from "ownership.wl"
 import * from "../modules.wl"
 import * from "../initialization.wl"
+import check_body_refs from "../references.wl"
 import * from "ffi.wl"
 import * from "printing.wl"
 import * from "../backend/windows.wl"
@@ -1211,6 +1212,7 @@ func compile_func_def(ref c: Compiler, node: FunctionDefNode) -> CompileResult {
         c.generic_func_key.length() == 0) {
         return void_result();
     }
+
     let raw_name: String = node.name_tok.value;
 
     let func_name: String = raw_name;
@@ -1228,6 +1230,7 @@ func compile_func_def(ref c: Compiler, node: FunctionDefNode) -> CompileResult {
     }
     if (f_info.compiler_link_name == "dict_key_hash" || f_info.compiler_link_name == "dict_keys_equal") { return void_result(); }
     if ((f_info.ann_flags & FLAG_ANN_INTRINSIC) != 0) { return void_result(); }
+
     let ret_type_id: Int = f_info.ret_type;
     let llvm_ret_type: String = get_llvm_type_str(ref c, ret_type_id);
 
@@ -1237,8 +1240,8 @@ func compile_func_def(ref c: Compiler, node: FunctionDefNode) -> CompileResult {
     let params: Vector(ParamNode) = node.params;
     let p_len: Int = 0;
     if (params is !null) { p_len = params.length(); }
-    let arg_idx: Int = 0;
 
+    let arg_idx: Int = 0;
     while (arg_idx < p_len) {
         let p: ParamNode = params[arg_idx];
         let p_type_id: Int = callable_param_type(ref c, p);
@@ -1270,8 +1273,8 @@ func compile_func_def(ref c: Compiler, node: FunctionDefNode) -> CompileResult {
     c.reg_count = 0;
     c.scope_depth = 1;
     c.curr_func = f_info;
-    arg_idx = 0;
-    while (arg_idx < p_len) {
+
+    for (arg_idx = 0; arg_idx < p_len; arg_idx++) {
         let p: ParamNode = params[arg_idx];
         let p_name: String = p.name_tok.value;
 
@@ -1280,9 +1283,9 @@ func compile_func_def(ref c: Compiler, node: FunctionDefNode) -> CompileResult {
         if (p.pass_mode == PARAM_REF) {
             let curr_scope: Scope = c.symbol_table;
             curr_scope.table.put(p_name, SymbolInfo(reg="%arg" + arg_idx, type=target_type_id, origin_type=target_type_id, is_ref_param=true, is_reference=true));
-            arg_idx += 1;
             continue;
         }
+
         let addr_reg: String = next_reg(ref c);
         c.output_file.write(c.indent + addr_reg + " = alloca " + llvm_ty + "\n");
         c.output_file.write(c.indent + "store " + llvm_ty + " %arg" + arg_idx + ", " + llvm_ty + "* " + addr_reg + "\n");
@@ -1293,8 +1296,6 @@ func compile_func_def(ref c: Compiler, node: FunctionDefNode) -> CompileResult {
             emit_retain_slot(ref c, addr_reg, target_type_id);
             curr_scope.gc_vars.append(GCTracker(reg=addr_reg, type=target_type_id));
         }
-
-        arg_idx += 1;
     }
 
     c.hoist_scope = Scope(parent=-1, table=Dict(), gc_vars=[], depth=0);
@@ -1302,6 +1303,8 @@ func compile_func_def(ref c: Compiler, node: FunctionDefNode) -> CompileResult {
     c.alloc_regs = [];
     hoist_allocas(ref c, node.body);
     check_local_init(ref c, node.body);
+
+    if (!check_body_refs(ref c, node.body, c.symbol_table.table)) { return void_result(); }
 
     compile_node(ref c, node.body);
 
@@ -1341,12 +1344,14 @@ func compile_method_def(ref c: Compiler, class_name: String, node: MethodDefNode
     if (!has_func(f_info)) {
         return void_result();
     }
+
     f_info.mutates_self = method_mutates_self(ref c, node.body);
     c.func_table.put(m_name, f_info);
     if (f_info.compiler_link_name == "hash_value" || f_info.compiler_link_name == "values_equal" ||
         f_info.compiler_link_name == "zero_value") {
         return void_result();
     }
+
     let ret_type_id: Int = f_info.ret_type;
     let llvm_ret_type: String = get_llvm_type_str(ref c, ret_type_id);
 
@@ -1361,13 +1366,14 @@ func compile_method_def(ref c: Compiler, class_name: String, node: MethodDefNode
     let params: Vector(ParamNode) = node.params;
     let p_len: Int = 0;
     if (params is !null) { p_len = params.length(); }
-    let arg_idx: Int = 0;
 
+    let arg_idx: Int = 0;
     while (arg_idx < p_len) {
         let p: ParamNode = params[arg_idx];
         let p_type_id: Int = callable_param_type(ref c, p);
         let p_llvm_type: String = param_llvm_type(ref c, TypeListNode(type=p_type_id, pass_mode=p.pass_mode));
         let arg_num: Int = arg_idx + 1;
+
         params_str = params_str + ", " + p_llvm_type + " %arg" + arg_num;
         arg_idx += 1;
     }
@@ -1390,18 +1396,18 @@ func compile_method_def(ref c: Compiler, class_name: String, node: MethodDefNode
     let curr_scope: Scope = c.symbol_table;
     curr_scope.table.put("self", SymbolInfo(reg=self_addr, type=class_type_id, origin_type=class_type_id, is_const=false));
 
-    arg_idx = 0;
-    while (arg_idx < p_len) {
+    for (arg_idx = 0; arg_idx < p_len; arg_idx++) {
         let p: ParamNode = params[arg_idx];
         let p_name: String = p.name_tok.value;
         let target_type_id: Int = callable_param_type(ref c, p);
         let llvm_ty: String = get_llvm_type_str(ref c, target_type_id);
         let arg_num: Int = arg_idx + 1;
+
         if (p.pass_mode == PARAM_REF) {
             curr_scope.table.put(p_name, SymbolInfo(reg="%arg" + arg_num, type=target_type_id, origin_type=target_type_id, is_const=false, is_ref_param=true, is_reference=true));
-            arg_idx += 1;
             continue;
         }
+
         let addr_reg: String = next_reg(ref c);
         c.output_file.write(c.indent + addr_reg + " = alloca " + llvm_ty + "\n");
         c.output_file.write(c.indent + "store " + llvm_ty + " %arg" + arg_num + ", " + llvm_ty + "* " + addr_reg + "\n");
@@ -1411,7 +1417,6 @@ func compile_method_def(ref c: Compiler, class_name: String, node: MethodDefNode
             emit_retain_slot(ref c, addr_reg, target_type_id);
             curr_scope.gc_vars.append(GCTracker(reg=addr_reg, type=target_type_id));
         }
-        arg_idx += 1;
     }
 
     c.hoist_scope = Scope(parent=-1, table=Dict(), gc_vars=[], depth=0);
@@ -1419,6 +1424,8 @@ func compile_method_def(ref c: Compiler, class_name: String, node: MethodDefNode
     c.alloc_regs = [];
     hoist_allocas(ref c, node.body);
     check_local_init(ref c, node.body);
+    if (!check_body_refs(ref c, node.body, c.symbol_table.table)) { return void_result(); }
+
     compile_node(ref c, node.body);
 
     let has_term: Bool = must_terminate(ref c, node.body);
@@ -2161,6 +2168,8 @@ func compile_local_closure(ref c: Compiler, func_def: FunctionDefNode) -> Compil
     c.alloc_regs = [];
     hoist_allocas(ref c, func_def.body);
     check_local_init(ref c, func_def.body);
+    if (!check_body_refs(ref c, func_def.body, c.symbol_table.table)) { return void_result(); }
+
     let lambda_terminates: Bool = must_terminate(ref c, func_def.body);
 
     compile_node(ref c, func_def.body);
