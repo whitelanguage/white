@@ -15,7 +15,8 @@ func main() -> Int {
     let int_pointer: WirTypeID = wir_pointer_type(ref program, int_type);
     let global_id: WirGlobalID = wir_add_global(ref program, "answer", int_type, wir_const_int(ref program, int_type, UInt128(42U)), WirLinkage.Internal, false);
     let answer_address: WirValueID = wir_const_address(ref program, int_pointer, wir_global_value(ref program, global_id), 0L);
-    wir_add_global(ref program, "answer_pointer", int_pointer, answer_address, WirLinkage.Internal, true);
+
+    wir_add_global(ref program, "answer_pointer", int_pointer, answer_address, WirLinkage.Exported, true);
 
     let function_id: WirFuncID = wir_add_function(ref program, "read_answer", [], int_type, false, WirLinkage.Exported, WirABI.C);
     let entry: WirBlockID = wir_add_block(ref program, function_id, "entry", []);
@@ -30,20 +31,18 @@ func main() -> Int {
 
     let data_found: Bool = false;
     let i: Int = 0;
-    while (i < lowered.sections.length()) {
+    for (; i < lowered.sections.length(); i++) {
         if (lowered.sections[i].name == ".data" && lowered.sections[i].bytes.length() == 4) {
             data_found = lowered.sections[i].bytes[0] == Byte(42);
         }
-        i++;
     }
+
     let address_found: Bool = false;
-    i = 0;
-    while (i < lowered.relocations.length()) {
+    for (i = 0; i < lowered.relocations.length(); i++) {
         let relocation: A64Relocation = lowered.relocations[i];
         if (relocation.section == ".data.rel.ro" && relocation.kind == A64RelocationKind.Abs64 && relocation.symbol == "answer") {
             address_found = true;
         }
-        i++;
     }
 
     if (!data_found || !address_found || lowered.relocations.length() != 3 ||

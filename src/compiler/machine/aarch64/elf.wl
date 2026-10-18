@@ -23,37 +23,44 @@ func a64_text_symbols(input: A64Object) -> Vector(Int)? {
 // all function offsets are final.
     let result: Vector(Int) = [];
     let i: Int = 0;
-
     while (i < input.symbols.length()) {
         if (input.symbols[i].section == ".text") {
             if (result.length() != 0 &&
                 input.symbols[result[result.length() - 1]].offset >= input.symbols[i].offset) {
                 throw Error.InvalidArgument;
             }
+
             result.append(i);
         }
+
         i++;
     }
 
     let text_length: Int = -1;
-    i = 0;
-    while (i < input.sections.length()) {
+    for (i = 0; i < input.sections.length(); i++) {
         if (input.sections[i].name == ".text") {
             if (text_length >= 0) { throw Error.InvalidArgument; }
+
             text_length = input.sections[i].bytes.length();
         }
-        i++;
     }
-    if (text_length < 0 || result.length() == 0) { throw Error.InvalidArgument; }
 
-    i = 0;
-    while (i < result.length()) {
+    // reachability may leave only data, or nothing at all. Nonempty code still
+    // needs function boundaries before it can be split into ELF sections.
+    if (result.length() == 0) {
+        if (text_length > 0) { throw Error.InvalidArgument; }
+
+        return result;
+    }
+
+    if (text_length <= 0) { throw Error.InvalidArgument; }
+
+    for (i = 0; i < result.length(); i++) {
         let offset: Int = Int(input.symbols[result[i]].offset);
         if (offset < 0 || offset >= text_length ||
             (i > 0 && input.symbols[result[i - 1]].offset == input.symbols[result[i]].offset)) {
             throw Error.InvalidArgument;
         }
-        i++;
     }
 
     return result;
