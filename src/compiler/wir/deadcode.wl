@@ -1,4 +1,4 @@
-// src/compiler/wir/reachability.wl
+// src/compiler/wir/deadcode.wl
 
 import * from "model.wl"
 
@@ -17,13 +17,12 @@ func wir_queue_function(ref program: WirModule, function_id: WirFuncID, ref live
 }
 
 func wir_find_function(program: WirModule, name: String) -> WirFuncID {
-    let i: Int = 0;
-    while (i < program.arena.functions.length()) {
+    for (let i: Int = 0; i < program.arena.functions.length(); i++) {
         if (program.arena.functions[i].name == name) {
             return WirFuncID(UInt32(i + 1));
         }
-        i++;
     }
+
     return NO_WIR_FUNC;
 }
 
