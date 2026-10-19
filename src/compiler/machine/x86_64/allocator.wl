@@ -1,5 +1,6 @@
 // src/compiler/machine/x86_64/allocator.wl
 import * from "model.wl"
+import * from "../allocator.wl"
 import * from "../../wir/model.wl"
 
 
@@ -758,7 +759,6 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
 // total number of values in a function.
     let instruction_count = 0;
     let block_index = 0;
-
     while (block_index < order.length()) {
         let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(order[block_index]))];
         instruction_count += block.instructions.length();
@@ -773,7 +773,6 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
     let after_changes: Vector(Int) = [];
     let call_changes: Vector(Int) = [];
     let i = 0;
-
     while (i <= instruction_count) {
         before_changes.append(0);
         after_changes.append(0);
@@ -783,11 +782,10 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
 
     let function_id: WirFuncID = program.arena.blocks[wir_id_index(UInt32(order[0]))].function;
     let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
-    i = 0;
-    while (i < function.parameters.length()) {
+    for (i = 0; i < function.parameters.length(); i++) {
         let value_index: Int = x86_use_index(ref uses, function.parameters[i]);
 
-        if (value_index >= 0 && value_index < uses.queues.length() && !x86_rematerializable(ref program, function.parameters[i])) {
+        if (value_index >= 0 && value_index < uses.queues.length() && !machine_rematerializable(ref program, function.parameters[i])) {
             let queue: X86UseQueue = uses.queues[value_index];
 
             if (queue.positions.length() != 0) {
@@ -797,8 +795,6 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
                 call_changes[last + 1] = call_changes[last + 1] - 1;
             }
         }
-
-        i++;
     }
 
     let position = 0;
@@ -806,11 +802,10 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
     while (block_index < order.length()) {
         let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(order[block_index]))];
         let block_start: Int = position;
-        i = 0;
-        while (i < block.parameters.length()) {
+        for (i = 0; i < block.parameters.length(); i++) {
             let value_index: Int = x86_use_index(ref uses, block.parameters[i]);
 
-            if (value_index >= 0 && value_index < uses.queues.length() && !x86_rematerializable(ref program, block.parameters[i])) {
+            if (value_index >= 0 && value_index < uses.queues.length() && !machine_rematerializable(ref program, block.parameters[i])) {
                 let queue: X86UseQueue = uses.queues[value_index];
 
                 if (queue.positions.length() != 0) {
@@ -820,19 +815,16 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
                     call_changes[last + 1] = call_changes[last + 1] - 1;
                 }
             }
-
-            i++;
         }
 
         let instruction_index = 0;
-
         while (instruction_index < block.instructions.length()) {
             let instruction: WirInstruction = program.arena.instructions[
                 wir_id_index(UInt32(block.instructions[instruction_index]))
             ];
 
             // count SSA results, not an opcode whitelist that can miss new conversions
-            if (instruction.result != NO_WIR_VALUE && !x86_rematerializable(ref program, instruction.result)) {
+            if (instruction.result != NO_WIR_VALUE && !machine_rematerializable(ref program, instruction.result)) {
                 let value_index: Int = x86_use_index(ref uses, instruction.result);
 
                 if (value_index >= 0 && value_index < uses.queues.length()) {
@@ -848,9 +840,11 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
                     }
                 }
             }
+
             position++;
             instruction_index++;
         }
+
         block_index++;
     }
 
@@ -860,14 +854,15 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
     let live_before_call = 0;
     let call_peak = 0;
     let scan_position = 0;
+
     block_index = 0;
-    i = 0;
-    while (i < instruction_count) {
+    for (i = 0; i < instruction_count; i++) {
         before += before_changes[i];
         after += after_changes[i];
         live_before_call += call_changes[i];
         if (before > peak) { peak = before; }
         if (after > peak) { peak = after; }
+
         while (block_index < order.length()) {
             let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(order[block_index]))];
 
@@ -889,7 +884,6 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
                                 instruction.opcode == WirOpcode.StructValue || instruction.opcode == WirOpcode.ArrayValue ||
                                 instruction.opcode == WirOpcode.Field || instruction.opcode == WirOpcode.Index;
                 let edge_index = 0;
-
                 while (!temporary && edge_index < instruction.edges.length()) {
                     temporary = instruction.edges[edge_index].arguments.length() != 0;
                     edge_index++;
@@ -906,11 +900,11 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
                     }
 
                     let operand_index = 0;
-
                     while (operand_index < inputs) {
-                        if (x86_rematerializable(ref program, instruction.operands[operand_index])) {
+                        if (machine_rematerializable(ref program, instruction.operands[operand_index])) {
                             extra++;
                         }
+
                         operand_index++;
                     }
 
@@ -919,10 +913,10 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
 
                 break;
             }
+
             scan_position += block.instructions.length();
             block_index++;
         }
-        i++;
     }
 
     let required = 0;
@@ -938,33 +932,6 @@ func x86_spill_capacity(ref program: WirModule, order: Vector(WirBlockID), ref u
     return required;
 }
 
-func x86_rematerializable(ref program: WirModule, value: WirValueID) -> Bool {
-    let index: Int = wir_id_index(UInt32(value));
-
-    if (index < 0 || index >= program.arena.values.length()) { return false; }
-
-    let kind: WirValueKind = program.arena.values[index].kind;
-
-    if (kind == WirValueKind.Constant) {
-        let owner: Int = wir_id_index(program.arena.values[index].owner);
-
-        if (owner < 0 || owner >= program.arena.constants.length()) { return false; }
-
-        let ptr constant: WirConstant = ref program.arena.constants[owner];
-
-        return constant.kind == WirConstKind.Zero || constant.kind == WirConstKind.Address;
-    }
-
-    if (kind == WirValueKind.Instruction) {
-        let owner: Int = wir_id_index(program.arena.values[index].owner);
-
-        return owner >= 0 && owner < program.arena.instructions.length() && program.arena.instructions[owner].opcode == WirOpcode.StackAlloc;
-    }
-
-    return kind == WirValueKind.Integer || kind == WirValueKind.FloatValue || kind == WirValueKind.BoolValue ||
-           kind == WirValueKind.Null    || kind == WirValueKind.Global     || kind == WirValueKind.Function;
-}
-
 func x86_choose_register(ref program: WirModule, ref plan: X86RegisterPlan, position: Int) -> X86RegisterChoice {
     return x86_choose_register_except(ref program, ref plan, position, X86Register.None);
 }
@@ -975,7 +942,6 @@ func x86_choose_register_except(ref program: WirModule, ref plan: X86RegisterPla
 
 func x86_choose_register_class(ref program: WirModule, ref plan: X86RegisterPlan, position: Int, avoid: X86Register, floating: Bool) -> X86RegisterChoice {
     let i = 0;
-
     while (i < plan.bindings.length()) {
         if (x86_allocatable_register(plan.bindings[i].register) && plan.bindings[i].register != avoid &&
             x86_is_xmm(plan.bindings[i].register) == floating && plan.bindings[i].value == NO_WIR_VALUE) {
@@ -988,25 +954,22 @@ func x86_choose_register_class(ref program: WirModule, ref plan: X86RegisterPlan
     let selected = 0;
     let selected_use: Int = -1;
     let selected_remat: Bool = false;
-    i = 0;
-    while (i < plan.bindings.length()) {
+
+    for (i = 0; i < plan.bindings.length(); i++) {
         if (!x86_allocatable_register(plan.bindings[i].register) || plan.bindings[i].register == avoid ||
             x86_is_xmm(plan.bindings[i].register) != floating) {
-            i++;
             continue;
         }
 
         let value: WirValueID = plan.bindings[i].value;
         let next_use: Int = x86_pending_use(ref plan.uses, value, position);
-        let remat: Bool = x86_rematerializable(ref program, value);
+        let remat: Bool = machine_rematerializable(ref program, value);
 
         if (next_use > selected_use || (next_use == selected_use && remat && !selected_remat)) {
             selected = i;
             selected_use = next_use;
             selected_remat = remat;
         }
-
-        i++;
     }
 
     if (selected_use < 0) {
@@ -1018,7 +981,6 @@ func x86_choose_register_class(ref program: WirModule, ref plan: X86RegisterPlan
 
 func x86_choose_register_avoiding(ref program: WirModule, ref plan: X86RegisterPlan, position: Int, first: X86Register, second: X86Register) -> X86RegisterChoice {
     let i = 0;
-
     while (i < plan.bindings.length()) {
         let binding: X86RegisterBinding = plan.bindings[i];
 
@@ -1033,14 +995,14 @@ func x86_choose_register_avoiding(ref program: WirModule, ref plan: X86RegisterP
     let selected: Int = -1;
     let selected_use: Int = -1;
     let selected_remat: Bool = false;
-    i = 0;
-    while (i < plan.bindings.length()) {
+
+    for (i = 0; i < plan.bindings.length(); i++) {
         let binding: X86RegisterBinding = plan.bindings[i];
 
         if (x86_allocatable_register(binding.register) && !x86_is_xmm(binding.register) &&
             binding.register != first && binding.register != second) {
             let next_use: Int = x86_pending_use(ref plan.uses, binding.value, position);
-            let remat: Bool = x86_rematerializable(ref program, binding.value);
+            let remat: Bool = machine_rematerializable(ref program, binding.value);
 
             if (next_use > selected_use || (next_use == selected_use && remat && !selected_remat)) {
                 selected = i;
@@ -1048,7 +1010,6 @@ func x86_choose_register_avoiding(ref program: WirModule, ref plan: X86RegisterP
                 selected_remat = remat;
             }
         }
-        i++;
     }
 
     if (selected < 0) {

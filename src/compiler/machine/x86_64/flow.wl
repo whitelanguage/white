@@ -1,5 +1,6 @@
 // src/compiler/machine/x86_64/flow.wl
 import * from "model.wl"
+import * from "../allocator.wl"
 import * from "../../wir/model.wl"
 import * from "encoder.wl"
 import * from "allocator.wl"
@@ -194,7 +195,7 @@ func x86_flag(flags: X86ValueFlags, value: WirValueID) -> Bool {
 func x86_mark_cross_uses(ref program: WirModule, block: WirBlockID, values: Vector(WirValueID), base: Int, definitions: Vector(UInt32), cross: X86ValueFlags) -> Void {
     for (let i = 0; i < values.length(); i++) {
         let index: Int = wir_id_index(UInt32(values[i])) - base;
-        if (index >= 0 && index < definitions.length() && definitions[index] != 0U && definitions[index] != UInt32(block) && !x86_rematerializable(ref program, values[i])) {
+        if (index >= 0 && index < definitions.length() && definitions[index] != 0U && definitions[index] != UInt32(block) && !machine_rematerializable(ref program, values[i])) {
             cross.values[index] = true;
         }
     }
