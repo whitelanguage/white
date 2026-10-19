@@ -26,6 +26,7 @@ func main() -> Int {
     let ab: WirValueID = wir_binary(ref program, entry, WirOpcode.Add, int_type, a, b, "ab", no_wir_location());
     let cd: WirValueID = wir_binary(ref program, entry, WirOpcode.Add, int_type, c, d, "cd", no_wir_location());
     let sum: WirValueID = wir_binary(ref program, entry, WirOpcode.Add, int_type, ab, cd, "sum", no_wir_location());
+
     wir_return(ref program, entry, sum, no_wir_location());
 
     let order: Vector(WirBlockID) = [entry];
@@ -40,11 +41,12 @@ func main() -> Int {
     x86_claim_spill(ref spills, a);
     x86_claim_spill(ref spills, b);
     x86_bind_register(ref registers, X86Register.RAX, a);
-    let state: X86BlockState = X86BlockState(accumulator=NO_WIR_VALUE, flags_value=NO_WIR_VALUE, flags_opcode=X86Opcode.Invalid, registers=registers, spills=spills, stack=X86StackIndex(base=0, dense_count=0, sparse=[], offsets=[], sizes=[]), layouts=[], retain_function=NO_WIR_FUNC, release_function=NO_WIR_FUNC, null_function=NO_WIR_FUNC, bounds_function=NO_WIR_FUNC, return_pointer=0, position=0, message="");
+    let state: X86BlockState = X86BlockState(accumulator=NO_WIR_VALUE, flags_value=NO_WIR_VALUE, flags_opcode=X86Opcode.Invalid, registers=registers, spills=spills, stack=X86StackIndex(base=0, dense_count=0, sparse=null, offsets=[], sizes=[]), layouts=[], retain_function=NO_WIR_FUNC, release_function=NO_WIR_FUNC, null_function=NO_WIR_FUNC, bounds_function=NO_WIR_FUNC, return_pointer=0, position=0, message="");
     if (x86_claim_register_spill(ref state, c) != -8 || x86_spill_offset(ref spills, b) != -16 || x86_spill_offset(ref spills, a) != 0) {
         print("FAIL: reloaded spill copy was not reclaimed");
         return 1;
     }
+
     if (x86_claim_register_spill(ref state, d) != 0 || x86_claim_register_spill(ref state, c) != -8) {
         print("FAIL: spill allocation discarded a value without a register copy");
         return 1;
@@ -57,6 +59,7 @@ func main() -> Int {
         print("FAIL: spill changes leaked across branch copies");
         return 1;
     }
+
     x86_reset_spills(ref branch);
     if (x86_spill_offset(ref branch, c) != 0 || x86_claim_spill(ref branch, a) != -8 || x86_claim_spill(ref branch, b) != -16 || x86_claim_spill(ref branch, d) != 0) {
         print("FAIL: spill reset left stale indices or free slots");
