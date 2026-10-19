@@ -2609,8 +2609,7 @@ func compile_class_init(ref c: Compiler, s_info: StructInfo, n_call: CallNode) -
 }
 
 func register_class_methods(ref c: Compiler, class_name: String, class_type_id: Int, methods: Vector(Struct)) -> Bool {
-    let index: Int = 0;
-    while (methods is !null && index < methods.length()) {
+    for (let index: Int = 0; methods is !null && index < methods.length(); index++) {
         let method_node: MethodDefNode = methods[index];
         let method_name: String = method_base_name(ref c, method_node);
 
@@ -2619,6 +2618,7 @@ func register_class_methods(ref c: Compiler, class_name: String, class_type_id: 
             throw_type_error(method_node.pos, "Auto return type deduction is not supported in methods.");
             return false;
         }
+
         if (method_node.name_tok.value == "$type") {
             let target: Int = ret_type;
             if (is_fallible_type(ref c, target)) { target = get_inner_fallible_type(ref c, target); }
@@ -2634,8 +2634,7 @@ func register_class_methods(ref c: Compiler, class_name: String, class_type_id: 
             return false;
         }
 
-        let param_index: Int = 0;
-        while (method_node.params is !null && param_index < method_node.params.length()) {
+        for (let param_index: Int = 0; method_node.params is !null && param_index < method_node.params.length(); param_index++) {
             let param: ParamNode = method_node.params[param_index];
             let param_type: Int = callable_param_type(ref c, param);
             if (param_type == TYPE_AUTO) {
@@ -2645,7 +2644,6 @@ func register_class_methods(ref c: Compiler, class_name: String, class_type_id: 
 
             arg_types.append(TypeListNode(type=param_type, pass_mode=param.pass_mode));
             arg_names.append(param.name_tok.value);
-            param_index += 1;
         }
 
         let key: String = class_name + "_" + method_name;
@@ -2653,17 +2651,21 @@ func register_class_methods(ref c: Compiler, class_name: String, class_type_id: 
             throw_name_error(method_node.pos, "Method '" + key + "' is already defined.");
             return false;
         }
+
         let symbol: String = mangle_wl_name(ref c, class_name + ".", method_name, arg_types);
         let info: FuncInfo = FuncInfo(
             name=symbol, base_name=method_name, ret_type=ret_type,
             arg_types=arg_types, arg_names=arg_names, is_varargs=false,
             mutates_self=method_mutates_self(ref c, method_node.body),
             variadic_param=variadic_param_index(method_node.params),
-            default_args=param_defaults(method_node.params)
+            default_args=param_defaults(method_node.params),
+            ref_body=method_node.body,
+            ref_context=GenericTemplate(prefix=c.current_package_prefix, dir=c.current_dir, visible=c.current_file_visible_prefixes, namespaces=c.current_file_namespaces, types=c.current_file_type_aliases, funcs=c.current_file_func_aliases, globals=c.current_file_global_aliases)
         );
+
         c.func_table.put(key, info);
-        index += 1;
     }
+
     return true;
 }
 

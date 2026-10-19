@@ -117,7 +117,10 @@ struct FuncInfo(
     abi_name: String,
     mutates_self: Bool,
     variadic_param: Int,
-    default_args: Vector(NodeID)
+    default_args: Vector(NodeID),
+    ref_body: NodeID,
+    ref_context: GenericTemplate,
+    ref_bindings: Dict(String, SymbolInfo)
 )
 
 struct VariadicSource(
@@ -323,7 +326,9 @@ struct Compiler(
     hash_types: Dict(String, StringConstant),
     ref_targets: Dict(UInt32, Bool),
     ref_files: Dict(String, Bool),
-    ref_scan: Int
+    ref_scan: Int,
+    ref_call_scan: Int,
+    ref_callees: Dict(String, Bool)
 )
 
 struct ParsedModule(
@@ -3898,7 +3903,10 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
             compiler_link_name=link_name,
             mutates_self=true,
             variadic_param=variadic_param_index(method_node.params),
-            default_args=param_defaults(method_node.params)
+            default_args=param_defaults(method_node.params),
+            ref_body=method_node.body,
+            ref_context=template,
+            ref_bindings=bindings
         );
 
         c.func_table.put(method_key, func_info);
@@ -4385,10 +4393,12 @@ func register_generic_method(ref c: Compiler, template: GenericTemplate, owner: 
         throw_type_error(pos, "Generic instantiation depth exceeds 64.");
         return FuncInfo();
     }
+
     if (c.generic_instance_count >= 4096) {
         throw_type_error(pos, "Generic instantiation limit exceeded.");
         return FuncInfo();
     }
+
     c.generic_instance_count++;
 
     let node: MethodDefNode = get_method_def_node(ref c.arena, template.node);
@@ -4397,19 +4407,20 @@ func register_generic_method(ref c: Compiler, template: GenericTemplate, owner: 
     if (!check_generic_constraints(ref c, template, bindings, types, pos)) {
         return FuncInfo();
     }
+
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
     let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
+
     c.generic_depth++;
 
     let return_type: Int = resolve_type(ref c, node.return_type);
     let arg_types: Vector(Struct) = [TypeListNode(type=owner.type_id)];
     let arg_names: Vector(String) = ["self"];
-    let i: Int = 0;
-    while (node.params is !null && i < node.params.length()) {
+
+    for (let i: Int = 0; node.params is !null && i < node.params.length(); i++) {
         let param: ParamNode = node.params[i];
         arg_types.append(callable_param(ref c, param));
         arg_names.append(param.name_tok.value);
-        i++;
     }
 
     let symbol: String = mangle_wl_name(ref c, owner.name + ".", key, arg_types);
@@ -4425,13 +4436,18 @@ func register_generic_method(ref c: Compiler, template: GenericTemplate, owner: 
         abi_name="",
         mutates_self=false,
         variadic_param=variadic_param_index(node.params),
-        default_args=param_defaults(node.params)
+        default_args=param_defaults(node.params),
+        ref_body=node.body,
+        ref_context=template,
+        ref_bindings=bindings
     );
+
     c.func_table.put(key, info);
     c.generic_method_worklist.append(GenericMethodInstance(template=template, bindings=bindings, func_key=key, owner_name=owner.name, depth=c.generic_depth));
 
     c.generic_depth--;
     restore_generic_context(ref c, previous, previous_bindings);
+
     return info;
 }
 
@@ -4457,20 +4473,20 @@ func register_generic_func(ref c: Compiler, template: GenericTemplate, types: Ve
     if (!check_generic_constraints(ref c, template, bindings, types, pos)) {
         return FuncInfo();
     }
+
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
     let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
+
     c.generic_depth += 1;
 
     let ret_type: Int = resolve_type(ref c, node.ret_type_tok);
     let arg_types: Vector(Struct) = [];
     let arg_names: Vector(String) = [];
 
-    let i: Int = 0;
-    while (node.params is !null && i < node.params.length()) {
+    for (let i: Int = 0; node.params is !null && i < node.params.length(); i++) {
         let param: ParamNode = node.params[i];
         arg_types.append(callable_param(ref c, param));
         arg_names.append(param.name_tok.value);
-        i += 1;
     }
 
     let symbol: String = mangle_wl_name(ref c, template.prefix, key, arg_types);
@@ -4486,13 +4502,18 @@ func register_generic_func(ref c: Compiler, template: GenericTemplate, types: Ve
         abi_name="",
         mutates_self=false,
         variadic_param=variadic_param_index(node.params),
-        default_args=param_defaults(node.params)
+        default_args=param_defaults(node.params),
+        ref_body=node.body,
+        ref_context=template,
+        ref_bindings=bindings
     );
+
     c.func_table.put(key, info);
     c.generic_worklist.append(GenericFuncInstance(template=template, bindings=bindings, func_key=key, depth=c.generic_depth));
 
     c.generic_depth -= 1;
     restore_generic_context(ref c, previous, previous_bindings);
+
     return info;
 }
 
