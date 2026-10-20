@@ -113,7 +113,6 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
     let name_offsets: Dict(String, Int) = Dict();
     let string_table_size: Long = 4L;
     let i: Int = 0;
-
     while (i < input.sections.length()) {
         let section: X86CodeSection = input.sections[i];
 
@@ -126,16 +125,17 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
             (section.alignment != 0 && (section.alignment & (section.alignment - 1)) != 0)) {
             throw Error.InvalidArgument;
         }
+
         i++;
     }
 
-    i = 0;
-    while (i < input.symbols.length()) {
+    for (i = 0; i < input.symbols.length(); i++) {
         let symbol: X86Symbol = input.symbols[i];
 
         if (symbol.name.length() == 0 || symbol_indices.contains_key(symbol.name)) {
             throw Error.InvalidArgument;
         }
+
         symbol_indices.put(symbol.name, i + 1);
         let section: Int = coff_section_index(input.sections, symbol.section);
 
@@ -149,27 +149,24 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
             if (string_table_size > 2147483647L) {
                 throw Error.Overflow;
             }
+
             long_names.append(symbol.name);
         }
-        i++;
     }
 
     let counts: Vector(Int) = [];
-    i = 0;
-    while (i < input.sections.length()) {
+    for (i = 0; i < input.sections.length(); i++) {
         counts.append(0);
-        i++;
     }
 
-    i = 0;
-    while (i < input.relocations.length()) {
+    for (i = 0; i < input.relocations.length(); i++) {
         let relocation: X86Relocation = input.relocations[i];
         let section: Int = coff_section_index(input.sections, relocation.section);
         let width: UInt64 = 4UL;
 
         if (relocation.kind == X86RelocationKind.Abs64) {
             width = 8UL;
-        } else if (relocation.kind != X86RelocationKind.Rel32) {
+        } else if (relocation.kind != X86RelocationKind.Rel32 && relocation.kind != X86RelocationKind.Call32) {
             throw Error.InvalidArgument;
         }
 
@@ -179,12 +176,12 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
             throw Error.InvalidArgument;
         }
 
-        if (relocation.kind == X86RelocationKind.Rel32 &&
+        if ((relocation.kind == X86RelocationKind.Rel32 || relocation.kind == X86RelocationKind.Call32) &&
             (relocation.addend < -2147483648L || relocation.addend > 2147483647L)) {
             throw Error.InvalidArgument;
         }
+
         counts[section] = counts[section] + 1;
-        i++;
     }
 
     // work out the whole file layout before writing the first header. Relocation
@@ -192,8 +189,8 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
     let raw_offsets: Vector(UInt32) = [];
     let relocation_offsets: Vector(UInt32) = [];
     let offset: Long = 20L + Long(input.sections.length()) * 40L;
-    i = 0;
-    while (i < input.sections.length()) {
+
+    for (i = 0; i < input.sections.length(); i++) {
         raw_offsets.append(UInt32(offset));
         offset += Long(input.sections[i].bytes.length());
         relocation_offsets.append(UInt32(offset));
@@ -203,7 +200,6 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
         if (offset > 2147483647L) {
             throw Error.Overflow;
         }
-        i++;
     }
 
     let symbol_offset: UInt32 = UInt32(offset);
@@ -221,13 +217,13 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
     coff_emit_u16(ref output, 0U);
     coff_emit_u16(ref output, 4U);
 
-    i = 0;
-    while (i < input.sections.length()) {
+    for (i = 0; i < input.sections.length(); i++) {
         let section: X86CodeSection = input.sections[i];
 
         if (!coff_emit_name(ref output, section.name, 8)) {
             throw Error.InvalidArgument;
         }
+
         coff_emit_u32(ref output, 0U);
         coff_emit_u32(ref output, 0U);
         coff_emit_u32(ref output, UInt32(section.bytes.length()));
@@ -236,11 +232,13 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
         } else {
             coff_emit_u32(ref output, raw_offsets[i]);
         }
+
         if (counts[i] == 0) {
             coff_emit_u32(ref output, 0U);
         } else {
             coff_emit_u32(ref output, relocation_offsets[i]);
         }
+
         coff_emit_u32(ref output, 0U);
 
         if (counts[i] > 65535) {
@@ -248,6 +246,7 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
         } else {
             coff_emit_u16(ref output, UInt32(counts[i]));
         }
+
         coff_emit_u16(ref output, 0U);
 
         let flags: UInt32 = 1073741888U;
@@ -257,14 +256,11 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
         if (counts[i] > 65535) { flags |= 16777216U; }
         flags |= coff_alignment_bits(section.alignment);
         coff_emit_u32(ref output, flags);
-        i++;
     }
 
-    i = 0;
-    while (i < input.sections.length()) {
+    for (i = 0; i < input.sections.length(); i++) {
         let section: X86CodeSection = input.sections[i];
         let j: Int = 0;
-
         while (j < section.bytes.length()) {
             output.append(section.bytes[j]);
             j++;
@@ -277,8 +273,7 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
             coff_emit_u16(ref output, 0U);
         }
 
-        j = 0;
-        while (j < input.relocations.length()) {
+        for (j = 0; j < input.relocations.length(); j++) {
             let relocation: X86Relocation = input.relocations[j];
 
             if (relocation.section == section.name) {
@@ -292,22 +287,19 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
                 }
 
                 let k: Int = 0;
-
                 while (k < width) {
                     output[Int(raw_offsets[i] + relocation.offset) + k] = Byte((relocation.addend >> Long(k * 8)) & 255L);
                     k++;
                 }
+
                 coff_emit_u32(ref output, relocation.offset);
                 coff_emit_u32(ref output, UInt32(symbol_indices.lookup(relocation.symbol) - 1));
                 coff_emit_u16(ref output, kind);
             }
-            j++;
         }
-        i++;
     }
 
-    i = 0;
-    while (i < input.symbols.length()) {
+    for (i = 0; i < input.symbols.length(); i++) {
         let symbol: X86Symbol = input.symbols[i];
 
         if (!coff_emit_symbol_name(ref output, symbol.name, name_offsets)) {
@@ -321,6 +313,7 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
         } else {
             coff_emit_u32(ref output, symbol.offset);
         }
+
         coff_emit_u16(ref output, UInt32(section + 1));
 
         if (symbol.section == ".text") {
@@ -328,26 +321,25 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
         } else {
             coff_emit_u16(ref output, 0U);
         }
+
         if (symbol.external) {
             output.append(Byte(2));
         } else {
             output.append(Byte(3));
         }
+
         output.append(Byte(0));
-        i++;
     }
 
     coff_emit_u32(ref output, UInt32(string_table_size));
-    i = 0;
-    while (i < long_names.length()) {
+    for (i = 0; i < long_names.length(); i++) {
         let j: Int = 0;
-
         while (j < long_names[i].length()) {
             output.append(long_names[i][j]);
             j++;
         }
+
         output.append(Byte(0));
-        i++;
     }
 
     return output;
