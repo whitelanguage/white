@@ -207,10 +207,12 @@ func main(argc: Int, ptr argv: String) -> Int {
         print_usage();
         return 0;
     }
+
     let wants_version: Bool = has_argument(argc, argv, "-V") || has_argument(argc, argv, "--version") || has_argument(argc, argv, "-vV");
     if wants_version {
         let verbose_version: Bool = has_argument(argc, argv, "-vV") || has_argument(argc, argv, "-v") || has_argument(argc, argv, "--verbose");
         print_version(verbose_version);
+
         return 0;
     }
 
@@ -366,10 +368,8 @@ func main(argc: Int, ptr argv: String) -> Int {
                 return 1;
             }
             let flags: Vector(String) = split_link_flags(process.argument(argc, argv, i));
-            let flag_idx: Int = 0;
-            while (flag_idx < flags.length()) {
+            for (let flag_idx: Int = 0; flag_idx < flags.length(); flag_idx++) {
                 cfg.extra_ldflags.append(flags[flag_idx]);
-                flag_idx += 1;
             }
         }
         else {
@@ -379,6 +379,7 @@ func main(argc: Int, ptr argv: String) -> Int {
                 cfg.extra_files.append(arg);
             }
         }
+
         i++;
     }
 
@@ -386,19 +387,24 @@ func main(argc: Int, ptr argv: String) -> Int {
         print("Error: No input file.");
         return 1;
     }
+
     if (cfg.backend != "llvm" && cfg.backend != "wir" && cfg.backend != "machine") {
         print("Error: Unsupported backend '" + cfg.backend + "'. Expected 'llvm', 'wir', or 'machine'.");
         return 1;
     }
+
     if (cfg.is_emit_wir && (cfg.is_emit_llvm || cfg.is_asm_only || cfg.is_compile_only || cfg.is_shared || cfg.dump_ir)) {
         print("Error: --emit-wir cannot be combined with -S, -c, --shared, --emit-llvm, or --dump-ir.");
         return 1;
     }
+
     if (!WhitelangTarget.select_target(cfg.target_triple)) {
         print("Error: Unsupported target '" + cfg.target_triple + "'.");
         print("Run 'wlc --target-help' to list supported targets.");
+
         return 1;
     }
+
     if (cfg.backend == "machine") {
         let machine_target: String = WhitelangTarget.get_target_triple();
         if (machine_target != "x86_64-pc-windows-msvc" &&
@@ -407,6 +413,7 @@ func main(argc: Int, ptr argv: String) -> Int {
             print("Error: The machine backend currently supports x86_64 Windows, x86_64 Linux, and AArch64 Linux targets.");
             return 1;
         }
+
         if (cfg.is_emit_llvm || cfg.is_asm_only || cfg.dump_ir || cfg.debug_info) {
             print("Error: The machine backend does not support -S, --emit-llvm, --dump-ir, or -g yet.");
             return 1;
@@ -435,14 +442,12 @@ func main(argc: Int, ptr argv: String) -> Int {
 
         let file_only: String = base_name;
         let len: Int = base_name.length();
-        let idx: Int = len - 1;
-        while (idx >= 0) {
+        for (let idx: Int = len - 1; idx >= 0; idx--) {
             let ch: Char = base_name[idx];
             if (ch == '/' || ch == '\\') {
                 file_only = base_name.slice(idx + 1, len);
                 break;
             }
-            idx -= 1;
         }
 
         ll_file = temp_dir + "wlc_tmp_" + file_only + "_" + process.id() + ".ll";
@@ -501,11 +506,13 @@ func main(argc: Int, ptr argv: String) -> Int {
         print("Error: Could not open " + cfg.source_file + " (error " + Int(err) + ")");
         return 1;
     }
+
     let source: String = f_in.read_all()?;
     catch(err) {
         print("Error: Could not read " + cfg.source_file + " (error " + Int(err) + ")");
         return 1;
     }
+
     f_in.close();
 
     let arena: WhitelangArena.AstArena = WhitelangArena.new_ast_arena();
@@ -530,10 +537,13 @@ func main(argc: Int, ptr argv: String) -> Int {
         } else {
             print("Error: Could not create temporary IR file " + ll_file + " (error " + Int(err) + ")");
         }
+
         return 1;
     }
+
     compiler.current_dir = WhitelangUtils.get_dir_name(cfg.source_file);
     WhitelangExceptions.ACTIVE_FILE = compiler.output_file;
+
     if (cfg.is_emit_wir) {
         WhitelangCompiler.prepare_program(ref compiler, ast, cfg.verbose);
         WhitelangExceptions.check_errors_and_abort();
@@ -549,11 +559,10 @@ func main(argc: Int, ptr argv: String) -> Int {
             print("Build Failed: Could not produce WIR output.");
             return 1;
         }
+        WhitelangExceptions.check_errors_and_abort();
         if (result.errors.length() != 0) {
-            let error_index: Int = 0;
-            while (error_index < result.errors.length()) {
+            for (let error_index: Int = 0; error_index < result.errors.length(); error_index++) {
                 print("InternalCompilerError: " + result.errors[error_index]);
-                error_index++;
             }
             return 1;
         }
@@ -592,10 +601,8 @@ func main(argc: Int, ptr argv: String) -> Int {
         WhitelangExceptions.check_errors_and_abort();
         if (result.errors.length() != 0) {
             compiler.output_file.close();
-            let error_index: Int = 0;
-            while (error_index < result.errors.length()) {
+            for (let error_index: Int = 0; error_index < result.errors.length(); error_index++) {
                 print("InternalCompilerError: " + result.errors[error_index]);
-                error_index++;
             }
             return 1;
         }
@@ -621,10 +628,8 @@ func main(argc: Int, ptr argv: String) -> Int {
         }
         WhitelangExceptions.check_errors_and_abort();
         if (result.errors.length() != 0) {
-            let error_index: Int = 0;
-            while (error_index < result.errors.length()) {
+            for (let error_index: Int = 0; error_index < result.errors.length(); error_index++) {
                 print("InternalCompilerError: " + result.errors[error_index]);
-                error_index++;
             }
             return 1;
         }
@@ -643,6 +648,7 @@ func main(argc: Int, ptr argv: String) -> Int {
     } else {
         WhitelangCompiler.compile(ref compiler, ast);
     }
+
     if (cfg.verbose) {
         print("Lowered source through the " + cfg.backend + " backend");
     }
@@ -664,11 +670,13 @@ func main(argc: Int, ptr argv: String) -> Int {
             print("Error: Could not reopen " + ll_file + " (error " + Int(err) + ")");
             return 1;
         }
+
         let ir_content: String = f_ir.read_all()?;
         catch(err) {
             print("Error: Could not read " + ll_file + " (error " + Int(err) + ")");
             return 1;
         }
+
         f_ir.close();
         print(ir_content);
     }
@@ -677,6 +685,7 @@ func main(argc: Int, ptr argv: String) -> Int {
         if (cfg.output_file != ll_file) {
             print("Generated: " + ll_file);
         }
+
         return 0;
     }
 
@@ -686,6 +695,7 @@ func main(argc: Int, ptr argv: String) -> Int {
     if (sys.OS == sys.Os.Windows) { system_clang = "clang.exe"; }
     let using_portable_clang: Bool = clang_cmd != system_clang;
     let using_mingw_linker: Bool = cfg.backend == "machine" && using_portable_clang && WhitelangTarget.get_target_os() == sys.Os.Windows;
+
     if (cfg.verbose && using_portable_clang) {
         print("Using portable LLVM: " + clang_cmd);
     }
@@ -712,6 +722,7 @@ func main(argc: Int, ptr argv: String) -> Int {
     // otherwise a cross build still asks the linker to resolve those helpers.
     let collect_sections: Bool = size_opt ||
         (cfg.backend == "machine" && WhitelangTarget.get_target_triple() == "aarch64-unknown-linux-gnu");
+
     if (cfg.debug_info) { clang_args.append("-g"); }
     if using_mingw_linker {
         clang_args.append("--target=x86_64-w64-windows-gnu");
@@ -719,6 +730,7 @@ func main(argc: Int, ptr argv: String) -> Int {
     else if (cfg.backend == "machine" || cfg.target_triple != "native" || WhitelangTarget.get_target_arch() == sys.Arch.X86) {
         clang_args.append("--target=" + WhitelangTarget.get_target_triple());
     }
+
     // The Windows portable clang bundle normally discovers MinGW ld.exe.
     // That linker cannot consume an ELF target, so make the cross-link choice
     // explicit when a Windows host is producing a Linux executable.
@@ -726,6 +738,7 @@ func main(argc: Int, ptr argv: String) -> Int {
         WhitelangTarget.get_target_os() == sys.Os.Linux) {
         clang_args.append("-fuse-ld=lld");
     }
+
     if (cfg.sysroot.length() > 0) {
         clang_args.append("--sysroot=" + cfg.sysroot);
     }
@@ -740,19 +753,19 @@ func main(argc: Int, ptr argv: String) -> Int {
             clang_args.append("-fno-unroll-loops");
         }
     }
+
     if size_opt {
         clang_args.append("-ffunction-sections");
         clang_args.append("-fdata-sections");
     }
+
     if (cfg.backend == "machine") {
         clang_args.append(machine_file);
     }
     else { clang_args.append(ll_file); }
 
-    let extra_idx: Int = 0;
-    while (extra_idx < cfg.extra_files.length()) {
+    for (let extra_idx: Int = 0; extra_idx < cfg.extra_files.length(); extra_idx++) {
         clang_args.append(cfg.extra_files[extra_idx]);
-        extra_idx += 1;
     }
 
     if (cfg.is_asm_only) {
@@ -828,11 +841,9 @@ func main(argc: Int, ptr argv: String) -> Int {
         }
 
         let lib_idx: Int = 0;
-        let path_idx: Int = 0;
-        while (path_idx < cfg.library_paths.length()) {
+        for (let path_idx: Int = 0; path_idx < cfg.library_paths.length(); path_idx++) {
             clang_args.append("-L");
             clang_args.append(cfg.library_paths[path_idx]);
-            path_idx += 1;
         }
 
         while (lib_idx < compiler.extra_libs.length()) {
@@ -840,10 +851,8 @@ func main(argc: Int, ptr argv: String) -> Int {
             lib_idx += 1;
         }
 
-        let flag_idx: Int = 0;
-        while (flag_idx < cfg.extra_ldflags.length()) {
+        for (let flag_idx: Int = 0; flag_idx < cfg.extra_ldflags.length(); flag_idx++) {
             clang_args.append(cfg.extra_ldflags[flag_idx]);
-            flag_idx += 1;
         }
 
         clang_args.append("-o");
@@ -857,12 +866,11 @@ func main(argc: Int, ptr argv: String) -> Int {
 
     if (cfg.verbose) {
         print("Program: " + clang_cmd);
-        let arg_idx: Int = 0;
-        while (arg_idx < clang_args.length()) {
+        for (let arg_idx: Int = 0; arg_idx < clang_args.length(); arg_idx++) {
             print("  argv[" + arg_idx + "]: " + clang_args[arg_idx]);
-            arg_idx += 1;
         }
     }
+
     let ret: Int = process.run(clang_cmd, clang_args)?;
     catch(err) {
         print("Build Failed: Could not start Clang (error " + Int(err) + ")");
@@ -875,6 +883,7 @@ func main(argc: Int, ptr argv: String) -> Int {
             clang_args.append("/implib:" + import_lib);
         }
         else { clang_args.append("--out-implib=" + import_lib); }
+
         ret = process.run(clang_cmd, clang_args)?;
         catch(err) {
             print("Build Failed: Could not restart Clang to create import library (error " + Int(err) + ")");
@@ -884,18 +893,22 @@ func main(argc: Int, ptr argv: String) -> Int {
 
     if (cfg.backend != "machine" && !cfg.keep_temps && cfg.output_file != ll_file) {
         if (cfg.verbose) { print("Cleaning up: " + ll_file); }
+
         file.remove(ll_file)?;
         catch(err) {
             if (cfg.verbose) {
                 print("Warning: Could not remove temporary file " + ll_file + ".");
             }
         }
+
         WhitelangExceptions.CLEAN_TMP_LL = "";
     }
+
     if (cfg.backend == "machine" && !cfg.keep_temps && cfg.output_file != machine_file && WhitelangUtils.file_exists(machine_file)) {
         if (cfg.verbose) {
             print("Cleaning up: " + machine_file);
         }
+
         file.remove(machine_file)?;
         catch(err) {
             if (cfg.verbose) {

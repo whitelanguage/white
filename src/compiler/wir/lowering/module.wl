@@ -569,6 +569,7 @@ func wir_lower_module(ref source: Compiler, root_node: NodeID, target: String, p
         types.errors.append("Unsupported WIR target '" + target + "'");
         return WirLoweringResult(program=program, errors=types.errors);
     }
+
     if (!has_node(root_node) || node_tag(root_node) != NODE_BLOCK) {
         types.errors.append("WIR module root is not a block");
         return WirLoweringResult(program=program, errors=types.errors);
@@ -578,8 +579,12 @@ func wir_lower_module(ref source: Compiler, root_node: NodeID, target: String, p
     wir_declare_root_items(ref types, ref source, ref program, root);
     wir_emit_failure_runtime(ref types, ref source, ref program);
     wir_lower_root_items(ref types, ref source, ref program, root);
+    if (GLOBAL_ERROR_COUNT > 0) {
+        return WirLoweringResult(program=program, errors=[]);
+    }
     wir_emit_required_runtime(ref types, ref source, ref program);
     wir_emit_target_runtime(ref source, ref program, types.errors);
     wir_verify_lowering(ref types, program);
+
     return WirLoweringResult(program=program, errors=types.errors);
 }
