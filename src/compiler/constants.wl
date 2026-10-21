@@ -14,8 +14,11 @@ func check_layout_type(ref c: Compiler, type_id: Int, is_align: Bool, pos: Posit
 
     let union: UnionInfo = get_union_type(ref c, get_repr_type(ref c, type_id));
     if (union.members is !null) {
-        throw_type_error(pos, "Union layout is not implemented yet.");
-        return false;
+        for (let i: Int = 0; i < union.members.length(); i++) {
+            if (!check_layout_type(ref c, union.members[i], is_align, pos)) { return false; }
+        }
+
+        return get_union_layout(ref c, get_repr_type(ref c, type_id)).valid;
     }
 
     if (type_id == TYPE_VOID) {
