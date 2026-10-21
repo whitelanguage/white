@@ -287,10 +287,8 @@ func hoist_allocas(ref c: Compiler, node: NodeID) -> Void {
         let stmts: Vector(NodeID) = block.stmts;
         let len: Int = 0;
         if (stmts is !null) { len = stmts.length(); }
-        let i: Int = 0;
-        while (i < len) {
+        for (let i: Int = 0; i < len; i++) {
             hoist_allocas(ref c, stmts[i]);
-            i += 1;
         }
 
         c.hoist_scope = old_scope;
@@ -330,6 +328,11 @@ func hoist_allocas(ref c: Compiler, node: NodeID) -> Void {
                     throw_type_error(v_node.pos, "Failed to statically infer type for 'Auto'. Please specify type explicitly.");
                     return;
                 }
+            }
+
+            // compile_var_decl reports the declaration error; no storage exists for Void.
+            if (target_type_id == TYPE_VOID || target_type_id == TYPE_POISON) {
+                return;
             }
 
             if (c.hoist_scope.table is !null) {
