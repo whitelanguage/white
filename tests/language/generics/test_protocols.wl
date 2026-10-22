@@ -101,13 +101,17 @@ func main() -> Int {
         print("FAIL: Protocol constraints");
         return 1;
     }
+
     if (!equal(5, 5) || !equal(1.5, 1.5) || compare(4, 5) != Ordering.Less || hash("white") < 2 || display(12) != "12") {
         print("FAIL: Built-in protocol implementations");
         return 1;
     }
+
     let dynamic: Dict = Dict(8);
     dynamic.put(Key(9), "nine");
-    let dynamic_value: String = dynamic.get(Key(9));
+    let dynamic_value: String = dynamic.get(Key(9))?;
+    catch(err) { print("FAIL: Dynamic Dict missing key"); return 1; }
+
     if (dynamic_value != "nine") {
         print("FAIL: Dynamic Dict protocol key");
         return 1;
@@ -117,19 +121,24 @@ func main() -> Int {
     let iterator: Iterator(Int) = source.iterator();
     let first: Int = iterator.next()?;
     catch(err) { print("FAIL: Iterator first value"); return 1; }
+
     let second: Int = iterator.next()?;
     catch(err) { print("FAIL: Iterator second value"); return 1; }
+
     if (first != 0 || second != 1) {
         print("FAIL: Iterator values");
         return 1;
     }
+
     let exhausted: Bool = false;
     let ignored: Int = 0;
     ignored = iterator.next()?;
     catch(err) {
         if (err != IterationError.End) { print("FAIL: Iterator error"); return 1; }
+
         exhausted = true;
     }
+
     if (!exhausted) {
         print("FAIL: Iterator exhaustion");
         return 1;
@@ -139,5 +148,6 @@ func main() -> Int {
     let shown: Display = value;
     print(shown);
     print("PASS: Core protocols");
+
     return 0;
 }

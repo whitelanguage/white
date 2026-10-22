@@ -53,6 +53,7 @@ func main() -> Int {
     let converted: UserID = UserID(source);
     let checked: UserID = UserID(CheckedSource(true))?;
     catch(err) { return 1; }
+
     let named_text: Label = Label(source);
     let text: Text = Text(source);
     let label: Label = Label("white") + Label("lang");
@@ -65,7 +66,8 @@ func main() -> Int {
 
     let dynamic: Dict = Dict(1);
     dynamic.put("id", id);
-    let restored: UserID = dynamic["id"];
+    let restored: UserID = dynamic["id"]?;
+    catch(err) { return 1; }
 
     {
         let owner = Owner(Probe(12));

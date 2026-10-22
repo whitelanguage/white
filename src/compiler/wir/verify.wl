@@ -1095,13 +1095,11 @@ func wir_check_instruction(ref program: WirModule, instruction_id: WirInstID, bl
 func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout), errors: Vector(String)) -> Void {
     let seen_instructions: Vector(Bool) = [];
     let i: Int = 0;
-    while (i < program.arena.instructions.length()) {
+    for (; i < program.arena.instructions.length(); i++) {
         seen_instructions.append(false);
-        i++;
     }
 
-    i = 0;
-    while (i < program.arena.functions.length()) {
+    for (i = 0; i < program.arena.functions.length(); i++) {
         let function_id: WirFuncID = WirFuncID(UInt32(i + 1));
         let function: WirFunction = program.arena.functions[i];
         if (function.name.length() == 0) {
@@ -1109,7 +1107,6 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
         }
         if (!wir_type_valid(ref program, function.type_id) || program.arena.types[wir_id_index(UInt32(function.type_id))].kind != WirTypeKind.Function) {
             wir_report(errors, "function does not have a function type");
-            i++;
             continue;
         }
 
@@ -1122,6 +1119,7 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                 wir_report(errors, "function address has invalid ownership metadata");
             }
         }
+
         if (function.parameters.length() != function_type.parameters.length()) {
             wir_report(errors, "function parameter count does not match its type");
         }
@@ -1134,8 +1132,9 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
         if (function_type.variadic && function.abi != WirABI.C) {
             wir_report(errors, "variadic function does not use the C ABI");
         }
+
         let j: Int = 0;
-        while (j < function.parameters.length()) {
+        for (; j < function.parameters.length(); j++) {
             if (!wir_value_valid(ref program, function.parameters[j])) {
                 wir_report(errors, "function contains an unknown parameter value");
             } else {
@@ -1147,30 +1146,29 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                     wir_report(errors, "function parameter type does not match its signature");
                 }
             }
-            j++;
         }
 
         if (function.linkage == WirLinkage.External) {
             if (function.blocks.length() != 0 || function.entry != NO_WIR_BLOCK) {
                 wir_report(errors, "external function contains a body");
             }
-            i++;
+
             continue;
         }
+
         if (function.blocks.length() == 0 || function.entry == NO_WIR_BLOCK) {
             wir_report(errors, "defined function '" + function.name + "' has no entry block");
         }
 
         let entry_found: Bool = false;
-        j = 0;
-        while (j < function.blocks.length()) {
+        for (j = 0; j < function.blocks.length(); j++) {
             let block_id: WirBlockID = function.blocks[j];
             if (block_id == function.entry) { entry_found = true; }
             if (!wir_block_valid(ref program, block_id)) {
                 wir_report(errors, "function contains an unknown block");
-                j++;
                 continue;
             }
+
             let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(block_id))];
             if (block.function != function_id) {
                 wir_report(errors, "block belongs to a different function");
@@ -1179,8 +1177,7 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                 wir_report(errors, "block has no terminator");
             }
 
-            let parameter_index: Int = 0;
-            while (parameter_index < block.parameters.length()) {
+            for (let parameter_index: Int = 0; parameter_index < block.parameters.length(); parameter_index++) {
                 let parameter_id: WirValueID = block.parameters[parameter_index];
                 if (!wir_value_valid(ref program, parameter_id)) {
                     wir_report(errors, "block contains an unknown parameter value");
@@ -1190,46 +1187,42 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                         wir_report(errors, "block parameter has invalid ownership metadata");
                     }
                 }
-                parameter_index++;
             }
 
-            let k: Int = 0;
-            while (k < block.instructions.length()) {
+            for (let k: Int = 0; k < block.instructions.length(); k++) {
                 let instruction_id: WirInstID = block.instructions[k];
                 if (!wir_inst_valid(ref program, instruction_id)) {
                     wir_report(errors, "block contains an unknown instruction");
-                    k++;
                     continue;
                 }
+
                 let instruction_index: Int = wir_id_index(UInt32(instruction_id));
                 if (seen_instructions[instruction_index]) {
                     wir_report(errors, "instruction is attached to more than one block");
                 }
+
                 seen_instructions[instruction_index] = true;
                 let terminator: Bool = wir_is_terminator(program.arena.instructions[instruction_index].opcode);
                 if (terminator && k + 1 != block.instructions.length()) {
-                    wir_report(errors, "terminator is not the last instruction in its block");
+                    wir_report(errors, "terminator is not the last instruction in block '" + block.name + "' of function '" + function.name + "'");
                 }
                 if (!terminator && k + 1 == block.instructions.length()) {
-                    wir_report(errors, "block does not end in a terminator");
+                    wir_report(errors, "block '" + block.name + "' of function '" + function.name + "' does not end in a terminator");
                 }
+
                 wir_check_instruction(ref program, instruction_id, block_id, layouts, errors);
-                k++;
             }
-            j++;
         }
+
         if (!entry_found) {
             wir_report(errors, "entry block is not part of function '" + function.name + "'");
         }
-        i++;
     }
 
-    i = 0;
-    while (i < seen_instructions.length()) {
+    for (i = 0; i < seen_instructions.length(); i++) {
         if (!seen_instructions[i]) {
             wir_report(errors, "instruction is not attached to a block");
         }
-        i++;
     }
 }
 

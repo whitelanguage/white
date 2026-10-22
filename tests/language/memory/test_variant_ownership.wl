@@ -50,24 +50,24 @@ func exercise_fallible() -> Bool {
 func exercise_dict() -> Bool {
     let values: Dict = Dict(1);
     let i: Int = 0;
-    while (i < 40) {
+    for (; i < 40; i++) {
         values.put("key-" + i, Probe(i));
-        i += 1;
     }
 
     values.put("key-1", Probe(101));
     values.remove("key-2");
 
-    i = 0;
-    while (i < 40) {
+    for (i = 0; i < 40; i++) {
         if (i != 2) {
-            let probe: Probe = values["key-" + i];
+            let probe: Probe = values["key-" + i]?;
+            catch(err) { return false; }
+
             let expected: Int = i;
             if (i == 1) { expected = 101; }
             if (probe.value != expected) { return false; }
         }
-        i += 1;
     }
+
     return !values.contains_key("key-2");
 }
 
@@ -77,7 +77,9 @@ func exercise_interface_variant() -> Bool {
     let valued: Valued = probe;
     values.put("interface", valued);
 
-    let loaded: Valued = values["interface"];
+    let loaded: Valued = values["interface"]?;
+    catch(err) { return false; }
+
     return loaded.get_value() == 88;
 }
 
