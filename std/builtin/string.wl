@@ -161,6 +161,7 @@ func string_char_at(self: String, index: Int) -> Char? {
 @CompilerLink
 func string_slice(self: String, start: Int, end: Int) -> String {
     if (self is null) { return null; }
+
     let source_len: Int = self.length();
     if (start < 0) { start = 0; }
     if (end > source_len) { end = source_len; }
@@ -168,15 +169,14 @@ func string_slice(self: String, start: Int, end: Int) -> String {
 
     let result_len: Int = end - start;
     let result: String = runtime_string.alloc(Long(result_len));
-    if (result is null || result_len == 0) { return result; }
+    if (result_len == 0) { return result; }
 
     let ptr source: Byte = runtime_string.data(self);
     let ptr output: Byte = runtime_string.data(result);
-    let i: Int = 0;
-    while (i < result_len) {
+    for (let i: Int = 0; i < result_len; i++) {
         output[i] = source[start + i];
-        i += 1;
     }
+
     return result;
 }
 
@@ -188,7 +188,6 @@ func string_concat(left: String, right: String) -> String {
     let right_len: Int = right.length();
     let total_len: Long = Long(left_len) + Long(right_len);
     let result: String = runtime_string.alloc(total_len);
-    if (result is null) { return null; }
 
     let ptr output: Byte = runtime_string.data(result);
     let ptr left_bytes: Byte = runtime_string.data(left);

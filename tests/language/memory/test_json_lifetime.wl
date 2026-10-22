@@ -5,31 +5,30 @@
 import "json"
 
 func main() -> Int {
-    let round: Int = 0;
-    while (round < 10) {
+    for (let round: Int = 0; round < 10; round++) {
         let value: json.Value = json.array();
-        let i: Int = 0;
-        while (i < 10000) {
+        for (let i: Int = 0; i < 10000; i++) {
             value.append(json.integer(Long(i))?)?;
             catch(err) {
                 print("FAIL: JSON value construction");
                 return 1;
             }
-            i += 1;
         }
+
         let encoded: String = json.encode(value)?;
         catch(err) {
             print("FAIL: JSON encoding");
             return 1;
         }
+
         if (encoded.length() == 0 || encoded[0] != Byte('[')) {
             print("FAIL: JSON encoder output");
             return 1;
         }
-        value = null;
-        encoded = null;
-        round += 1;
+
+        // the iteration scope drops both the array graph and its encoded bytes
     }
+
     print("PASS: JSON value lifetime");
     return 0;
 }

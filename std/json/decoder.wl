@@ -16,7 +16,7 @@ const __MAX_DEPTH: Int = 1024;
 
 class Decoder {
 // keeps byte offset and human-readable position together while decoding one document
-    let __source: String = null;
+    let __source: String;
     let __index: Int = 0;
     let __line: Int = 1;
     let __column: Int = 1;
@@ -56,12 +56,14 @@ class Decoder {
 
     func __peek() -> Int {
         if (self.__source is null || self.__index >= self.__source.length()) { return -1; }
+
         return Int(self.__source[self.__index]);
     }
 
     func __take() -> Int {
         let value: Int = self.__peek();
         if (value < 0) { return -1; }
+
         self.__index += 1;
         if (value == 10) {
             self.__line += 1;
@@ -69,6 +71,7 @@ class Decoder {
         } else {
             self.__column += 1;
         }
+
         return value;
     }
 
@@ -78,21 +81,21 @@ class Decoder {
             if (value != 32 && value != 9 && value != 10 && value != 13) {
                 return;
             }
+
             self.__take();
         }
     }
 
     func __literal(expected: String) -> Void? {
-        let i: Int = 0;
-        while (i < expected.length()) {
+        for (let i: Int = 0; i < expected.length(); i++) {
             if (self.__peek() < 0) {
                 self.__fail(JsonError.UnexpectedEnd)?;
             }
             if (self.__take() != Int(expected[i])) {
                 self.__fail(JsonError.UnexpectedToken)?;
             }
-            i += 1;
         }
+
         return;
     }
 
@@ -106,6 +109,7 @@ class Decoder {
         if (value >= 97 && value <= 102) {
             return value - 87;
         }
+
         return -1;
     }
 
@@ -113,7 +117,7 @@ class Decoder {
     // json spells non-BMP scalars as a UTF-16 surrogate pair
         let scalar: Int = 0;
         let i: Int = 0;
-        while (i < 4) {
+        for (; i < 4; i++) {
             let raw: Int = self.__take();
             let digit: Int = self.__hex_digit(raw);
             if (raw < 0) {
@@ -122,8 +126,8 @@ class Decoder {
             if (digit < 0) {
                 self.__fail(JsonError.InvalidUnicodeEscape)?;
             }
+
             scalar = (scalar << 4) | digit;
-            i += 1;
         }
 
         if (scalar >= 55296 && scalar <= 56319) {
@@ -131,8 +135,7 @@ class Decoder {
                 self.__fail(JsonError.InvalidUnicodeEscape)?;
             }
             let low: Int = 0;
-            i = 0;
-            while (i < 4) {
+            for (i = 0; i < 4; i++) {
                 let raw: Int = self.__take();
                 let digit: Int = self.__hex_digit(raw);
                 if (raw < 0) {
@@ -142,7 +145,6 @@ class Decoder {
                     self.__fail(JsonError.InvalidUnicodeEscape)?;
                 }
                 low = (low << 4) | digit;
-                i += 1;
             }
             if (low < 56320 || low > 57343) {
                 self.__fail(JsonError.InvalidUnicodeEscape)?;
@@ -151,11 +153,13 @@ class Decoder {
         } else if (scalar >= 56320 && scalar <= 57343) {
             self.__fail(JsonError.InvalidUnicodeEscape)?;
         }
+
         return Char(scalar);
     }
 
     func __string() -> String? {
         if (self.__take() != 34) { self.__fail(JsonError.UnexpectedToken)?; }
+
         let output: Builder = Builder(64);
 
         while true {
@@ -197,6 +201,7 @@ class Decoder {
                 self.__fail(JsonError.InvalidEscape)?;
             }
         }
+
         return "";
     }
 
@@ -227,6 +232,7 @@ class Decoder {
             if (self.__peek() < 48 || self.__peek() > 57) {
                 self.__fail(JsonError.InvalidNumber)?;
             }
+
             while (self.__peek() >= 48 && self.__peek() <= 57) {
                 self.__take();
             }
@@ -240,6 +246,7 @@ class Decoder {
             if (self.__peek() < 48 || self.__peek() > 57) {
                 self.__fail(JsonError.InvalidNumber)?;
             }
+
             while (self.__peek() >= 48 && self.__peek() <= 57) {
                 self.__take();
             }
@@ -249,6 +256,7 @@ class Decoder {
         if (source is null) {
             throw Error.OutOfMemory;
         }
+
         return number_from_text(source)?;
     }
 
@@ -270,8 +278,10 @@ class Decoder {
             if (delimiter != 44) {
                 self.__fail(JsonError.UnexpectedToken)?;
             }
+
             self.__skip_space();
         }
+
         return null_value();
     }
 
@@ -288,13 +298,17 @@ class Decoder {
             if (self.__peek() != 34) {
                 self.__fail(JsonError.UnexpectedToken)?;
             }
+
             let key: String = self.__string()?;
+
             self.__skip_space();
             if (self.__take() != 58) {
                 self.__fail(JsonError.UnexpectedToken)?;
             }
+
             self.__skip_space();
             let item: Value = self.__value(depth)?;
+
             result.set(key, item)?;
             self.__skip_space();
             let delimiter: Int = self.__take();
@@ -302,8 +316,10 @@ class Decoder {
             if (delimiter != 44) {
                 self.__fail(JsonError.UnexpectedToken)?;
             }
+
             self.__skip_space();
         }
+
         return null_value();
     }
 
@@ -320,30 +336,39 @@ class Decoder {
             if (depth >= self.__max_depth) {
                 self.__fail(JsonError.NestingTooDeep)?;
             }
+
             return self.__array(depth + 1)?;
         }
+
         if (value == 123) {
             if (depth >= self.__max_depth) {
                 self.__fail(JsonError.NestingTooDeep)?;
             }
+
             return self.__object(depth + 1)?;
         }
+
         if (value == 116) {
             self.__literal("true")?;
             return boolean(true);
         }
+
         if (value == 102) {
             self.__literal("false")?;
             return boolean(false);
         }
+
         if (value == 110) {
             self.__literal("null")?;
             return null_value();
         }
+
         if (value == 45 || (value >= 48 && value <= 57)) {
             return self.__number()?;
         }
+
         self.__fail(JsonError.UnexpectedToken)?;
+
         return null_value();
     }
 
@@ -373,6 +398,7 @@ class Decoder {
         if (self.__peek() >= 0) {
             self.__fail(JsonError.TrailingData)?;
         }
+
         return result;
     }
 }

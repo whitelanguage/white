@@ -7,6 +7,7 @@ import "internal/platform/posix"
 import "internal/platform/errors" as platform_errors
 import "internal/runtime/string" as runtime_string
 import "internal/runtime/memory" as runtime_memory
+import Optional from "builtin/type"
 
 
 error Error {
@@ -77,7 +78,7 @@ class File {
     let handle: AnyPtr = nullptr;
     let path: String = "";
     let __last_error: Error = Error.None;
-    let write_buffer: String = null;
+    let write_buffer: Optional(String) = null;
     let write_buffer_len: Int = 0;
 
     init(file_path: String, mode: String) {
@@ -86,6 +87,7 @@ class File {
             self.__last_error = Error.InvalidPath;
             return;
         }
+
         if (sys.OS == sys.Os.Windows) {
             let access: Int = windows.GENERIC_READ;
             let disposition: Int = windows.OPEN_EXISTING;
@@ -110,6 +112,7 @@ class File {
                 self.__last_error = __last_error();
                 return;
             }
+
             let raw_handle: AnyPtr = windows.CreateFileW(
                 wide_path,
                 access,
@@ -119,6 +122,7 @@ class File {
                 windows.FILE_ATTRIBUTE_NORMAL,
                 nullptr
             );
+
             windows.free_utf16(wide_path);
             if (!windows.is_invalid_handle(raw_handle)) {
                 self.handle = raw_handle;
@@ -128,6 +132,7 @@ class File {
             } else {
                 self.__last_error = __last_error();
             }
+
             return;
         }
 
@@ -149,16 +154,24 @@ class File {
             self.__last_error = Error.InvalidState;
             return false;
         }
+
         if (sys.OS != sys.Os.Windows) {
             self.write_buffer_len = 0;
             return true;
         }
 
         let bytes_written: Int = 0;
-        if (windows.WriteFile(self.handle, runtime_string.data(self.write_buffer), self.write_buffer_len, ref bytes_written, nullptr) == 0) {
+        let buffer: Optional(String) = self.write_buffer;
+        if (buffer is null) {
+            self.__last_error = Error.InvalidState;
+            return false;
+        }
+
+        if (windows.WriteFile(self.handle, runtime_string.data(buffer), self.write_buffer_len, ref bytes_written, nullptr) == 0) {
             self.__last_error = __last_error();
             return false;
         }
+
         if (bytes_written != self.write_buffer_len) {
             self.__last_error = Error.StorageFull;
             return false;
@@ -174,6 +187,7 @@ class File {
             if (self.__last_error == Error.None) {
                 throw Error.InvalidState;
             }
+
             throw self.__last_error;
         }
 
@@ -181,22 +195,26 @@ class File {
             let size: Long = 0L;
             if (windows.GetFileSizeEx(self.handle, ref size) == 0 || size < 0L || size > 2147483647L) {
                 if (size > 2147483647L) { throw Error.FileTooLarge; }
+
                 self.__last_error = __last_error();
                 throw self.__last_error;
             }
 
-            let buffer: String = runtime_string.alloc(size);
-            if (buffer is null) {
+            let buffer: String = runtime_string.try_alloc(size)?;
+            catch(err) {
                 self.__last_error = Error.OutOfMemory;
                 throw self.__last_error;
             }
+
             let bytes_read: Int = 0;
             if (size > 0L && windows.ReadFile(self.handle, runtime_string.data(buffer), Int(size), ref bytes_read, nullptr) == 0) {
                 self.__last_error = __last_error();
                 throw self.__last_error;
             }
+
             runtime_string.set_length(buffer, bytes_read);
             self.__last_error = Error.None;
+
             return buffer;
         }
 
@@ -204,27 +222,33 @@ class File {
             self.__last_error = __last_error();
             throw self.__last_error;
         }
+
         let size: IntSize = posix.ftell(self.handle);
         if (size < IntSize(0) || size > IntSize(2147483647)) {
             if (size > IntSize(2147483647)) {
                 throw Error.FileTooLarge;
             }
+
             self.__last_error = __last_error();
             throw self.__last_error;
         }
+
         posix.rewind(self.handle);
 
-        let buffer: String = runtime_string.alloc(Long(size));
-        if (buffer is null) {
+        let buffer: String = runtime_string.try_alloc(Long(size))?;
+        catch(err) {
             self.__last_error = Error.OutOfMemory;
             throw self.__last_error;
         }
+
         let read_count: UIntSize = posix.fread(runtime_string.data(buffer), UIntSize(1), UIntSize(size), self.handle);
+
         runtime_string.set_length(buffer, Int(read_count));
         if (read_count != UIntSize(size)) {
             self.__last_error = __last_error();
             throw self.__last_error;
         }
+
         self.__last_error = Error.None;
         return buffer;
     }
@@ -235,30 +259,38 @@ class File {
             if (self.__last_error == Error.None) {
                 throw Error.InvalidState;
             }
+
             throw self.__last_error;
         }
+
         if (!self.__flush_write_buffer()) {
             throw self.__last_error;
         }
+
         let length: Long = content.length();
+
         if (sys.OS == sys.Os.Windows) {
             let bytes_written: Int = 0;
             if (length > 0L && windows.WriteFile(self.handle, runtime_string.data(content), Int(length), ref bytes_written, nullptr) == 0) {
                 self.__last_error = __last_error();
                 throw self.__last_error;
             }
+
             if (Long(bytes_written) != length) {
                 self.__last_error = Error.StorageFull;
                 throw self.__last_error;
             }
+
             self.__last_error = Error.None;
             return bytes_written;
         }
+
         let written: UIntSize = posix.fwrite(runtime_string.data(content), UIntSize(1), UIntSize(length), self.handle);
         if (written != UIntSize(length)) {
             self.__last_error = __last_error();
             throw self.__last_error;
         }
+
         self.__last_error = Error.None;
         return Int(written);
     }
@@ -268,60 +300,79 @@ class File {
             if (self.__last_error == Error.None) {
                 throw Error.InvalidState;
             }
+
             throw self.__last_error;
         }
+
         if (!self.__flush_write_buffer()) {
             throw self.__last_error;
         }
+
         let length: Int = content.length();
         if (length == 0) { return 0; }
+
         let data: AnyPtr = ref content[0];
+
         if (sys.OS == sys.Os.Windows) {
             let bytes_written: Int = 0;
             if (windows.WriteFile(self.handle, data, length, ref bytes_written, nullptr) == 0) {
                 self.__last_error = __last_error();
                 throw self.__last_error;
             }
+
             if (bytes_written != length) {
                 self.__last_error = Error.StorageFull;
                 throw self.__last_error;
             }
+
             self.__last_error = Error.None;
             return bytes_written;
         }
+
         let written: UIntSize = posix.fwrite(data, UIntSize(1), UIntSize(length), self.handle);
         if (written != UIntSize(length)) {
             self.__last_error = __last_error();
             throw self.__last_error;
         }
+
         self.__last_error = Error.None;
         return Int(written);
     }
 
     func write(content: String) -> Void {
         if (self.handle is nullptr) { return; }
+
         let length: Long = content.length();
         if (sys.OS == sys.Os.Windows) {
             if (length <= 0L) {
                 return;
             }
-            if (self.write_buffer is null) {
-                self.write_buffer = runtime_string.alloc(65536L);
-                if (self.write_buffer is null) {
+
+            let buffer: Optional(String) = self.write_buffer;
+            if (buffer is null) {
+                let allocated: String = runtime_string.try_alloc(65536L)?;
+                catch(err) {
                     self.__last_error = Error.OutOfMemory;
                     return;
                 }
-                runtime_string.set_length(self.write_buffer, 0);
+
+                runtime_string.set_length(allocated, 0);
+                self.write_buffer = allocated;
+                buffer = allocated;
             }
 
+            // this owner keeps the buffer alive across flush calls
+            if (buffer is null) { return; }
+
             let ptr source: Byte = runtime_string.data(content);
-            let ptr target: Byte = runtime_string.data(self.write_buffer);
+            let ptr target: Byte = runtime_string.data(buffer);
             let source_idx: Int = 0;
             let content_len: Int = Int(length);
             while (source_idx < content_len) {
                 if (self.write_buffer_len == 65536 && !self.__flush_write_buffer()) {
                     return;
                 }
+
                 let available: Int = 65536 - self.write_buffer_len;
                 let count: Int = content_len - source_idx;
                 if (count > available) { count = available; }
@@ -332,8 +383,10 @@ class File {
                 self.write_buffer_len += count;
                 source_idx += count;
             }
+
             return;
         }
+
         if (posix.fwrite(runtime_string.data(content), UIntSize(1), UIntSize(length), self.handle) != UIntSize(length)) {
             self.__last_error = __last_error();
         }
@@ -350,21 +403,25 @@ class File {
             if (!self.__flush_write_buffer() && pending_error == Error.None) {
                 pending_error = self.__last_error;
             }
+
             let closed: Bool = false;
             if (sys.OS == sys.Os.Windows) { closed = windows.CloseHandle(self.handle) != 0; }
             else { closed = posix.fclose(self.handle) == 0; }
+
             self.handle = nullptr;
             if (!closed && pending_error == Error.None) {
                 self.__last_error = __last_error();
                 pending_error = self.__last_error;
             }
         }
+
         self.write_buffer = null;
         self.write_buffer_len = 0;
         if (pending_error != Error.None) {
             self.__last_error = pending_error;
             throw pending_error;
         }
+
         self.__last_error = Error.None;
         return;
     }
