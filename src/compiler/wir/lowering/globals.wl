@@ -161,8 +161,10 @@ func wir_lower_global_decl(ref types: WirTypeMap, ref source: Compiler, ref prog
     if ((annotations.ann_flags & FLAG_ANN_INTRINSIC) != 0) {
         let source_name: String = source.current_package_prefix + node.name_tok.value;
         source.global_symbol_table.put(source_name, SymbolInfo(reg="$intrinsic." + annotations.intrinsic_name, type=source_type, origin_type=source_type, is_const=true));
+
         return NO_WIR_GLOBAL;
     }
+
     let name: String = source.current_package_prefix + node.name_tok.value;
     let linkage: WirLinkage = WirLinkage.Internal;
     if ((annotations.ann_flags & FLAG_ANN_EXPORT) != 0) {
@@ -172,16 +174,25 @@ func wir_lower_global_decl(ref types: WirTypeMap, ref source: Compiler, ref prog
 
     let initializer: WirValueID = wir_global_initializer(ref types, ref source, ref program, node, source_type);
     if (initializer == NO_WIR_VALUE) { return NO_WIR_GLOBAL; }
+
     let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, source_type);
     if (type_id == NO_WIR_TYPE) { return NO_WIR_GLOBAL; }
+
     let global_id: WirGlobalID = wir_add_global(ref program, name, type_id, initializer, linkage, node.is_const);
+
+    if (get_union_type(ref source, get_repr_type(ref source, source_type)).members is !null) {
+        program.arena.globals[wir_id_index(UInt32(global_id))].alignment = get_union_layout(ref source, get_repr_type(ref source, source_type)).alignment;
+    }
     if (source.is_shared && (annotations.ann_flags & FLAG_ANN_EXPORT) != 0) {
         program.arena.globals[wir_id_index(UInt32(global_id))].export_symbol = true;
     }
+
     let source_name: String = source.current_package_prefix + node.name_tok.value;
     let register_name: String = "@" + name;
     let symbol: SymbolInfo = SymbolInfo(reg=register_name, type=source_type, origin_type=source_type, is_const=node.is_const);
+
     update_symbol(ref source, source_name, symbol);
     wir_record_numeric_constant(ref source, node, source_type, register_name);
+
     return global_id;
 }
