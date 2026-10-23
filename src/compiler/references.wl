@@ -165,8 +165,9 @@ func ref_plain_drop(ref c: Compiler, type_id: Int, depth: Int) -> Bool {
     type_id = get_repr_type(ref c, type_id);
     if (type_id == TYPE_STRING || !needs_drop(ref c, type_id)) { return true; }
 
-    let union = get_union_type(ref c, type_id);
-    if (union.members is !null) {
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is !null) {
+        let union: UnionInfo = found_union;
         // cleanup can visit any stored arm; a harmless current value is not enough
         for (let i = 0; i < union.members.length(); i++) {
             if (!ref_plain_drop(ref c, union.members[i], depth + 1)) { return false; }
@@ -729,8 +730,9 @@ func ref_drop_effects(ref c: Compiler, ref state: RefCheck, type_id: Int, pos: P
     if (depth > 16) { return false; }
 
     type_id = get_repr_type(ref c, type_id);
-    let union = get_union_type(ref c, type_id);
-    if (union.members is !null) {
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is !null) {
+        let union: UnionInfo = found_union;
         for (let i = 0; i < union.members.length(); i++) {
             if (!ref_drop_effects(ref c, ref state, union.members[i], pos, depth + 1)) { return false; }
         }
@@ -788,8 +790,9 @@ func ref_check_fields(ref c: Compiler, ref state: RefCheck, type_id: Int, pos: P
     }
 
     type_id = get_repr_type(ref c, type_id);
-    let union = get_union_type(ref c, type_id);
-    if (union.members is !null) {
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is !null) {
+        let union: UnionInfo = found_union;
         for (let i = 0; i < union.members.length(); i++) {
             if (needs_drop(ref c, union.members[i])) {
                 ref_check_fields(ref c, ref state, union.members[i], pos, depth + 1);
