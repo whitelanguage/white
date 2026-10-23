@@ -15,13 +15,16 @@ func register_program(ref c: Compiler, node: NodeID, verbose: Bool = false) -> V
     let star_tok: Token = Token(type=TOK_MUL, value="*", line=0, col=0);
     let star_sym: ImportSymbolNode = ImportSymbolNode(name_tok=star_tok, alias_tok=Token());
     let fake_syms: Vector(ImportSymbolNode) = [];
+
     fake_syms.append(star_sym);
 
     if verbose {
         print("Loading compiler prelude");
     }
+
     // error is a language-level prelude item, not part of the builtin namespace
     let error_path: Token = Token(type=TOK_STR_LIT, value="errors", line=0, col=0);
+
     compile_import(ref c, ImportNode(type=NODE_IMPORT, path_tok=error_path, symbols=fake_syms, alias_tok=Token(), pos=fake_pos));
 
     // builtin carries the hooks required by generated code
@@ -29,7 +32,7 @@ func register_program(ref c: Compiler, node: NodeID, verbose: Bool = false) -> V
     compile_import(ref c, ImportNode(type=NODE_IMPORT, path_tok=builtin_path, symbols=fake_syms, alias_tok=Token(), pos=fake_pos));
     compile_import(ref c, ImportNode(type=NODE_IMPORT, path_tok=fake_path, symbols=fake_syms, alias_tok=Token(), pos=fake_pos));
 
-    if (!has_struct(c.struct_table.lookup("dict.Variant"))) {
+    if (!(c.struct_table.lookup("dict.Variant") is !null)) {
         throw_import_error(fake_pos, "Missing required intrinsic item '@CompilerIntrinsic struct Variant'. The standard library 'dict.wl' may be corrupted or missing.");
         return;
     }
@@ -37,28 +40,28 @@ func register_program(ref c: Compiler, node: NodeID, verbose: Bool = false) -> V
     if verbose {
         print("Discovering source modules");
     }
+
     precompile_ast(ref c, node, "<main>", "", c.current_dir);
     if verbose {
         print("Binding module preludes");
     }
+
     let i: Int = 0;
-    while (i < c.all_modules.length()) {
+    for (; i < c.all_modules.length(); i++) {
         let module: ParsedModule = c.all_modules[i];
         set_module_context(ref c, module);
         bind_module_prelude(ref c, Position(idx=0, ln=0, col=0, text="", fn=module.path));
         bind_module_imports(ref c, module);
-        i++;
     }
 
     if verbose { print("Analyzing declarations"); }
+
     analyze_declarations(ref c);
     c.is_precompile_phase = false;
 
     // collision checks need the complete declaration table, replaying the saved maps would hide import order
-    i = 0;
-    while (i < c.all_modules.length()) {
+    for (i = 0; i < c.all_modules.length(); i++) {
         validate_module_imports(ref c, c.all_modules[i]);
-        i++;
     }
 }
 

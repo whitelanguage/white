@@ -20,25 +20,26 @@ func is_printable_type(ref c: Compiler, type_id: Int) -> Bool {
 
     if (type_id < 100) { return false; }
 
-    return has_struct(c.struct_id_map.lookup(type_id)) ||
-           has_symbol(c.vector_base_map.lookup(type_id)) ||
-           has_array_info(c.array_info_map.lookup(type_id));
+    return (c.struct_id_map.lookup(type_id) is !null) ||
+           (c.vector_base_map.lookup(type_id) is !null) ||
+           (c.array_info_map.lookup(type_id) is !null);
 }
 
 func class_has_named_interface(ref c: Compiler, info: StructInfo, name: String) -> Bool {
-    let current: StructInfo = info;
-    while (has_struct(current)) {
-        for (let i: Int = 0; current.interfaces is !null && i < current.interfaces.length(); i++) {
-            let item: TypeListNode = current.interfaces[i];
-            let interface_info: StructInfo = c.struct_id_map.lookup(item.type);
-            if (has_struct(interface_info) && interface_info.name == name) { return true; }
+    let current: Optional(StructInfo) = info;
+    while ((current is !null)) {
+        let record: StructInfo = current;
+        for (let i: Int = 0; record.interfaces is !null && i < record.interfaces.length(); i++) {
+            let item: TypeListNode = record.interfaces[i];
+            let interface_info: Optional(StructInfo) = c.struct_id_map.lookup(item.type);
+            if ((interface_info is !null) && interface_info.name == name) { return true; }
         }
 
-        if (current.parent_id == 0) {
+        if (record.parent_id == 0) {
             break;
         }
 
-        current = c.struct_id_map.lookup(current.parent_id);
+        current = c.struct_id_map.lookup(record.parent_id);
     }
 
     return false;
@@ -50,8 +51,8 @@ func interface_has_name(ref c: Compiler, info: StructInfo, name: String) -> Bool
 
     for (let i: Int = 0; info.interfaces is !null && i < info.interfaces.length(); i++) {
         let item: TypeListNode = info.interfaces[i];
-        let parent: StructInfo = c.struct_id_map.lookup(item.type);
-        if (has_struct(parent) && parent.name == name) { return true; }
+        let parent: Optional(StructInfo) = c.struct_id_map.lookup(item.type);
+        if ((parent is !null) && parent.name == name) { return true; }
     }
 
     return false;
@@ -316,8 +317,8 @@ func compile_print(ref c: Compiler, reg: String, type_id: Int, pos: Position, or
     }
 
     if (is_pointer_type(ref c, type_id)) {
-        let base_info: SymbolInfo = c.ptr_base_map.lookup(type_id);
-        if (has_symbol(base_info) && base_info.type == TYPE_BYTE) {
+        let base_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(type_id);
+        if ((base_info is !null) && base_info.type == TYPE_BYTE) {
             let hook_raw_str: String = get_mangled_symbol(ref c, "print_raw_string", pos);
 
             c.output_file.write(c.indent + "call void @" + hook_raw_str + "(i8* " + reg + ")\n");
@@ -333,8 +334,8 @@ func compile_print(ref c: Compiler, reg: String, type_id: Int, pos: Position, or
 
     if (type_id == TYPE_GENERIC_STRUCT || type_id == TYPE_GENERIC_CLASS) {
         if (origin_id >= 100) {
-            let s_info_real: StructInfo = c.struct_id_map.lookup(origin_id);
-            if (has_struct(s_info_real)) {
+            let s_info_real: Optional(StructInfo) = c.struct_id_map.lookup(origin_id);
+            if ((s_info_real is !null)) {
                 let cast_reg: String = next_reg(ref c);
                 c.output_file.write(c.indent + cast_reg + " = bitcast i8* " + reg + " to " + s_info_real.llvm_name + "*\n");
 
@@ -358,8 +359,8 @@ func compile_print(ref c: Compiler, reg: String, type_id: Int, pos: Position, or
     }
 
     if (type_id >= 100) {
-        let s_info: StructInfo = c.struct_id_map.lookup(type_id);
-        if (has_struct(s_info)) {
+        let s_info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+        if ((s_info is !null)) {
             if (compile_interface_display(ref c, reg, s_info, pos)) {
                 return;
             }
@@ -380,14 +381,14 @@ func compile_print(ref c: Compiler, reg: String, type_id: Int, pos: Position, or
             return;
         }
 
-        let v_info: SymbolInfo = c.vector_base_map.lookup(type_id);
-        if (has_symbol(v_info)) {
+        let v_info: Optional(SymbolInfo) = c.vector_base_map.lookup(type_id);
+        if ((v_info is !null)) {
             compile_print_vector_internal(ref c, reg, v_info, pos);
             return;
         }
 
-        let arr_info: ArrayInfo = c.array_info_map.lookup(type_id);
-        if (has_array_info(arr_info)) {
+        let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+        if ((arr_info is !null)) {
             compile_print_array_internal(ref c, reg, type_id, arr_info, pos);
             return;
         }
@@ -658,7 +659,7 @@ func compile_print_array_internal(ref c: Compiler, arr_reg: String, type_id: Int
     c.output_file.write(c.indent + slot_ptr + " = getelementptr inbounds " + elem_ty_str + ", " + elem_ty_str + "* " + data_ptr + ", i32 " + curr_idx + "\n");
 
     let val_reg: String = "";
-    if (has_array_info(c.array_info_map.lookup(elem_type))) {
+    if ((c.array_info_map.lookup(elem_type) is !null)) {
         val_reg = slot_ptr;
     } else {
         val_reg = next_reg(ref c);

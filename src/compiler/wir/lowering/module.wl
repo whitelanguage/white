@@ -23,36 +23,39 @@ struct WirLoweringResult(
     errors: Vector(String)
 )
 
-func wir_definition_info(ref source: Compiler, node: FunctionDefNode) -> FuncInfo {
+func wir_definition_info(ref source: Compiler, node: FunctionDefNode) -> Optional(FuncInfo) {
     let key: String = node.name_tok.value;
     if (key != "main") { key = source.current_package_prefix + key; }
+
     return source.func_table.lookup(key);
 }
 
-func wir_extern_info(ref source: Compiler, node: ExternFuncNode) -> FuncInfo {
+func wir_extern_info(ref source: Compiler, node: ExternFuncNode) -> Optional(FuncInfo) {
     let key: String = source.current_package_prefix + node.name_tok.value;
-    let info: FuncInfo = source.func_table.lookup(key);
-    if (!has_func(info)) { info = source.func_table.lookup(node.name_tok.value); }
-    if (has_func(info)) { return info; }
+    let info: Optional(FuncInfo) = source.func_table.lookup(key);
+    if (!(info is !null)) { info = source.func_table.lookup(node.name_tok.value); }
+    if ((info is !null)) { return info; }
 
     let return_type: Int = resolve_type(ref source, node.ret_type_tok);
     if (return_type == TYPE_AUTO || return_type == TYPE_POISON) {
-        return FuncInfo();
+        return null;
     }
+
     let argument_types: Vector(Struct) = [];
     let argument_names: Vector(String) = [];
-    let i: Int = 0;
-    while (node.params is !null && i < node.params.length()) {
+
+    for (let i: Int = 0; node.params is !null && i < node.params.length(); i++) {
         let parameter: ParamNode = node.params[i];
         let parameter_type: Int = resolve_type(ref source, parameter.type_tok);
         if (parameter_type == TYPE_AUTO || parameter_type == TYPE_POISON || parameter.pass_mode == PARAM_REF) {
-            return FuncInfo();
+            return null;
         }
+
         argument_types.append(TypeListNode(type=parameter_type, pass_mode=PARAM_VALUE));
         argument_names.append(parameter.name_tok.value);
-        i++;
     }
-    info = FuncInfo(
+
+    let created: FuncInfo = FuncInfo(
         name=node.name_tok.value,
         base_name=node.name_tok.value,
         ret_type=return_type,
@@ -62,8 +65,9 @@ func wir_extern_info(ref source: Compiler, node: ExternFuncNode) -> FuncInfo {
         abi_name=node.abi_name,
         mutates_self=false
     );
-    source.func_table.put(key, info);
-    return info;
+
+    source.func_table.put(key, created);
+    return created;
 }
 
 func wir_declare_extern(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: ExternFuncNode) -> Void {
@@ -71,25 +75,27 @@ func wir_declare_extern(ref types: WirTypeMap, ref source: Compiler, ref program
         throw_extern_error(node.pos, "Unsupported extern ABI '" + node.abi_name + "'. Expected 'C' or 'system'.");
         return;
     }
+
     if (node.is_varargs && node.abi_name != "C") {
         throw_extern_error(node.pos, "Variadic extern functions require the C ABI.");
         return;
     }
+
     register_extern_library(ref source, node.link_name, node.pos);
-    let param_index: Int = 0;
-    while (node.params is !null && param_index < node.params.length()) {
+    for (let param_index: Int = 0; node.params is !null && param_index < node.params.length(); param_index++) {
         let param: ParamNode = node.params[param_index];
         if (param.pass_mode == PARAM_REF) {
             throw_extern_error(param.pos, "Extern functions cannot use reference parameters; declare a pointer parameter instead.");
             return;
         }
-        param_index++;
     }
-    let info: FuncInfo = wir_extern_info(ref source, node);
-    if (!has_func(info)) {
+
+    let info: Optional(FuncInfo) = wir_extern_info(ref source, node);
+    if (!(info is !null)) {
         types.errors.append("Extern function '" + node.name_tok.value + "' was not registered before WIR lowering");
         return;
     }
+
     let previous_errors: Int = types.errors.length();
     let function_id: WirFuncID = wir_lower_function_decl(ref types, ref source, ref program, info);
     if (function_id == NO_WIR_FUNC && types.errors.length() > previous_errors) {
@@ -102,34 +108,36 @@ func wir_class_name(source: Compiler, node: ClassDefNode) -> String {
     return source.current_package_prefix + node.name_tok.value;
 }
 
-func wir_method_info(ref source: Compiler, class_name: String, node: MethodDefNode) -> FuncInfo {
+func wir_method_info(ref source: Compiler, class_name: String, node: MethodDefNode) -> Optional(FuncInfo) {
     return source.func_table.lookup(class_name + "_" + method_base_name(ref source, node));
 }
 
 func wir_register_enum(ref types: WirTypeMap, ref source: Compiler, node: EnumDefNode) -> Void {
     let name: String = source.current_package_prefix + node.name_tok.value;
-    let info: StructInfo = source.struct_table.lookup(name);
-    if (!has_struct(info) || !info.is_enum) {
+    let info: Optional(StructInfo) = source.struct_table.lookup(name);
+    if (!(info is !null) || !info.is_enum) {
         types.errors.append("Enum '" + name + "' was not registered before WIR lowering");
         return;
     }
 
-    let record_fields: Bool = info.fields is null || info.fields.length() == 0;
+    let meta_info: StructInfo = info;
+
+    let record_fields: Bool = meta_info.fields is null || meta_info.fields.length() == 0;
     let value: Long = 0L;
-    let i: Int = 0;
-    while (node.fields is !null && i < node.fields.length()) {
+    for (let i: Int = 0; node.fields is !null && i < node.fields.length(); i++) {
         let field: EnumFieldNode = node.fields[i];
         if (has_node(field.value)) { value = eval_const_long(ref source, field.value, field.pos); }
         if (value < -2147483648L || value > 2147483647L) {
             throw_overflow_error(field.pos, "Value for '" + field.name_tok.value + "' is outside the Int range");
             return;
         }
-        types.enum_values.put(name + "." + field.name_tok.value, WirEnumValue(source_type=info.type_id, value=value));
+
+        types.enum_values.put(name + "." + field.name_tok.value, WirEnumValue(source_type=meta_info.type_id, value=value));
         if record_fields {
-            info.fields.append(FieldInfo(name=field.name_tok.value, type=info.type_id, llvm_type="i32", offset=Int(value), is_const=true));
+            meta_info.fields.append(FieldInfo(name=field.name_tok.value, type=meta_info.type_id, llvm_type="i32", offset=Int(value), is_const=true));
         }
+
         value++;
-        i++;
     }
 }
 
@@ -137,19 +145,19 @@ func wir_declare_class_methods(ref types: WirTypeMap, ref source: Compiler, ref 
     if (node.type_params is !null && node.type_params.length() != 0) {
         return;
     }
+
     let class_name: String = wir_class_name(source, node);
-    let i: Int = 0;
-    while (node.methods is !null && i < node.methods.length()) {
+
+    for (let i: Int = 0; node.methods is !null && i < node.methods.length(); i++) {
         let method_node: MethodDefNode = get_method_def_node(ref source.arena, node.methods[i]);
         if (method_node.type_params is null || method_node.type_params.length() == 0) {
-            let info: FuncInfo = wir_method_info(ref source, class_name, method_node);
-            if (!has_func(info)) {
+            let info: Optional(FuncInfo) = wir_method_info(ref source, class_name, method_node);
+            if (!(info is !null)) {
                 types.errors.append("Method '" + class_name + "." + method_base_name(ref source, method_node) + "' was not registered before WIR lowering");
             } else if (info.compiler_link_name is null || info.compiler_link_name.length() == 0) {
                 wir_lower_function_decl(ref types, ref source, ref program, info);
             }
         }
-        i++;
     }
 }
 
@@ -157,17 +165,17 @@ func wir_lower_class_methods(ref types: WirTypeMap, ref source: Compiler, ref pr
     if (node.type_params is !null && node.type_params.length() != 0) {
         return;
     }
+
     let class_name: String = wir_class_name(source, node);
-    let i: Int = 0;
-    while (node.methods is !null && i < node.methods.length()) {
+
+    for (let i: Int = 0; node.methods is !null && i < node.methods.length(); i++) {
         let method_node: MethodDefNode = get_method_def_node(ref source.arena, node.methods[i]);
         if (method_node.type_params is null || method_node.type_params.length() == 0) {
-            let info: FuncInfo = wir_method_info(ref source, class_name, method_node);
-            if (has_func(info) && (info.ann_flags & FLAG_ANN_INTRINSIC) == 0 && (info.compiler_link_name is null || info.compiler_link_name.length() == 0)) {
+            let info: Optional(FuncInfo) = wir_method_info(ref source, class_name, method_node);
+            if ((info is !null) && (info.ann_flags & FLAG_ANN_INTRINSIC) == 0 && (info.compiler_link_name is null || info.compiler_link_name.length() == 0)) {
                 wir_lower_function_body(ref types, ref source, ref program, info, method_node.body);
             }
         }
-        i++;
     }
 }
 
@@ -175,8 +183,8 @@ func wir_queue_method_body(ref source: Compiler, fallback: StructInfo, method_in
     let owner: StructInfo = fallback;
     if (method_info.arg_types is !null && method_info.arg_types.length() != 0) {
         let receiver: TypeListNode = method_info.arg_types[0];
-        let declared: StructInfo = source.struct_id_map.lookup(get_repr_type(ref source, receiver.type));
-        if (has_struct(declared) && declared.is_class) { owner = declared; }
+        let declared: Optional(StructInfo) = source.struct_id_map.lookup(get_repr_type(ref source, receiver.type));
+        if ((declared is !null) && declared.is_class) { owner = declared; }
     }
 
     queue_generic_class_method(ref source, owner, method_info.base_name);
@@ -184,22 +192,20 @@ func wir_queue_method_body(ref source: Compiler, fallback: StructInfo, method_in
 
 func wir_declare_concrete_class(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, info: StructInfo) -> Void {
     let i: Int = 0;
-    while (info.vtable is !null && i < info.vtable.length()) {
+    for (; info.vtable is !null && i < info.vtable.length(); i++) {
         let method_info: FuncInfo = info.vtable[i];
         if ((method_info.compiler_link_name is null || method_info.compiler_link_name.length() == 0) && wir_find_function(program, method_info.name) == NO_WIR_FUNC) {
             wir_queue_method_body(ref source, info, method_info);
             wir_lower_function_decl(ref types, ref source, ref program, method_info);
         }
-        i++;
     }
+
     let special_names: Vector(String) = ["$init", "$deinit"];
-    i = 0;
-    while (i < special_names.length()) {
-        let method_info: FuncInfo = source.func_table.lookup(info.name + "_" + special_names[i]);
-        if (has_func(method_info) && (method_info.compiler_link_name is null || method_info.compiler_link_name.length() == 0) && wir_find_function(program, method_info.name) == NO_WIR_FUNC) {
+    for (i = 0; i < special_names.length(); i++) {
+        let method_info: Optional(FuncInfo) = source.func_table.lookup(info.name + "_" + special_names[i]);
+        if ((method_info is !null) && (method_info.compiler_link_name is null || method_info.compiler_link_name.length() == 0) && wir_find_function(program, method_info.name) == NO_WIR_FUNC) {
             wir_lower_function_decl(ref types, ref source, ref program, method_info);
         }
-        i++;
     }
 }
 
@@ -239,7 +245,9 @@ func wir_emit_class_vtable(ref types: WirTypeMap, ref source: Compiler, ref prog
     if (node.type_params is !null && node.type_params.length() != 0) {
         return;
     }
-    wir_emit_class_vtable_info(ref types, ref source, ref program, source.struct_table.lookup(wir_class_name(source, node)));
+
+    let info = source.struct_table.lookup(wir_class_name(source, node));
+    if (info is !null) { wir_emit_class_vtable_info(ref types, ref source, ref program, info); }
 }
 
 func wir_emit_interface_tables_info(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, info: StructInfo) -> Void {
@@ -248,32 +256,33 @@ func wir_emit_interface_tables_info(ref types: WirTypeMap, ref source: Compiler,
     let raw_pointer: WirTypeID = wir_opaque_pointer(ref types, ref program);
     for (let interface_index: Int = 0; info.interfaces is !null && interface_index < info.interfaces.length(); interface_index++) {
         let interface_type: TypeListNode = info.interfaces[interface_index];
-        let interface_info: StructInfo = source.struct_id_map.lookup(interface_type.type);
-        if (!has_struct(interface_info) || !interface_info.is_interface) {
+        let interface_info: Optional(StructInfo) = source.struct_id_map.lookup(interface_type.type);
+        if (!(interface_info is !null) || !interface_info.is_interface) {
             types.errors.append("Class '" + info.name + "' contains an invalid interface entry");
             return;
         }
 
-        let name: String = wir_interface_table_name(info, interface_info);
+        let meta_interface_info: StructInfo = interface_info;
+        let name: String = wir_interface_table_name(info, meta_interface_info);
         if (wir_find_global(program, name) == NO_WIR_GLOBAL) {
             let entries: Vector(WirValueID) = [];
-            for (let method_index: Int = 0; interface_info.vtable is !null && method_index < interface_info.vtable.length(); method_index++) {
-                let required: MethodDefNode = interface_info.vtable[method_index];
-                let implementation: FuncInfo = find_interface_implementation(ref source, info, interface_info, required);
-                if (has_func(implementation)) {
+            for (let method_index: Int = 0; meta_interface_info.vtable is !null && method_index < meta_interface_info.vtable.length(); method_index++) {
+                let required: MethodDefNode = meta_interface_info.vtable[method_index];
+                let implementation: Optional(FuncInfo) = find_interface_implementation(ref source, info, meta_interface_info, required);
+                if ((implementation is !null)) {
                     wir_queue_method_body(ref source, info, implementation);
                 }
 
                 let function_id: WirFuncID = NO_WIR_FUNC;
 
-                if (has_func(implementation)) {
+                if ((implementation is !null)) {
                     function_id = wir_find_function(program, implementation.name);
                 }
-                if (function_id == NO_WIR_FUNC && has_func(implementation)) {
+                if (function_id == NO_WIR_FUNC && (implementation is !null)) {
                     function_id = wir_lower_function_decl(ref types, ref source, ref program, implementation);
                 }
                 if (function_id == NO_WIR_FUNC) {
-                    types.errors.append("Interface method '" + interface_info.name + "." + required.name_tok.value + "' has no WIR implementation");
+                    types.errors.append("Interface method '" + meta_interface_info.name + "." + required.name_tok.value + "' has no WIR implementation");
                     return;
                 }
 
@@ -290,19 +299,26 @@ func wir_emit_interface_tables(ref types: WirTypeMap, ref source: Compiler, ref 
     if (node.type_params is !null && node.type_params.length() != 0) {
         return;
     }
-    wir_emit_interface_tables_info(ref types, ref source, ref program, source.struct_table.lookup(wir_class_name(source, node)));
+
+    let info = source.struct_table.lookup(wir_class_name(source, node));
+    if (info is !null) { wir_emit_interface_tables_info(ref types, ref source, ref program, info); }
 }
 
 func wir_declare_generic_classes(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule) -> Void {
     for (let i: Int = 0; source.generic_class_worklist is !null && i < source.generic_class_worklist.length(); i++) {
         let instance: GenericClassInstance = source.generic_class_worklist[i];
-        let info: StructInfo = source.struct_id_map.lookup(instance.type_id);
+        let info: Optional(StructInfo) = source.struct_id_map.lookup(instance.type_id);
+        if (info is null) {
+            types.errors.append("Missing generic class metadata");
+            return;
+        }
+
+        let record: StructInfo = info;
         let previous_bindings: Dict(String, SymbolInfo) = source.generic_bindings;
         let previous: GenericTemplate = use_generic_context(ref source, instance.template, instance.bindings);
-
-        wir_declare_concrete_class(ref types, ref source, ref program, info);
-        wir_emit_class_vtable_info(ref types, ref source, ref program, info);
-        wir_emit_interface_tables_info(ref types, ref source, ref program, info);
+        wir_declare_concrete_class(ref types, ref source, ref program, record);
+        wir_emit_class_vtable_info(ref types, ref source, ref program, record);
+        wir_emit_interface_tables_info(ref types, ref source, ref program, record);
         restore_generic_context(ref source, previous, previous_bindings);
     }
 }
@@ -310,76 +326,85 @@ func wir_declare_generic_classes(ref types: WirTypeMap, ref source: Compiler, re
 func wir_refresh_generic_vtables(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule) -> Void {
     for (let i: Int = 0; source.generic_class_worklist is !null && i < source.generic_class_worklist.length(); i++) {
         let instance: GenericClassInstance = source.generic_class_worklist[i];
-        let info: StructInfo = source.struct_id_map.lookup(instance.type_id);
+        let info: Optional(StructInfo) = source.struct_id_map.lookup(instance.type_id);
+        if (info is null) {
+            types.errors.append("Missing generic class metadata");
+            return;
+        }
+
+        let record: StructInfo = info;
         let previous_bindings: Dict(String, SymbolInfo) = source.generic_bindings;
         let previous: GenericTemplate = use_generic_context(ref source, instance.template, instance.bindings);
-
-        wir_emit_class_vtable_info(ref types, ref source, ref program, info);
-        wir_emit_interface_tables_info(ref types, ref source, ref program, info);
+        wir_emit_class_vtable_info(ref types, ref source, ref program, record);
+        wir_emit_interface_tables_info(ref types, ref source, ref program, record);
         restore_generic_context(ref source, previous, previous_bindings);
     }
 }
 
 func wir_lower_generic_methods(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule) -> Void {
-    let i: Int = 0;
-    while (GLOBAL_ERROR_COUNT == 0 && source.generic_method_worklist is !null && i < source.generic_method_worklist.length()) {
+    for (let i: Int = 0; GLOBAL_ERROR_COUNT == 0 && source.generic_method_worklist is !null && i < source.generic_method_worklist.length(); i++) {
         let instance: GenericMethodInstance = source.generic_method_worklist[i];
         let method_node: MethodDefNode = get_method_def_node(ref source.arena, instance.template.node);
         let previous_bindings: Dict(String, SymbolInfo) = source.generic_bindings;
         let previous: GenericTemplate = use_generic_context(ref source, instance.template, instance.bindings);
         let previous_key: String = source.generic_method_key;
         let previous_depth: Int = source.generic_depth;
+
         source.generic_method_key = instance.func_key;
         source.generic_depth = instance.depth;
-        let method_info: FuncInfo = source.func_table.lookup(instance.func_key);
-        if (has_func(method_info) && (method_info.ann_flags & FLAG_ANN_INTRINSIC) == 0 && (method_info.compiler_link_name is null || method_info.compiler_link_name.length() == 0)) {
+        let method_info: Optional(FuncInfo) = source.func_table.lookup(instance.func_key);
+        if ((method_info is !null) && (method_info.ann_flags & FLAG_ANN_INTRINSIC) == 0 && (method_info.compiler_link_name is null || method_info.compiler_link_name.length() == 0)) {
             let function_id: WirFuncID = wir_find_function(program, method_info.name);
             let has_body: Bool = false;
             if (function_id != NO_WIR_FUNC) {
                 let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
                 has_body = function.blocks.length() != 0;
             }
+
             if (!has_body) {
                 wir_lower_function_body(ref types, ref source, ref program, method_info, method_node.body);
             }
         }
+
         source.generic_depth = previous_depth;
         source.generic_method_key = previous_key;
         restore_generic_context(ref source, previous, previous_bindings);
-        i++;
     }
 }
 
 func wir_lower_generic_functions(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule) -> Void {
-    let i: Int = 0;
-    while (GLOBAL_ERROR_COUNT == 0 && source.generic_worklist is !null && i < source.generic_worklist.length()) {
+    for (let i: Int = 0; GLOBAL_ERROR_COUNT == 0 && source.generic_worklist is !null && i < source.generic_worklist.length(); i++) {
         let instance: GenericFuncInstance = source.generic_worklist[i];
         let function_node: FunctionDefNode = get_func_def_node(ref source.arena, instance.template.node);
         let previous_bindings: Dict(String, SymbolInfo) = source.generic_bindings;
         let previous: GenericTemplate = use_generic_context(ref source, instance.template, instance.bindings);
         let previous_key: String = source.generic_func_key;
         let previous_depth: Int = source.generic_depth;
+
         source.generic_func_key = instance.func_key;
         source.generic_depth = instance.depth;
-        let info: FuncInfo = source.func_table.lookup(instance.func_key);
-        if (has_func(info)) {
+        let info: Optional(FuncInfo) = source.func_table.lookup(instance.func_key);
+        if ((info is !null)) {
             let function_id: WirFuncID = wir_find_function(program, info.name);
             if (function_id == NO_WIR_FUNC) {
                 function_id = wir_lower_function_decl(ref types, ref source, ref program, info);
             }
+
             let has_body: Bool = false;
+
             if (function_id != NO_WIR_FUNC) {
                 let function: WirFunction = program.arena.functions[wir_id_index(UInt32(function_id))];
                 has_body = function.blocks.length() != 0;
             }
+
             if (!has_body) {
                 wir_lower_function_body(ref types, ref source, ref program, info, function_node.body);
             }
         }
+
         source.generic_depth = previous_depth;
         source.generic_func_key = previous_key;
         restore_generic_context(ref source, previous, previous_bindings);
-        i++;
     }
 }
 
@@ -415,8 +440,7 @@ func wir_lower_generic_instances(ref types: WirTypeMap, ref source: Compiler, re
 }
 
 func wir_declare_root_items(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, root: BlockNode) -> Void {
-    let i: Int = 0;
-    while (i < root.stmts.length()) {
+    for (let i: Int = 0; i < root.stmts.length(); i++) {
         let node: NodeID = root.stmts[i];
         let kind: Int = node_tag(node);
         if (kind == NODE_ENUM_DEF) {
@@ -424,8 +448,8 @@ func wir_declare_root_items(ref types: WirTypeMap, ref source: Compiler, ref pro
         } else if (kind == NODE_FUNC_DEF) {
             let definition: FunctionDefNode = get_func_def_node(ref source.arena, node);
             if (definition.type_params is null || definition.type_params.length() == 0) {
-                let info: FuncInfo = wir_definition_info(ref source, definition);
-                if (!has_func(info)) {
+                let info: Optional(FuncInfo) = wir_definition_info(ref source, definition);
+                if (!(info is !null)) {
                     types.errors.append("Function '" + definition.name_tok.value + "' was not registered before WIR lowering");
                 } else {
                     wir_lower_function_decl(ref types, ref source, ref program, info);
@@ -446,13 +470,11 @@ func wir_declare_root_items(ref types: WirTypeMap, ref source: Compiler, ref pro
             wir_emit_class_vtable(ref types, ref source, ref program, class_node);
             wir_emit_interface_tables(ref types, ref source, ref program, class_node);
         }
-        i++;
     }
 }
 
 func wir_lower_root_items(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, root: BlockNode) -> Void {
-    let i: Int = 0;
-    while (i < root.stmts.length()) {
+    for (let i: Int = 0; i < root.stmts.length(); i++) {
         let node: NodeID = root.stmts[i];
         let kind: Int = node_tag(node);
         if (kind == NODE_VAR_DECL) {
@@ -460,15 +482,14 @@ func wir_lower_root_items(ref types: WirTypeMap, ref source: Compiler, ref progr
         } else if (kind == NODE_FUNC_DEF) {
             let definition: FunctionDefNode = get_func_def_node(ref source.arena, node);
             if (definition.type_params is null || definition.type_params.length() == 0) {
-                let info: FuncInfo = wir_definition_info(ref source, definition);
-                if (has_func(info) && (info.ann_flags & FLAG_ANN_INTRINSIC) == 0) {
+                let info: Optional(FuncInfo) = wir_definition_info(ref source, definition);
+                if ((info is !null) && (info.ann_flags & FLAG_ANN_INTRINSIC) == 0) {
                     wir_lower_function_body(ref types, ref source, ref program, info, definition.body);
                 }
             }
         } else if (kind == NODE_CLASS_DEF) {
             wir_lower_class_methods(ref types, ref source, ref program, get_class_def_node(ref source.arena, node));
         }
-        i++;
     }
 }
 
@@ -488,8 +509,10 @@ func wir_emit_required_runtime(ref types: WirTypeMap, ref source: Compiler, ref 
     if (!wir_module_uses_opcode(ref program, WirOpcode.Retain) && !wir_module_uses_opcode(ref program, WirOpcode.Release)) {
         return;
     }
-    let deallocator: FuncInfo = wir_compiler_link_function(ref source, "memory_free");
-    if (!has_func(deallocator)) { return; }
+
+    let deallocator: Optional(FuncInfo) = wir_compiler_link_function(ref source, "memory_free");
+    if (!(deallocator is !null)) { return; }
+
     let deallocator_id: WirFuncID = wir_find_function(program, deallocator.name);
     if (deallocator_id == NO_WIR_FUNC) {
         deallocator_id = wir_lower_function_decl(ref types, ref source, ref program, deallocator);
@@ -498,6 +521,7 @@ func wir_emit_required_runtime(ref types: WirTypeMap, ref source: Compiler, ref 
         types.errors.append("ARC could not lower the memory_free compiler link");
         return;
     }
+
     wir_emit_ownership_runtime(ref program, deallocator_id, TYPE_STRING);
 }
 

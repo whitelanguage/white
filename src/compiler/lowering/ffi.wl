@@ -54,6 +54,7 @@ func compile_extern_func(ref c: Compiler, node: ExternFuncNode) -> CompileResult
         throw_extern_error(node.pos, "Extern functions cannot use Auto as a return type.");
         return void_result();
     }
+
     if (node.is_varargs && abi_name != "C") {
         throw_extern_error(node.pos, "Variadic extern functions require the C ABI.");
         return void_result();
@@ -65,8 +66,10 @@ func compile_extern_func(ref c: Compiler, node: ExternFuncNode) -> CompileResult
     if (!check_duplicate_params(params, "extern function '" + func_name + "'", node.pos)) {
         return void_result();
     }
+
     let p_len: Int = 0;
     if (params is !null) { p_len = params.length(); }
+
     let p_idx: Int = 0;
     let params_str: String = "";
 
@@ -76,6 +79,7 @@ func compile_extern_func(ref c: Compiler, node: ExternFuncNode) -> CompileResult
             throw_extern_error(p.pos, "Extern functions cannot use reference parameters; declare a pointer parameter instead.");
             return void_result();
         }
+
         let p_id: Int = resolve_type(ref c, p.type_tok);
         if (p_id == TYPE_AUTO) {
             throw_type_error(p.pos, "Extern functions cannot use Auto parameters.");
@@ -97,8 +101,8 @@ func compile_extern_func(ref c: Compiler, node: ExternFuncNode) -> CompileResult
     let full_func_name: String = func_name;
     if (c.current_package_prefix.length() > 0) { full_func_name = c.current_package_prefix + func_name; }
 
-    let existing_func: FuncInfo = c.func_table.lookup(full_func_name);
-    if (has_func(existing_func)) {
+    let existing_func: Optional(FuncInfo) = c.func_table.lookup(full_func_name);
+    if ((existing_func is !null)) {
         throw_name_error(node.pos, "Function '" + full_func_name + "' is already defined.");
         return void_result();
     }
@@ -111,8 +115,9 @@ func compile_extern_func(ref c: Compiler, node: ExternFuncNode) -> CompileResult
         throw_extern_error(node.pos, "Extern declaration for compiler-provided symbol '" + func_name + "' has an incompatible signature.");
         return void_result();
     }
-    let existing_decl: StringConstant = c.declared_externs.lookup(func_name);
-    if (!has_string_constant(existing_decl)) {
+
+    let existing_decl: Optional(StringConstant) = c.declared_externs.lookup(func_name);
+    if (!(existing_decl is !null)) {
         if (backend_signature.length() == 0) {
             c.output_file.write("declare " + callconv + ret_llvm + " @" + func_name + "(" + params_str + ")\n");
         }
@@ -124,6 +129,7 @@ func compile_extern_func(ref c: Compiler, node: ExternFuncNode) -> CompileResult
 
     c.func_table.put(full_func_name, FuncInfo(name=func_name, base_name=func_name, ret_type=ret_type_id, arg_types=arg_types, arg_names=arg_names, is_varargs=node.is_varargs, abi_name=abi_name, mutates_self=false));
     register_extern_library(ref c, node.link_name, node.pos);
+
     return void_result();
 }
 func compile_extern_block(ref c: Compiler, node: ExternBlockNode) -> CompileResult {

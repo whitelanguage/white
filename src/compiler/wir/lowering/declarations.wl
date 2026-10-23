@@ -48,67 +48,82 @@ func wir_lower_function_decl(ref types: WirTypeMap, ref source: Compiler, ref pr
         types.errors.append("Cannot lower an empty function declaration");
         return NO_WIR_FUNC;
     }
+
     if ((info.ann_flags & FLAG_ANN_INTRINSIC) != 0) { return NO_WIR_FUNC; }
 
     if (info.ret_type <= 0) {
         types.errors.append("Function '" + info.name + "' has no resolved return type during WIR lowering");
         return NO_WIR_FUNC;
     }
+
     let result: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, info.ret_type);
     if (result == NO_WIR_TYPE) { return NO_WIR_FUNC; }
+
     let parameters: Vector(WirParam) = [];
+
     let i: Int = 0;
-    while (info.arg_types is !null && i < info.arg_types.length()) {
+    for (; info.arg_types is !null && i < info.arg_types.length(); i++) {
         let parameter: TypeListNode = info.arg_types[i];
         if (parameter.type <= 0) {
             types.errors.append("Parameter " + i + " of function '" + info.name + "' has no resolved type during WIR lowering");
             return NO_WIR_FUNC;
         }
+
         let type_id: WirTypeID = wir_lower_parameter_type(ref types, ref source, ref program, parameter);
         if (type_id == NO_WIR_TYPE) { return NO_WIR_FUNC; }
+
         let name: String = "arg" + i;
         if (info.arg_names is !null && i < info.arg_names.length() && info.arg_names[i].length() != 0) {
             name = info.arg_names[i];
         }
         parameters.append(wir_param(name, type_id));
-        i++;
     }
 
     let abi: WirABI = wir_function_abi(ref types, info);
     let linkage: WirLinkage = wir_function_linkage(info, abi);
     if (linkage == WirLinkage.External && abi == WirABI.White) { return NO_WIR_FUNC; }
+
     let parameter_types: Vector(WirTypeID) = [];
-    i = 0;
-    while (i < parameters.length()) {
+
+    for (i = 0; i < parameters.length(); i++) {
         parameter_types.append(parameters[i].type_id);
-        i++;
     }
+
     let signature: WirTypeID = wir_function_type(ref program, parameter_types, result, info.is_varargs, abi);
-    let existing_id: WirFuncID = program.arena.function_names.lookup(info.name);
-    if (existing_id != NO_WIR_FUNC && linkage == WirLinkage.External) {
+    let existing_id: Optional(WirFuncID) = program.arena.function_names.lookup(info.name);
+    if (existing_id is !null && linkage == WirLinkage.External) {
         let existing: WirFunction = program.arena.functions[wir_id_index(UInt32(existing_id))];
         if (existing.linkage == WirLinkage.External && existing.type_id == signature && existing.abi == abi) { return existing_id; }
+
         types.errors.append("Conflicting extern declaration for symbol '" + info.name + "'.");
+
         return NO_WIR_FUNC;
     }
+
     let function_id: WirFuncID = wir_add_function(ref program, info.name, parameters, result, info.is_varargs, linkage, abi);
     if (source.is_shared && (info.ann_flags & FLAG_ANN_EXPORT) != 0) {
         program.arena.functions[wir_id_index(UInt32(function_id))].export_symbol = true;
     }
+
     return function_id;
 }
 
 func wir_find_function(program: WirModule, name: String) -> WirFuncID {
-    return program.arena.function_names.lookup(name);
+    let found = program.arena.function_names.lookup(name);
+    if (found is !null) { return found; }
+
+    return NO_WIR_FUNC;
 }
 
-func wir_compiler_link_function(ref source: Compiler, name: String) -> FuncInfo {
+func wir_compiler_link_function(ref source: Compiler, name: String) -> Optional(FuncInfo) {
     if (source.compiler_link is null) {
-        return FuncInfo();
+        return null;
     }
-    let key: String = source.compiler_link.lookup(name);
+
+    let key: Optional(String) = source.compiler_link.lookup(name);
     if (key is null || key.length() == 0) {
-        return FuncInfo();
+        return null;
     }
+
     return source.func_table.lookup(key);
 }

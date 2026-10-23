@@ -83,12 +83,14 @@ func bind_local_init(ref scope: LocalInitScope, node: VarDeclareNode) -> Void {
 func lookup_local_init(ref scope: LocalInitScope, name: String) -> String {
     let ptr current: LocalInitScope = ref scope;
     while (current is !nullptr) {
-        let info: SymbolInfo = current.table.lookup(name);
-        if (has_symbol(info)) {
+        let info: Optional(SymbolInfo) = current.table.lookup(name);
+        if ((info is !null)) {
             return info.reg;
         }
+
         current = current.parent;
     }
+
     return "";
 }
 
@@ -396,18 +398,20 @@ func init_is_self(ref c: Compiler, node: NodeID) -> Bool {
     return access.name_tok.value == "self";
 }
 
-func class_requires_initialization(ref c: Compiler, info: StructInfo) -> Bool {
-    if (!has_struct(info) || !info.is_class || !has_node(info.init_body)) { return false; }
+func class_requires_initialization(ref c: Compiler, info: Optional(StructInfo)) -> Bool {
+    if (info is null || !info.is_class || !has_node(info.init_body)) { return false; }
 
-    let class_node: ClassDefNode = get_class_def_node(ref c.arena, info.init_body);
+    let record: StructInfo = info;
+
+    let class_node: ClassDefNode = get_class_def_node(ref c.arena, record.init_body);
     let fields: Vector(NodeID) = class_node.fields;
     for (let i: Int = 0; fields is !null && i < fields.length(); i++) {
         let field: VarDeclareNode = get_var_decl_node(ref c.arena, fields[i]);
         if (!has_node(field.value)) { return true; }
     }
 
-    if (info.parent_id != 0) {
-        let parent: StructInfo = c.struct_id_map.lookup(info.parent_id);
+    if (record.parent_id != 0) {
+        let parent: Optional(StructInfo) = c.struct_id_map.lookup(record.parent_id);
         return class_requires_initialization(ref c, parent);
     }
 
@@ -846,14 +850,14 @@ func check_init_node(ref c: Compiler, class_name: String, node: NodeID, required
     return InitFlow(initialized, false);
 }
 
-func check_class_initialization(ref c: Compiler, class_name: String, node: ClassDefNode, parent: StructInfo) -> Void {
+func check_class_initialization(ref c: Compiler, class_name: String, node: ClassDefNode, parent: Optional(StructInfo)) -> Void {
     let required: Vector(String) = [];
     let known_fields: Vector(String) = [];
     let initialized: Vector(String) = [];
 
     let fields: Vector(NodeID) = node.fields;
     let i: Int = 0;
-    while (fields is !null && i < fields.length()) {
+    for (; fields is !null && i < fields.length(); i++) {
         let field: VarDeclareNode = get_var_decl_node(ref c.arena, fields[i]);
         let name: String = field.name_tok.value;
         known_fields.append(name);
@@ -862,7 +866,6 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
         } else {
             initialized.append(name);
         }
-        i += 1;
     }
 
     let parent_requires_init: Bool =
@@ -882,8 +885,8 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
     if (!parent_requires_init) {
         default_state.append("$super");
     }
-    i = 0;
-    while (fields is !null && i < fields.length()) {
+
+    for (i = 0; fields is !null && i < fields.length(); i++) {
         let field: VarDeclareNode = get_var_decl_node(ref c.arena, fields[i]);
         if (has_node(field.value)) {
             check_init_node(
@@ -896,7 +899,6 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
             );
             init_add(default_state, field.name_tok.value);
         }
-        i += 1;
     }
 
     if (required.length() == 0) {
@@ -905,14 +907,12 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
 
     let initializer_id: NodeID = NO_NODE;
     let methods: Vector(NodeID) = node.methods;
-    i = 0;
-    while (methods is !null && i < methods.length()) {
+    for (i = 0; methods is !null && i < methods.length(); i++) {
         let method_node: MethodDefNode = get_method_def_node(ref c.arena, methods[i]);
         if (method_node.name_tok.value == "$init") {
             initializer_id = methods[i];
             break;
         }
-        i += 1;
     }
 
     if (!has_node(initializer_id)) {
@@ -930,6 +930,7 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
                 class_name + "' does not define init."
             );
         }
+
         return;
     }
 
@@ -959,8 +960,13 @@ func emit_class_field_initializers(ref c: Compiler, class_info: StructInfo, obje
     }
 
     if (class_info.parent_id != 0) {
-        let parent: StructInfo =
+        let parent: Optional(StructInfo) =
             c.struct_id_map.lookup(class_info.parent_id);
+        if (parent is null) {
+            throw_internal_compiler_error(no_position(), "Missing parent class metadata.");
+            return;
+        }
+
         emit_class_field_initializers(
             ref c,
             parent,
@@ -969,9 +975,9 @@ func emit_class_field_initializers(ref c: Compiler, class_info: StructInfo, obje
         );
     }
 
-    let initializer: FuncInfo =
+    let initializer: Optional(FuncInfo) =
         c.func_table.lookup(class_info.name + "_$field_init");
-    if (!has_func(initializer)) {
+    if (initializer is null) {
         return;
     }
 
