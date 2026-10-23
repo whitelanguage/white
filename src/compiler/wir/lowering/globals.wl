@@ -27,18 +27,20 @@ func wir_record_numeric_constant(ref source: Compiler, node: VarDeclareNode, sou
     if (!node.is_const || !has_node(node.value)) {
         return;
     }
+
     let value_node: NodeID = node.value;
     if (node_tag(value_node) == NODE_CALL) {
         let call: CallNode = get_call_node(ref source.arena, value_node);
         let target: Int = wir_static_cast_target(ref source, call.callee);
         if (target != 0 && call.args is !null && call.args.length() == 1) {
             let argument: ArgNode = call.args[0];
-            if ((argument.name is null || argument.name.length() == 0) && !argument.is_spread &&
+            if ((argument.name.length() == 0) && !argument.is_spread &&
                 get_repr_type(ref source, target) == get_repr_type(ref source, source_type)) {
                 value_node = argument.val;
             }
         }
     }
+
     let repr: Int = get_repr_type(ref source, source_type);
     if (repr == TYPE_FLOAT || repr == TYPE_FLOAT32) {
         let value: Float = eval_const_float(ref source, value_node, node.pos);
@@ -46,14 +48,18 @@ func wir_record_numeric_constant(ref source: Compiler, node: VarDeclareNode, sou
         if (source.constant_nums is !null) {
             source.constant_nums.put(name, value);
         }
+
         return;
     }
+
     if (get_type_bitwidth(repr) == 128 && is_integer_type(repr)) {
         if (source.constant_wide_integers is !null) {
             source.constant_wide_integers.put(name, eval_const_wide(ref source, value_node, node.pos, is_unsigned_integer(repr)));
         }
+
         return;
     }
+
     if (is_integer_type(repr) || repr == TYPE_CHAR || repr == TYPE_BOOL) {
         let value: Long = 0L;
         if (repr == TYPE_BOOL) { value = Long(eval_const_bool(ref source, value_node, node.pos)); }
@@ -61,6 +67,7 @@ func wir_record_numeric_constant(ref source: Compiler, node: VarDeclareNode, sou
             value = Long(string_to_int(get_char_node(ref source.arena, value_node).tok.value, node.pos));
         }
         else { value = eval_const_long(ref source, value_node, node.pos); }
+
         if (source.constant_integers is !null) {
             source.constant_integers.put(name, value);
         }

@@ -834,6 +834,7 @@ func atom(ref p: Parser) -> NodeID {
     if (tok.type == TOK_INT) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_int_node(ref p.arena, IntNode(type=NODE_INT, tok=tok, pos=pos));
     }
 
@@ -841,6 +842,7 @@ func atom(ref p: Parser) -> NodeID {
     if (tok.type == TOK_FLOAT) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_float_node(ref p.arena, FloatNode(type=NODE_FLOAT, tok=tok, pos=pos));
     }
 
@@ -848,11 +850,14 @@ func atom(ref p: Parser) -> NodeID {
     if (tok.type == TOK_TRUE) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_bool_node(ref p.arena, BooleanNode(type=NODE_BOOL, tok=tok, value=1, pos=pos));
     }
+
     if (tok.type == TOK_FALSE) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_bool_node(ref p.arena, BooleanNode(type=NODE_BOOL, tok=tok, value=0, pos=pos));
     }
 
@@ -860,6 +865,7 @@ func atom(ref p: Parser) -> NodeID {
     if (tok.type == TOK_CHAR_LIT) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_char_node(ref p.arena, CharNode(type=NODE_CHAR, tok=tok, pos=pos));
     }
 
@@ -867,6 +873,7 @@ func atom(ref p: Parser) -> NodeID {
     if (tok.type == TOK_STR_LIT) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_string_node(ref p.arena, StringNode(type=NODE_STRING, tok=tok, pos=pos));
     }
 
@@ -874,12 +881,14 @@ func atom(ref p: Parser) -> NodeID {
     if (tok.type == TOK_NULLPTR) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_nullptr_node(ref p.arena, NullPtrNode(type=NODE_NULLPTR, pos=pos));
     }
 
     if (tok.type == TOK_NULL) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_null_node(ref p.arena, NullNode(type=NODE_NULL, pos=pos));
     }
 
@@ -928,6 +937,7 @@ func atom(ref p: Parser) -> NodeID {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         let this_tok: Token = Token(type=TOK_IDENTIFIER, value="this", line=tok.line, col=tok.col);
+
         return add_var_access_node(ref p.arena, VarAccessNode(type=NODE_VAR_ACCESS, name_tok=this_tok, pos=pos));
     }
 
@@ -935,12 +945,14 @@ func atom(ref p: Parser) -> NodeID {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         let self_tok: Token = Token(type=TOK_IDENTIFIER, value="self", line=tok.line, col=tok.col);
+
         return add_var_access_node(ref p.arena, VarAccessNode(type=NODE_VAR_ACCESS, name_tok=self_tok, pos=pos));
     }
 
     if (tok.type == TOK_SUPER) {
         parser_advance(ref p);
         let pos: Position = Position(idx=0, ln=tok.line, col=tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
+
         return add_super_node(ref p.arena, SuperNode(type=NODE_SUPER, pos=pos));
     }
 
@@ -953,6 +965,7 @@ func atom(ref p: Parser) -> NodeID {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "Expected ')'. ");
         }
+
         parser_advance(ref p);
         return node;
     }
@@ -971,6 +984,7 @@ func atom(ref p: Parser) -> NodeID {
                     let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
                     throw_invalid_syntax(err_pos, "Expected ':' after dictionary key.");
                 }
+
                 parser_advance(ref p); // skip ':'
 
                 let val_node: NodeID = expression(ref p);
@@ -992,6 +1006,7 @@ func atom(ref p: Parser) -> NodeID {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "Expected '}' to close dictionary literal.");
         }
+
         parser_advance(ref p); // skip '}'
 
         return add_map_lit_node(ref p.arena, MapLitNode(type=NODE_MAP_LIT, pairs=pairs, pos=pos));
@@ -1007,7 +1022,7 @@ func atom(ref p: Parser) -> NodeID {
         if (p.current_tok.type != TOK_RBRACKET) {
             while (true) {
                 let val: NodeID = expression(ref p);
-                elements.append(ArgNode(val=val, name=null));
+                elements.append(ArgNode(val=val, name=""));
                 count += 1;
 
                 if (p.current_tok.type == TOK_COMMA) {
@@ -1022,6 +1037,7 @@ func atom(ref p: Parser) -> NodeID {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "Expected ']' after vector elements.");
         }
+
         parser_advance(ref p); // skip ]
 
         return add_vector_lit_node(ref p.arena, VectorLitNode(type=NODE_VECTOR_LIT, elements=elements, count=count, pos=pos));
@@ -1032,17 +1048,19 @@ func atom(ref p: Parser) -> NodeID {
     if (p.current_tok.type != TOK_EOF) {
         parser_advance(ref p);
     }
+
     let zero_tok: Token = Token(type=TOK_INT, value="0", line=tok.line, col=tok.col);
+
     return add_int_node(ref p.arena, IntNode(type=NODE_INT, tok=zero_tok, pos=err_pos));
 }
 
 func parse_args(ref p: Parser) -> Vector(ArgNode) {
-    if (p.current_tok.type == TOK_RPAREN) { return null; }
+    if (p.current_tok.type == TOK_RPAREN) { return []; }
 
     let args: Vector(ArgNode) = [];
 
     while (p.current_tok.type != TOK_RPAREN && p.current_tok.type != TOK_EOF) {
-        let arg_name: String = null;
+        let arg_name: String = "";
         if (is_name_token(p.current_tok.type) && peek_type(ref p) == TOK_ASSIGN) {
             arg_name = p.current_tok.value;
             parser_advance(ref p);
@@ -1052,18 +1070,21 @@ func parse_args(ref p: Parser) -> Vector(ArgNode) {
         let val: NodeID = expression(ref p);
         let is_spread: Bool = false;
         if (p.current_tok.type == TOK_ELLIPSIS) {
-            if (arg_name is !null) {
+            if (arg_name.length() != 0) {
                 let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
                 throw_invalid_syntax(err_pos, "A spread argument cannot be named.");
             }
+
             is_spread = true;
             parser_advance(ref p);
         }
+
         args.append(ArgNode(val=val, name=arg_name, is_spread=is_spread));
 
         if (p.current_tok.type == TOK_COMMA) { parser_advance(ref p); }
         else { break; }
     }
+
     return args;
 }
 
@@ -1101,6 +1122,7 @@ func postfix_expr(ref p: Parser) -> NodeID {
                 target_call.preserve_fallible = true;
                 p.arena.call_nodes[node_slot(node)] = target_call;
             }
+
             node = add_try_unwrap_node(ref p.arena, TryUnwrapNode(type=NODE_TRY_UNWRAP, expr=node, pos=pos));
         }
 
@@ -1114,11 +1136,12 @@ func postfix_expr(ref p: Parser) -> NodeID {
                 let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
                 throw_invalid_syntax(err_pos, "Expected ')' after arguments. ");
             }
+
             parser_advance(ref p); // skip ')'
 
             let pos: Position = Position(idx=0, ln=paren_tok.line, col=paren_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
 
-            let type_args: Vector(NodeID) = null;
+            let type_args: Vector(NodeID) = [];
             let call_base: Int = node_tag(node);
             if (call_base == NODE_GENERIC_TYPE) {
                 let generic: GenericTypeNode = get_generic_type_node(ref p.arena, node);
@@ -1134,6 +1157,7 @@ func postfix_expr(ref p: Parser) -> NodeID {
                 let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
                 throw_invalid_syntax(err_pos, "Expected field name after '.'.");
             }
+
             let field_name: String = p.current_tok.value;
             let pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             parser_advance(ref p);
@@ -1186,6 +1210,7 @@ func postfix_expr(ref p: Parser) -> NodeID {
             }
         }
     }
+
     return node;
 }
 
@@ -1776,7 +1801,8 @@ func is_default_param(arena: AstArena, node: NodeID) -> Bool {
 }
 
 func parse_params(ref p: Parser, callable: Bool) -> Vector(ParamNode) {
-    if (p.current_tok.type == TOK_RPAREN) { return null; }
+    if (p.current_tok.type == TOK_RPAREN) { return []; }
+
     let params: Vector(ParamNode) = [];
 
     let saw_variadic: Bool = false;
@@ -1788,9 +1814,11 @@ func parse_params(ref p: Parser, callable: Bool) -> Vector(ParamNode) {
                 let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
                 throw_invalid_syntax(err_pos, "Reference fields are not supported; use an explicit pointer field when aliasing is required.");
             }
+
             pass_mode = PARAM_REF;
             parser_advance(ref p);
         }
+
         let tid: TypedIdent = parse_typed_name(ref p, false);
         let pos: Position = Position(idx=0, ln=tid.name_tok.line, col=tid.name_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         let is_variadic: Bool = false;
@@ -1800,11 +1828,13 @@ func parse_params(ref p: Parser, callable: Bool) -> Vector(ParamNode) {
             } else if (saw_variadic) {
                 throw_invalid_syntax(pos, "A parameter list can contain only one variadic parameter.");
             }
+
             is_variadic = true;
             saw_variadic = true;
             if (pass_mode == PARAM_REF) {
                 throw_invalid_syntax(pos, "A variadic parameter cannot be passed by reference.");
             }
+
             parser_advance(ref p);
         }
 
@@ -1831,8 +1861,10 @@ func parse_params(ref p: Parser, callable: Bool) -> Vector(ParamNode) {
         if (p.current_tok.type != TOK_COMMA) {
             break;
         }
+
         parser_advance(ref p);
     }
+
     return params;
 }
 
@@ -1844,16 +1876,18 @@ func func_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "expected a function name after 'func'");
     }
+
     let name_tok: Token = p.current_tok;
     parser_advance(ref p);
 
-    let type_params: Vector(GenericParamNode) = null;
+    let type_params: Vector(GenericParamNode) = [];
     if (p.current_tok.type == TOK_LT) { type_params = parse_type_params(ref p); }
 
     if (p.current_tok.type != TOK_LPAREN) {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected '(' after function name.");
     }
+
     parser_advance(ref p); // skip '('
 
     let params: Vector(ParamNode) = parse_params(ref p, true);
@@ -1862,6 +1896,7 @@ func func_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected ')' after parameters.");
     }
+
     parser_advance(ref p); // skip ')'
 
     // -> RetType
@@ -1869,6 +1904,7 @@ func func_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected '->' for return type.");
     }
+
     parser_advance(ref p);
 
     let ret_type_node: NodeID = parse_return_type(ref p);
@@ -1886,6 +1922,7 @@ func func_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         annotations=anns,
         pos=pos
     );
+
     return add_func_def_node(ref p.arena, definition);
 }
 
@@ -1919,16 +1956,18 @@ func parse_struct_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected struct name.");
     }
+
     let name_tok: Token = p.current_tok;
     parser_advance(ref p);
 
-    let type_params: Vector(GenericParamNode) = null;
+    let type_params: Vector(GenericParamNode) = [];
     if (p.current_tok.type == TOK_LT) { type_params = parse_type_params(ref p); }
 
     if (p.current_tok.type != TOK_LPAREN) {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected '(' after struct name.");
     }
+
     parser_advance(ref p); // skip '('
 
     let fields: Vector(ParamNode) = parse_params(ref p, false);
@@ -1937,12 +1976,14 @@ func parse_struct_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected ')' after struct fields.");
     }
+
     parser_advance(ref p); // skip ')'
 
     let body: NodeID = NO_NODE;
     if (p.current_tok.type == TOK_LBRACE) {
         body = parse_block(ref p); // initialization
     }
+
     return add_struct_def_node(ref p.arena, StructDefNode(type=NODE_STRUCT_DEF, name_tok=name_tok, type_params=type_params, fields=fields, body=body, annotations=anns, pos=start_pos));
 }
 
@@ -2131,7 +2172,7 @@ func parse_import(ref p: Parser) -> NodeID {
     let start_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
     parser_advance(ref p); // skip 'import'
 
-    let symbols: Vector(ImportSymbolNode) = null;
+    let symbols: Vector(ImportSymbolNode) = [];
     let path_tok: Token = Token();
 
     // import * from "..."
@@ -2146,6 +2187,7 @@ func parse_import(ref p: Parser) -> NodeID {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "Expected 'from' after '*'.");
         }
+
         parser_advance(ref p); // skip 'from'
     }
 
@@ -2169,6 +2211,7 @@ func parse_import(ref p: Parser) -> NodeID {
                     let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
                     throw_invalid_syntax(err_pos, "Expected identifier after 'as'.");
                 }
+
                 alias_tok = p.current_tok;
                 parser_advance(ref p); // skip alias name
             }
@@ -2187,6 +2230,7 @@ func parse_import(ref p: Parser) -> NodeID {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "Expected 'from' after import symbols.");
         }
+
         parser_advance(ref p); // skip 'from'
     }
 
@@ -2194,20 +2238,23 @@ func parse_import(ref p: Parser) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected string literal for import path.");
     }
+
     path_tok = p.current_tok;
     parser_advance(ref p); // skip string
 
     let alias_tok: Token = Token();
     if (p.current_tok.type == TOK_AS) {
-        if (symbols is !null) {
+        if (symbols.length() != 0) {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "A module alias can only be used with 'import \"module\" as name'. Alias imported symbols before 'from'.");
         }
+
         parser_advance(ref p); // skip 'as'
         if (!is_name_token(p.current_tok.type)) {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "Expected identifier after 'as' for module alias.");
         }
+
         alias_tok = p.current_tok;
         parser_advance(ref p); // skip alias identifier
     }
@@ -2227,10 +2274,11 @@ func parse_interface_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID 
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected interface name.");
     }
+
     let name_tok: Token = p.current_tok;
     parser_advance(ref p);
 
-    let type_params: Vector(GenericParamNode) = null;
+    let type_params: Vector(GenericParamNode) = [];
     if (p.current_tok.type == TOK_LT) { type_params = parse_type_params(ref p); }
 
     let interfaces: Vector(NodeID) = [];
@@ -2247,6 +2295,7 @@ func parse_interface_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID 
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected '{' before interface body.");
     }
+
     parser_advance(ref p); // skip '{'
 
     let methods: Vector(NodeID) = [];
@@ -2266,7 +2315,7 @@ func parse_interface_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID 
             let m_name: Token = p.current_tok;
             parser_advance(ref p);
 
-            let type_params: Vector(GenericParamNode) = null;
+            let type_params: Vector(GenericParamNode) = [];
             if (p.current_tok.type == TOK_LT) { type_params = parse_type_params(ref p); }
 
             if (p.current_tok.type != TOK_LPAREN) {
@@ -2319,6 +2368,7 @@ func parse_interface_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID 
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected '}' after interface body.");
     }
+
     parser_advance(ref p); // skip '}'
 
     let definition: InterfaceDefNode = InterfaceDefNode(
@@ -2330,6 +2380,7 @@ func parse_interface_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID 
         annotations=anns,
         pos=pos
     );
+
     return add_interface_def_node(ref p.arena, definition);
 }
 
@@ -2341,10 +2392,11 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected class name.");
     }
+
     let name_tok: Token = p.current_tok;
     parser_advance(ref p);
 
-    let type_params: Vector(GenericParamNode) = null;
+    let type_params: Vector(GenericParamNode) = [];
     if (p.current_tok.type == TOK_LT) { type_params = parse_type_params(ref p); }
 
     let parent_tok: NodeID = NO_NODE;
@@ -2355,6 +2407,7 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
             let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
             throw_invalid_syntax(err_pos, "Expected ')' after parent class name.");
         }
+
         parser_advance(ref p); // skip ')'
     }
 
@@ -2373,6 +2426,7 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected '{' before class body.");
     }
+
     parser_advance(ref p); // skip '{'
 
     let fields: Vector(NodeID) = [];
@@ -2422,7 +2476,7 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
             let m_name: Token = p.current_tok;
             parser_advance(ref p);
 
-            let type_params: Vector(GenericParamNode) = null;
+            let type_params: Vector(GenericParamNode) = [];
             if (p.current_tok.type == TOK_LT) { type_params = parse_type_params(ref p); }
 
             if (p.current_tok.type != TOK_LPAREN) {
@@ -2476,12 +2530,12 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
                 type=NODE_METHOD_DEF,
                 pos=type_pos,
                 name_tok=type_name_tok,
-                type_params=null,
+                type_params=[],
                 params=[],
                 return_type=target_type,
                 body=body,
                 is_override=false,
-                annotations=null
+                annotations=[]
             );
             methods.append(add_method_def_node(ref p.arena, conversion));
         } else if (p.current_tok.type == TOK_IDENTIFIER && p.current_tok.value == "init") {
@@ -2517,7 +2571,7 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
                 type=NODE_METHOD_DEF,
                 pos=init_pos,
                 name_tok=init_name_tok,
-                type_params=null,
+                type_params=[],
                 params=params,
                 return_type=ret_type,
                 body=body,
@@ -2557,7 +2611,7 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
                 type=NODE_METHOD_DEF,
                 pos=deinit_pos,
                 name_tok=deinit_name_tok,
-                type_params=null,
+                type_params=[],
                 params=params,
                 return_type=ret_type,
                 body=body,
@@ -2575,11 +2629,11 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         let err_pos: Position = Position(idx=0, ln=p.current_tok.line, col=p.current_tok.col, text=p.lexer.text, fn=p.lexer.pos.fn);
         throw_invalid_syntax(err_pos, "Expected '}' after class body.");
     }
+
     parser_advance(ref p); // skip '}'
 
     let field_init_stmts: Vector(NodeID) = [];
-    let field_idx: Int = 0;
-    while (field_idx < fields.length()) {
+    for (let field_idx: Int = 0; field_idx < fields.length(); field_idx++) {
         let field: VarDeclareNode = get_var_decl_node(ref p.arena, fields[field_idx]);
         if (has_node(field.value)) {
             let self_tok: Token = Token(
@@ -2593,6 +2647,7 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
                 name_tok=self_tok,
                 pos=field.pos
             ));
+
             field_init_stmts.append(add_field_assign_node(ref p.arena, FieldAssignNode(
                 type=NODE_FIELD_ASSIGN,
                 obj=self_node,
@@ -2601,7 +2656,6 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
                 pos=field.pos
             )));
         }
-        field_idx += 1;
     }
 
     if (field_init_stmts.length() > 0) {
@@ -2622,16 +2676,17 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
             name_tok=void_tok,
             pos=pos
         ));
+
         methods.append(add_method_def_node(ref p.arena, MethodDefNode(
             type=NODE_METHOD_DEF,
             pos=pos,
             name_tok=field_init_tok,
-            type_params=null,
+            type_params=[],
             params=[],
             return_type=return_type,
             body=add_block_node(ref p.arena, BlockNode(type=NODE_BLOCK, stmts=field_init_stmts)),
             is_override=false,
-            annotations=null
+            annotations=[]
         )));
     }
 
@@ -2646,6 +2701,7 @@ func parse_class_def(ref p: Parser, anns: Vector(AnnotationNode)) -> NodeID {
         methods=methods,
         annotations=anns
     );
+
     return add_class_def_node(ref p.arena, definition);
 }
 

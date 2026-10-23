@@ -26,43 +26,46 @@ func wir_capture_binding(ref state: WirFunctionLowering, name: String) -> WirBin
     throw Error.InvalidData;
 }
 
-func wir_closure_captures(ref state: WirFunctionLowering, ref source: Compiler, ref program: WirModule, node: FunctionDefNode) -> Vector(WirBinding) {
+func wir_closure_captures(ref state: WirFunctionLowering, ref source: Compiler, ref program: WirModule, node: FunctionDefNode) -> Optional(Vector(WirBinding)) {
     let scope: CaptureScope = CaptureScope(local_vars=Dict(), captured_vars=Dict(), captured_list=[]);
     let i: Int = 0;
-    while (node.params is !null && i < node.params.length()) {
+    for (; node.params is !null && i < node.params.length(); i++) {
         let parameter: ParamNode = node.params[i];
         if (has_node(parameter.default_val)) {
             state.errors.append("Local function '" + node.name_tok.value + "' cannot declare default parameters");
             return null;
         }
+
         scope.local_vars.put(parameter.name_tok.value, true);
-        i++;
     }
+
     if (node.name_tok.value.length() != 0) {
         scope.local_vars.put(node.name_tok.value, true);
     }
+
     analyze_captures(source.arena, node.body, scope);
 
     let captures: Vector(WirBinding) = [];
-    i = 0;
-    while (i < scope.captured_list.length()) {
+    for (i = 0; i < scope.captured_list.length(); i++) {
         let name: String = scope.captured_list[i];
         let binding: WirBinding = wir_capture_binding(ref state, name)?;
         catch(err) {
-            i++;
             continue;
         }
+
         if (binding.is_reference) {
             if (wir_reference_parameter(program, binding)) {
                 throw_type_error(node.pos, "Cannot capture reference parameter '" + name + "'.");
             } else {
                 throw_type_error(node.pos, "Cannot capture reference binding '" + name + "'.");
             }
+
             return null;
         }
+
         captures.append(binding);
-        i++;
     }
+
     return captures;
 }
 

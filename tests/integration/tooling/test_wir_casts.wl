@@ -133,26 +133,31 @@ func check_checked_cast() -> Bool {
     let pos: Position = cast_position();
     let callee: NodeID = cast_access(source.arena, "Byte", pos);
     let argument: NodeID = cast_access(source.arena, "value", pos);
-    let call: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=callee, args=[ArgNode(val=argument, name=null, is_spread=false)], type_args=[], pos=pos, preserve_fallible=false));
+    let call: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=callee, args=[ArgNode(val=argument, name="", is_spread=false)], type_args=[], pos=pos, preserve_fallible=false));
     let result: NodeID = add_return_node(ref source.arena, ReturnNode(type=NODE_RETURN, value=call, pos=pos));
     let body: NodeID = add_block_node(ref source.arena, BlockNode(type=NODE_BLOCK, stmts=[result]));
     let args: Vector(Struct) = [TypeListNode(type=TYPE_INT, pass_mode=PARAM_VALUE)];
     let info: FuncInfo = FuncInfo(name="checked_byte", base_name="checked_byte", ret_type=TYPE_BYTE, arg_types=args, arg_names=["value"], is_varargs=false, abi_name="");
     let program: WirModule = new_wir_module("x86_64-pc-windows-msvc", 64);
     let types: WirTypeMap = new_wir_type_map();
+
     wir_lower_function_body(ref types, ref source, ref program, info, body);
     if (types.errors.length() != 0) { return false; }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) { return false; }
 
     let text: String = print_wir(program)?;
     catch(err) { return false; }
+
     if (!cast_contains(text, "br ") || !cast_contains(text, "trap") || !cast_contains(text, "trunc")) { return false; }
 
     let emitted: WirLLVMResult = emit_wir_llvm(program)?;
     catch(err) { return false; }
+
     if (emitted.errors.length() != 0) { return false; }
     if (!cast_contains(emitted.text, "declare void @llvm.trap()") || !cast_contains(emitted.text, "call void @llvm.trap()") || !cast_contains(emitted.text, "unreachable")) { return false; }
+
     return true;
 }
 
@@ -168,7 +173,7 @@ func check_fallible_cast() -> Bool {
     let pos: Position = cast_position();
     let callee: NodeID = cast_access(source.arena, "Byte", pos);
     let argument: NodeID = cast_access(source.arena, "value", pos);
-    let call: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=callee, args=[ArgNode(val=argument, name=null, is_spread=false)], type_args=[], pos=pos, preserve_fallible=true));
+    let call: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=callee, args=[ArgNode(val=argument, name="", is_spread=false)], type_args=[], pos=pos, preserve_fallible=true));
     let result: NodeID = add_return_node(ref source.arena, ReturnNode(type=NODE_RETURN, value=call, pos=pos));
     let body: NodeID = add_block_node(ref source.arena, BlockNode(type=NODE_BLOCK, stmts=[result]));
     let args: Vector(Struct) = [TypeListNode(type=TYPE_INT, pass_mode=PARAM_VALUE)];
@@ -198,13 +203,13 @@ func check_pointer_casts() -> Bool {
     let source: Compiler = Compiler(arena=new_ast_arena(), ptr_base_map=Dict(), struct_id_map=Dict());
     let pos: Position = cast_position();
 
-    let to_size: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=cast_access(source.arena, "IntSize", pos), args=[ArgNode(val=cast_access(source.arena, "handle", pos), name=null, is_spread=false)], type_args=[], pos=pos, preserve_fallible=false));
+    let to_size: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=cast_access(source.arena, "IntSize", pos), args=[ArgNode(val=cast_access(source.arena, "handle", pos), name="", is_spread=false)], type_args=[], pos=pos, preserve_fallible=false));
     let size_return: NodeID = add_return_node(ref source.arena, ReturnNode(type=NODE_RETURN, value=to_size, pos=pos));
     let size_body: NodeID = add_block_node(ref source.arena, BlockNode(type=NODE_BLOCK, stmts=[size_return]));
     let size_args: Vector(Struct) = [TypeListNode(type=TYPE_ANYPTR, pass_mode=PARAM_VALUE)];
     let size_info: FuncInfo = FuncInfo(name="pointer_bits", base_name="pointer_bits", ret_type=TYPE_INTSIZE, arg_types=size_args, arg_names=["handle"], is_varargs=false, abi_name="");
 
-    let to_pointer: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=cast_access(source.arena, "AnyPtr", pos), args=[ArgNode(val=cast_access(source.arena, "bits", pos), name=null, is_spread=false)], type_args=[], pos=pos, preserve_fallible=false));
+    let to_pointer: NodeID = add_call_node(ref source.arena, CallNode(type=NODE_CALL, callee=cast_access(source.arena, "AnyPtr", pos), args=[ArgNode(val=cast_access(source.arena, "bits", pos), name="", is_spread=false)], type_args=[], pos=pos, preserve_fallible=false));
     let pointer_return: NodeID = add_return_node(ref source.arena, ReturnNode(type=NODE_RETURN, value=to_pointer, pos=pos));
     let pointer_body: NodeID = add_block_node(ref source.arena, BlockNode(type=NODE_BLOCK, stmts=[pointer_return]));
     let pointer_args: Vector(Struct) = [TypeListNode(type=TYPE_UINTSIZE, pass_mode=PARAM_VALUE)];
@@ -221,15 +226,18 @@ func check_pointer_casts() -> Bool {
     wir_lower_function_body(ref types, ref source, ref program, pointer_info, pointer_body);
     wir_lower_function_body(ref types, ref source, ref program, null_info, null_body);
     if (types.errors.length() != 0) { return false; }
+
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) { return false; }
 
     let text: String = print_wir(program)?;
     catch(err) { return false; }
+
     if (!cast_contains(text, "ptrtoint") || !cast_contains(text, "inttoptr")) { return false; }
 
     let emitted: WirLLVMResult = emit_wir_llvm(program)?;
     catch(err) { return false; }
+
     return emitted.errors.length() == 0 && cast_contains(emitted.text, "ptrtoint") && cast_contains(emitted.text, "inttoptr");
 }
 

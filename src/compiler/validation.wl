@@ -311,32 +311,35 @@ func is_unsuffix_int_literal(ref c: Compiler, node: NodeID) -> Bool {
     return !text.ends_with("u") && !text.ends_with("U") && !text.ends_with("ul") && !text.ends_with("UL") && !text.ends_with("ull") && !text.ends_with("ULL");
 }
 
-func bind_call_args(args: Vector(ArgNode), names: Vector(String), skip: Int, pos: Position) -> Vector(ArgNode) {
+func bind_call_args(args: Vector(ArgNode), names: Vector(String), skip: Int, pos: Position) -> Optional(Vector(ArgNode)) {
     let expected: Int = 0;
     if (names is !null) { expected = names.length() - skip; }
+
     let count: Int = 0;
     if (args is !null) { count = args.length(); }
     if (count != expected) {
         throw_type_error(pos, "Expected " + expected + " arguments, got " + count);
         return null;
     }
+
     let ordered: Vector(ArgNode) = [];
     let i: Int = 0;
-    while (i < expected) {
-        ordered.append(ArgNode(val=NO_NODE, name=null, is_spread=false));
-        i += 1;
+    for (; i < expected; i++) {
+        ordered.append(ArgNode(val=NO_NODE, name="", is_spread=false));
     }
+
     let next_positional: Int = 0;
     let saw_named: Bool = false;
-    i = 0;
-    while (i < count) {
+
+    for (i = 0; i < count; i++) {
         let arg: ArgNode = args[i];
         if (arg.is_spread) {
             throw_invalid_syntax(pos, "A spread argument requires a variadic parameter.");
             return null;
         }
+
         let target: Int = -1;
-        if (arg.name is null || arg.name.length() == 0) {
+        if (arg.name.length() == 0) {
             if saw_named {
                 throw_invalid_syntax(pos, "Positional argument cannot follow a named argument");
                 return null;
@@ -345,13 +348,11 @@ func bind_call_args(args: Vector(ArgNode), names: Vector(String), skip: Int, pos
             next_positional += 1;
         } else {
             saw_named = true;
-            let name_index: Int = skip;
-            while (name_index < names.length()) {
+            for (let name_index: Int = skip; name_index < names.length(); name_index++) {
                 if (names[name_index] == arg.name) {
                     target = name_index - skip;
                     break;
                 }
-                name_index += 1;
             }
 
             if (target < 0) {
@@ -359,27 +360,29 @@ func bind_call_args(args: Vector(ArgNode), names: Vector(String), skip: Int, pos
                 return null;
             }
         }
+
         if (target < 0 || target >= expected) {
             throw_type_error(pos, "Too many arguments");
             return null;
         }
+
         if (has_node(ordered[target].val)) {
             let duplicate: String = names[target + skip];
             throw_name_error(pos, "Argument '" + duplicate + "' is specified more than once");
+
             return null;
         }
+
         ordered[target] = arg;
-        i += 1;
     }
 
-    i = 0;
-    while (i < expected) {
+    for (i = 0; i < expected; i++) {
         if (!has_node(ordered[i].val)) {
             throw_type_error(pos, "Missing argument '" + names[i + skip] + "'");
             return null;
         }
-        i += 1;
     }
+
     return ordered;
 }
 
@@ -391,18 +394,16 @@ func bind_native_args(args: Vector(ArgNode), info: FuncInfo, skip: Int, pos: Pos
     let packed: Vector(ArgNode) = [];
 
     let i: Int = 0;
-    while (i < expected) {
-        ordered.append(ArgNode(val=NO_NODE, name=null, is_spread=false));
-        i += 1;
+    for (; i < expected; i++) {
+        ordered.append(ArgNode(val=NO_NODE, name="", is_spread=false));
     }
 
     let next_positional: Int = 0;
     let saw_named: Bool = false;
 
-    i = 0;
-    while (args is !null && i < args.length()) {
+    for (i = 0; args is !null && i < args.length(); i++) {
         let arg: ArgNode = args[i];
-        if (arg.name is null || arg.name.length() == 0) {
+        if (arg.name.length() == 0) {
             if saw_named {
                 throw_invalid_syntax(pos, "Positional argument cannot follow a named argument.");
                 return BoundCallArgs();
@@ -425,13 +426,11 @@ func bind_native_args(args: Vector(ArgNode), info: FuncInfo, skip: Int, pos: Pos
         } else {
             saw_named = true;
             let target: Int = -1;
-            let name_index: Int = skip;
-            while (name_index < names.length()) {
+            for (let name_index: Int = skip; name_index < names.length(); name_index++) {
                 if (names[name_index] == arg.name) {
                     target = name_index - skip;
                     break;
                 }
-                name_index += 1;
             }
             if (target < 0) {
                 throw_name_error(pos, "Unknown argument '" + arg.name + "'.");
@@ -447,13 +446,10 @@ func bind_native_args(args: Vector(ArgNode), info: FuncInfo, skip: Int, pos: Pos
             }
             ordered[target] = arg;
         }
-        i += 1;
     }
 
-    i = 0;
-    while (i < expected) {
+    for (i = 0; i < expected; i++) {
         if (i == pack_index) {
-            i += 1;
             continue;
         }
         if (!has_node(ordered[i].val)) {
@@ -465,8 +461,8 @@ func bind_native_args(args: Vector(ArgNode), info: FuncInfo, skip: Int, pos: Pos
                 return BoundCallArgs();
             }
         }
-        i += 1;
     }
+
     return BoundCallArgs(ordered=ordered, variadic=packed);
 }
 
@@ -510,6 +506,7 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
     let expected: Int = signature.func_arg_types.length();
     let count: Int = 0;
     if (args is !null) { count = args.length(); }
+
     let pack_index: Int = signature.variadic_param - 1;
     let ordered: Vector(ArgNode) = [];
     let packed: Vector(ArgNode) = [];
@@ -522,32 +519,31 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
             throw_type_error(pos, "Argument count mismatch in Function or Method call. Expected " + expected + ", got " + count + ".");
             return BoundCallArgs();
         }
-        let i: Int = 0;
-        while (i < count) {
+
+        for (let i: Int = 0; i < count; i++) {
             let arg: ArgNode = args[i];
             if (arg.is_spread) {
                 throw_invalid_syntax(pos, "A spread argument requires a variadic callable type.");
                 return BoundCallArgs();
             }
+
             ordered.append(arg);
-            i += 1;
         }
+
         return BoundCallArgs(ordered=ordered, variadic=packed);
     }
 
     let i: Int = 0;
-    while (i < expected) {
-        ordered.append(ArgNode(val=NO_NODE, name=null, is_spread=false));
-        i += 1;
+    for (; i < expected; i++) {
+        ordered.append(ArgNode(val=NO_NODE, name="", is_spread=false));
     }
 
     let next_positional: Int = 0;
     let saw_named: Bool = false;
 
-    i = 0;
-    while (i < count) {
+    for (i = 0; i < count; i++) {
         let arg: ArgNode = args[i];
-        if (arg.name is null || arg.name.length() == 0) {
+        if (arg.name.length() == 0) {
             if saw_named {
                 throw_invalid_syntax(pos, "Positional argument cannot follow a named argument.");
                 return BoundCallArgs();
@@ -566,13 +562,11 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
         } else {
             saw_named = true;
             let target: Int = -1;
-            let name_index: Int = pack_index + 1;
-            while (name_index < expected) {
+            for (let name_index: Int = pack_index + 1; name_index < expected; name_index++) {
                 if (signature.arg_names is !null && name_index < signature.arg_names.length() && signature.arg_names[name_index] == arg.name) {
                     target = name_index;
                     break;
                 }
-                name_index += 1;
             }
             if (target < 0) {
                 throw_name_error(pos, "Unknown callable argument '" + arg.name + "'.");
@@ -584,11 +578,9 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
             }
             ordered[target] = arg;
         }
-        i += 1;
     }
 
-    i = 0;
-    while (i < expected) {
+    for (i = 0; i < expected; i++) {
         if (i != pack_index && !has_node(ordered[i].val)) {
             let name: String = "";
             if (signature.arg_names is !null && i < signature.arg_names.length()) {
@@ -600,23 +592,23 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
             else {
                 throw_type_error(pos, "Missing positional argument " + (i + 1) + " in Function or Method call.");
             }
+
             return BoundCallArgs();
         }
-        i += 1;
     }
+
     return BoundCallArgs(ordered=ordered, variadic=packed);
 }
 
 func reject_named_args(args: Vector(ArgNode), pos: Position, target: String) -> Bool {
-    let i: Int = 0;
-    while (args is !null && i < args.length()) {
+    for (let i: Int = 0; args is !null && i < args.length(); i++) {
         let arg: ArgNode = args[i];
-        if (arg.name is !null && arg.name.length() > 0) {
+        if (arg.name.length() != 0) {
             throw_invalid_syntax(pos, "Named arguments are not available when calling " + target);
             return true;
         }
-        i += 1;
     }
+
     return false;
 }
 
