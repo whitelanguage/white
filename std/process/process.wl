@@ -74,13 +74,11 @@ func __quote_windows_arg(arg: String) -> String {
 
 func __windows_command_line(program: String, args: Vector(String)) -> String {
     let result: String = __quote_windows_arg(program);
-    let count: Int = 0;
-    if (args is !null) { count = args.length(); }
-    let i: Int = 0;
-    while (i < count) {
+    let count: Int = args.length();
+    for (let i: Int = 0; i < count; i++) {
         result += " " + __quote_windows_arg(args[i]);
-        i += 1;
     }
+
     return result;
 }
 
@@ -104,12 +102,10 @@ func run(program: String, args: Vector(String)) -> Int? {
     if (!runtime_string.is_native_text(program) || program.length() == 0) {
         throw CoreError.InvalidArgument;
     }
-    let count: Int = 0;
-    if (args is !null) { count = args.length(); }
-    let arg_index: Int = 0;
-    while (arg_index < count) {
+
+    let count: Int = args.length();
+    for (let arg_index: Int = 0; arg_index < count; arg_index++) {
         if (!runtime_string.is_native_text(args[arg_index])) { throw CoreError.InvalidArgument; }
-        arg_index += 1;
     }
 
     if (sys.OS == sys.Os.Windows) {
@@ -129,6 +125,7 @@ func run(program: String, args: Vector(String)) -> Int? {
             windows.free_utf16(wide_command);
             throw CoreError.OutOfMemory;
         }
+
         let ptr startup_header: Int = startup;
         startup_header[0] = startup_size;
 
@@ -144,6 +141,7 @@ func run(program: String, args: Vector(String)) -> Int? {
             startup,
             info
         );
+
         windows.free_utf16(wide_command);
         if (created == 0) {
             runtime.mem_dealloc(startup);
@@ -168,6 +166,7 @@ func run(program: String, args: Vector(String)) -> Int? {
 
         windows.CloseHandle(thread_handle);
         windows.CloseHandle(process_handle);
+
         return exit_code;
     }
 
@@ -179,10 +178,8 @@ func run(program: String, args: Vector(String)) -> Int? {
 
     let ptr native_argv: AnyPtr = raw_argv;
     native_argv[0] = runtime_string.data(program);
-    let i: Int = 0;
-    while (i < count) {
+    for (let i: Int = 0; i < count; i++) {
         native_argv[i + 1] = runtime_string.data(args[i]);
-        i += 1;
     }
 
     let pid: Int = posix.fork();
@@ -190,6 +187,7 @@ func run(program: String, args: Vector(String)) -> Int? {
         runtime.mem_dealloc(raw_argv);
         throw __last_error();
     }
+
     if (pid == 0) {
         posix.execvp(runtime_string.data(program), raw_argv);
         posix._exit(127);
@@ -203,6 +201,7 @@ func run(program: String, args: Vector(String)) -> Int? {
     if ((status & 127) == 0) {
         return (status >> 8) & 255;
     }
+
     return 128 + (status & 127);
 }
 

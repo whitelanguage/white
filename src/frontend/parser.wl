@@ -731,8 +731,7 @@ func parse_type_member(ref p: Parser) -> NodeID {
         parser_advance(ref p); // skip ']'
     }
 
-    let s_len: Int = 0;
-    if (sizes is !null) { s_len = sizes.length(); }
+    let s_len: Int = sizes.length();
     for (let s_i: Int = s_len - 1; s_i >= 0; s_i--) {
         let s_tok: Token = sizes[s_i];
         type_node = add_array_type_node(ref p.arena, ArrayTypeNode(

@@ -31,14 +31,10 @@ class Object {
     }
 
     func contains(key: String) -> Bool {
-        if (key is null) { return false; }
-
         return self.__values.contains_key(key);
     }
 
     func find(key: String) -> Optional(Value) {
-        if (key is null) { return null; }
-
         let value: Value = self.__values.get(key)?;
         catch(err) { return null; }
 
@@ -56,9 +52,6 @@ class Object {
 
     func set(key: String, value: Value) -> Void? {
     // copy new keys because Dict hashes the stored bytes
-        if (key is null || value is null) {
-            throw JsonError.InvalidValue;
-        }
         if (!self.__values.contains_key(key)) {
             let stored_key: String = runtime_string.copy(key)?;
             self.__keys.append(stored_key);
@@ -161,7 +154,7 @@ class Value {
         }
 
         let source: String = self.__number_text;
-        if (source is null || source.length() == 0) { throw JsonError.InvalidNumber; }
+        if (source.length() == 0) { throw JsonError.InvalidNumber; }
 
         let negative: Bool = source[0] == '-';
         let i: Int = 0;
@@ -264,10 +257,6 @@ class Value {
     func append(value: Value) -> Void? {
     // append to an array value, other kinds report TypeMismatch
         let values: Vector(Value) = self.__array_values()?;
-        if (value is null) {
-            throw JsonError.InvalidValue;
-        }
-
         values.append(value);
 
         return;
@@ -319,11 +308,13 @@ func __is_digit(value: Int) -> Bool {
 }
 
 func __parse_number(source: String) -> Float? {
-    if (source is null || source.length() == 0) {
+    if (source.length() == 0) {
         throw JsonError.InvalidNumber;
     }
+
     let i: Int = 0;
     let negative: Bool = false;
+
     if (source[i] == '-') {
         negative = true;
         i += 1;
@@ -354,7 +345,9 @@ func __parse_number(source: String) -> Float? {
         if (i >= source.length() || !__is_digit(Int(source[i]))) {
             throw JsonError.InvalidNumber;
         }
+
         let place: Float = 0.1;
+
         while (i < source.length() && __is_digit(Int(source[i]))) {
             value += Float(Int(source[i]) - 48) * place;
             place *= 0.1;
@@ -370,11 +363,14 @@ func __parse_number(source: String) -> Float? {
             exponent_negative = source[i] == '-';
             i += 1;
         }
+
         if (i >= source.length() || !__is_digit(Int(source[i]))) {
             throw JsonError.InvalidNumber;
         }
+
         while (i < source.length() && __is_digit(Int(source[i]))) {
             if (exponent < 1000000) { exponent = exponent * 10 + Int(source[i]) - 48; }
+
             i += 1;
         }
     }
@@ -388,12 +384,15 @@ func __parse_number(source: String) -> Float? {
     let remaining: Int = exponent;
     while (remaining > 0) {
         if ((remaining & 1) == 1) { power *= factor; }
+
         factor *= factor;
         remaining >>= 1;
     }
+
     if exponent_negative { value /= power; }
     else { value *= power; }
     if negative { value = -value; }
+
     return value;
 }
 
@@ -436,7 +435,7 @@ func integer(value: Long) -> Value? {
 }
 
 func string(value: String) -> Value? {
-    if (value is null || !value.is_valid_utf8()) {
+    if (!value.is_valid_utf8()) {
         throw JsonError.InvalidUtf8;
     }
 
