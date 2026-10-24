@@ -16,6 +16,7 @@ import throw_type_error from "../../../frontend/diagnostics.wl"
 
 func wir_reference_parameter(program: WirModule, binding: WirBinding) -> Bool {
     if (!binding.is_reference || binding.address == NO_WIR_VALUE) { return false; }
+
     return program.arena.values[wir_id_index(UInt32(binding.address))].kind == WirValueKind.FunctionParameter;
 }
 
@@ -77,11 +78,14 @@ func wir_closure_environment_type(ref types: WirTypeMap, ref source: Compiler, r
     while (i < captures.length()) {
         let field: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, captures[i].source_type);
         if (field == NO_WIR_TYPE) { return NO_WIR_TYPE; }
+
         fields.append(field);
         i++;
     }
+
     let type_id: WirTypeID = wir_declare_struct(ref program, name);
     wir_define_struct(ref program, type_id, fields);
+
     return type_id;
 }
 
@@ -108,7 +112,10 @@ func wir_closure_environment_drop(
         owned_values=[],
         errors=[],
         terminated=false,
-        next_block=0
+        next_block=0,
+        binding_indices=null,
+        indexed_bindings=0,
+        reference_checked=false
     );
     let environment: WirValueID = wir_cast(ref program, entry, function.parameters[0], wir_pointer_type(ref program, env_type), "environment", no_wir_location());
 

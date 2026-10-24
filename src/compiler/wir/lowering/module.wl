@@ -63,7 +63,14 @@ func wir_extern_info(ref source: Compiler, node: ExternFuncNode) -> Optional(Fun
         arg_names=argument_names,
         is_varargs=node.is_varargs,
         abi_name=node.abi_name,
-        mutates_self=false
+        mutates_self=false,
+        ann_flags=0,
+        compiler_link_name="",
+        variadic_param=0,
+        default_args=[],
+        ref_body=NodeID(0U),
+        ref_context=null,
+        ref_bindings=null
     );
 
     source.func_table.put(key, created);
@@ -134,7 +141,7 @@ func wir_register_enum(ref types: WirTypeMap, ref source: Compiler, node: EnumDe
 
         types.enum_values.put(name + "." + field.name_tok.value, WirEnumValue(source_type=meta_info.type_id, value=value));
         if record_fields {
-            meta_info.fields.append(FieldInfo(name=field.name_tok.value, type=meta_info.type_id, llvm_type="i32", offset=Int(value), is_const=true));
+            meta_info.fields.append(FieldInfo(name=field.name_tok.value, type=meta_info.type_id, llvm_type="i32", offset=Int(value), is_const=true, default_val=NodeID(0U)));
         }
 
         value++;
@@ -213,6 +220,7 @@ func wir_emit_class_vtable_info(ref types: WirTypeMap, ref source: Compiler, ref
     if (!has_struct(info) || !info.is_class) {
         return;
     }
+
     let name: String = wir_class_vtable_name(info);
     let global_id: WirGlobalID = wir_find_global(program, name);
 
@@ -229,9 +237,11 @@ func wir_emit_class_vtable_info(ref types: WirTypeMap, ref source: Compiler, ref
             types.errors.append("Vtable entry '" + info.name + "." + method_info.base_name + "' has no WIR function");
             return;
         }
+
         entries.append(wir_const_address(ref program, raw_pointer, wir_function_value(ref program, function_id), 0L));
         i++;
     }
+
     let table_type: WirTypeID = wir_dispatch_table_type(ref types, ref program, entries.length());
     let initializer: WirValueID = wir_const_aggregate(ref program, table_type, entries);
     if (global_id == NO_WIR_GLOBAL) {
@@ -420,12 +430,14 @@ func wir_lower_generic_instances(ref types: WirTypeMap, ref source: Compiler, re
         if (source.generic_method_worklist is !null) {
             method_count = source.generic_method_worklist.length();
         }
+
         wir_declare_generic_classes(ref types, ref source, ref program);
         wir_lower_generic_functions(ref types, ref source, ref program);
         wir_lower_generic_methods(ref types, ref source, ref program);
         let next_class_count: Int = 0;
         let next_function_count: Int = 0;
         let next_method_count: Int = 0;
+
         if (source.generic_class_worklist is !null) {
             next_class_count = source.generic_class_worklist.length();
         }
@@ -497,6 +509,7 @@ func wir_verify_lowering(ref types: WirTypeMap, program: WirModule, verbose: Boo
     if (types.errors.length() != 0) {
         return;
     }
+
     let verify_errors: Vector(String) = verify_wir(program, verbose);
     let i: Int = 0;
     while (i < verify_errors.length()) {
@@ -537,6 +550,7 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
     if verbose {
         print("Declaring WIR symbols");
     }
+
     let i: Int = 0;
     while (i < modules.length()) {
         let module: ParsedModule = modules[i];
@@ -546,6 +560,7 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
         } else {
             wir_declare_root_items(ref types, ref source, ref program, get_block_node(ref source.arena, module.ast));
         }
+
         i++;
     }
 
@@ -553,6 +568,7 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
     wir_emit_failure_runtime(ref types, ref source, ref program);
 
     if verbose { print("Lowering WIR bodies"); }
+
     i = 0;
     while (i < modules.length()) {
         let module: ParsedModule = modules[i];
@@ -560,12 +576,14 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
         if (has_node(module.ast) && node_tag(module.ast) == NODE_BLOCK) {
             wir_lower_root_items(ref types, ref source, ref program, get_block_node(ref source.arena, module.ast));
         }
+
         i++;
     }
 
     if verbose {
         print("Lowering generic WIR instances");
     }
+
     wir_lower_generic_instances(ref types, ref source, ref program);
     // a failed instantiation already has a source diagnostic. Do not verify the
     // half-built function and replace it with a list of backend errors.
@@ -577,11 +595,13 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
     if verbose {
         print("Emitting WIR runtime");
     }
+
     wir_emit_required_runtime(ref types, ref source, ref program);
     wir_emit_target_runtime(ref source, ref program, types.errors);
     if verbose {
         print("Verifying WIR");
     }
+
     wir_verify_lowering(ref types, program, verbose);
     return WirLoweringResult(program=program, errors=types.errors);
 }
