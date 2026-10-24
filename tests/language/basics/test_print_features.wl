@@ -45,6 +45,7 @@ func main() -> Int {
         name="WhiteLang", 
         pos=p
     );
+
     print("Point struct:", p);
     print("User (Nested):", u);
     print("");
@@ -54,9 +55,13 @@ func main() -> Int {
     print("");
 
     print("--- Null & Pointer Test ---");
-    let n: String = null;
-    print("Null string:", n);
-    
+    let n: Optional(String) = null;
+    if (n is null) {
+        print("Absent string:", null);
+    } else {
+        print("String:", n);
+    }
+
     print("PASS: Variadic print and complex type stringification");
 
     return 0;
