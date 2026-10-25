@@ -179,7 +179,12 @@ func wir_write_value(output: strings.Builder, program: WirModule, value_id: WirV
                 output.write(String(value.integer))?;
             }
         } else if (type.kind == WirTypeKind.SignedInt) {
-            output.write(String(Int128(value.integer)))?;
+            if ((value.integer & (UInt128(1U) << UInt128(127))) != UInt128(0U)) {
+                output.write("-")?;
+                output.write(String((~value.integer) + UInt128(1U)))?;
+            } else {
+                output.write(String(value.integer))?;
+            }
         } else {
             output.write(String(value.integer))?;
         }
@@ -211,6 +216,7 @@ func wir_write_value(output: strings.Builder, program: WirModule, value_id: WirV
             output.write_int(wir_id_index(UInt32(value_id)))?;
         }
     }
+
     return;
 }
 

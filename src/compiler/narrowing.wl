@@ -61,7 +61,7 @@ func flow_write_facts(ref c: Compiler, node: NodeID) -> Vector(FlowType) {
 func flow_write_valid(ref c: Compiler, facts: Vector(FlowType)) -> Bool {
     for (let i = 0; i < facts.length(); i++) {
         let found = false;
-        for (let j = 0; c.flow_types is !null && j < c.flow_types.length(); j++) {
+        for (let j = 0; j < c.flow_types.length(); j++) {
             if (facts[i].path == c.flow_types[j].path && facts[i].type == c.flow_types[j].type) {
                 found = true;
                 break;
@@ -95,8 +95,6 @@ func flow_copy(values: Vector(FlowType)) -> Vector(FlowType) {
 
 func flow_forget(ref c: Compiler, path: String, call: Bool) -> Void {
 // mutating a field may also change the same object through another local alias
-    if (c.flow_types is null) { return; }
-
     let result: Vector(FlowType) = [];
     for (let i = 0; i < c.flow_types.length(); i++) {
         let fact: FlowType = c.flow_types[i];
@@ -110,8 +108,6 @@ func flow_forget(ref c: Compiler, path: String, call: Bool) -> Void {
 }
 
 func flow_is_exposed(ref c: Compiler, path: String) -> Bool {
-    if (c.flow_exposed is null) { return false; }
-
     for (let i = 0; i < c.flow_exposed.length(); i++) {
         if (path == c.flow_exposed[i] || path.starts_with(c.flow_exposed[i] + ".")) { return true; }
     }
@@ -125,8 +121,6 @@ func flow_expose(ref c: Compiler, node: NodeID) -> Void {
         c.flow_types = [];
         return;
     }
-
-    if (c.flow_exposed is null) { c.flow_exposed = []; }
 
     c.flow_exposed.append(path);
     flow_forget(ref c, path, false);
@@ -149,7 +143,6 @@ func flow_record(ref c: Compiler, target: NodeID, type_id: Int, present: Bool, u
 
     let path = format_ast_path(ref c, target);
     if (path.starts_with("<unknown_path>")) { return; }
-    if (c.flow_types is null) { c.flow_types = []; }
 
     for (let i = 0; i < c.flow_types.length(); i++) {
         if (c.flow_types[i].path == path) {

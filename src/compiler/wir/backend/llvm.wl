@@ -6,6 +6,7 @@ import wir_value_type from "../builder.wl"
 import wir_type_layout, wir_type_layouts from "../layout.wl"
 import * from "../storage.wl"
 import * from "llvm_windows.wl"
+import wir_lower_wide_conversions from "../numeric.wl"
 
 
 struct WirLLVMResult(text: String, errors: Vector(String))
@@ -13,6 +14,22 @@ struct WirLLVMResult(text: String, errors: Vector(String))
 func llvm_value_name(value: WirValueID) -> String { return "%v" + UInt32(value); }
 func llvm_block_name(block: WirBlockID) -> String { return "b" + UInt32(block); }
 func llvm_type_name(type_id: WirTypeID) -> String { return "%wir.t" + UInt32(type_id); }
+
+func llvm_split_edges(instruction: WirInstruction) -> Bool {
+// LLVM PHIs identify their input by predecessor block, WIR identifies an edge
+    return instruction.opcode == WirOpcode.Branch && instruction.edges.length() == 2 &&
+           instruction.edges[0].target == instruction.edges[1].target && instruction.edges[0].arguments.length() != 0;
+}
+
+func llvm_edge_name(instruction_id: WirInstID, edge: Int) -> String {
+    return "edge." + UInt32(instruction_id) + "." + edge;
+}
+
+func llvm_branch_target(instruction_id: WirInstID, instruction: WirInstruction, edge: Int) -> String {
+    if (llvm_split_edges(instruction)) { return llvm_edge_name(instruction_id, edge); }
+
+    return llvm_block_name(instruction.edges[edge].target);
+}
 
 func llvm_write_type(output: strings.Builder, program: WirModule, type_id: WirTypeID) -> Void? {
 // WIR types are already laid out, this only spells the matching LLVM type
@@ -63,8 +80,17 @@ func llvm_write_integer(output: strings.Builder, type: WirType, value: UInt128) 
             return;
         }
     }
+
     if (type.kind == WirTypeKind.SignedInt && type.bits == 128) {
-        output.write(String(Int128(value)))?;
+        // integer constants hold raw bits; a checked numeric cast cannot recover their sign.
+        if ((value & (UInt128(1U) << UInt128(127))) != UInt128(0U)) {
+            output.write("-")?;
+            output.write(String((~value) + UInt128(1U)))?;
+
+            return;
+        }
+
+        output.write(String(value))?;
     }
 
     else { output.write(String(value))?; }
@@ -397,15 +423,6 @@ func llvm_function_callconv(program: WirModule, function: WirFunction) -> String
     return llvm_callconv(program, function.abi);
 }
 
-func llvm_callee_callconv(program: WirModule, value_id: WirValueID) -> String {
-    let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
-    let type: WirType = program.arena.types[wir_id_index(UInt32(value.type_id))];
-    if (type.kind != WirTypeKind.Function) {
-        return "";
-    }
-    return llvm_callconv(program, type.abi);
-}
-
 func llvm_memory_order(order: WirMemoryOrder) -> String? {
     if (order == WirMemoryOrder.Relaxed) {
         return "monotonic";
@@ -734,22 +751,27 @@ func llvm_write_instruction(output: strings.Builder, program: WirModule, instruc
         llvm_write_aggregate_value(output, program, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.Index) {
         llvm_write_index_value(output, program, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.NullCheck || instruction.opcode == WirOpcode.BoundsCheck) {
         llvm_write_check(output, program, instruction_id, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.Retain || instruction.opcode == WirOpcode.Release) {
         llvm_write_ownership(output, program, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.Abs) {
         llvm_write_abs(output, program, instruction)?;
         return;
     }
+
     let binary: String = llvm_binary_opcode(program, instruction);
     let comparison: String = llvm_compare_opcode(program, instruction);
     llvm_write_result(output, instruction)?;
@@ -931,9 +953,9 @@ func llvm_write_instruction(output: strings.Builder, program: WirModule, instruc
         llvm_write_value(output, program, instruction.operands[0])?;
 
         output.write(", label %")?;
-        output.write(llvm_block_name(instruction.edges[0].target))?;
+        output.write(llvm_branch_target(instruction_id, instruction, 0))?;
         output.write(", label %")?;
-        output.write(llvm_block_name(instruction.edges[1].target))?;
+        output.write(llvm_branch_target(instruction_id, instruction, 1))?;
     } else if (instruction.opcode == WirOpcode.Return) {
         output.write("ret ")?;
 
@@ -948,6 +970,15 @@ func llvm_write_instruction(output: strings.Builder, program: WirModule, instruc
     }
 
     output.write("\n")?;
+
+    if (llvm_split_edges(instruction)) {
+        let edge = 0;
+        while (edge < 2) {
+            output.write(llvm_edge_name(instruction_id, edge) + ":\n  br label %")?;
+            output.write(llvm_block_name(instruction.edges[edge].target) + "\n")?;
+            edge++;
+        }
+    }
 
     return;
 }
@@ -969,8 +1000,7 @@ func llvm_block_exit_name(program: WirModule, block_id: WirBlockID) -> String {
 
 func llvm_write_phis(output: strings.Builder, program: WirModule, function: WirFunction, block_id: WirBlockID) -> Void? {
     let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(block_id))];
-    let parameter_index: Int = 0;
-    while (parameter_index < block.parameters.length()) {
+    for (let parameter_index: Int = 0; parameter_index < block.parameters.length(); parameter_index++) {
         let parameter: WirValueID = block.parameters[parameter_index];
 
         output.write("  ")?;
@@ -982,19 +1012,19 @@ func llvm_write_phis(output: strings.Builder, program: WirModule, function: WirF
         output.write(" ")?;
 
         let first: Bool = true;
-        let source_index: Int = 0;
-        while (source_index < function.blocks.length()) {
+        for (let source_index: Int = 0; source_index < function.blocks.length(); source_index++) {
             let source_id: WirBlockID = function.blocks[source_index];
             let source: WirBlock = program.arena.blocks[wir_id_index(UInt32(source_id))];
             if (source.instructions.length() != 0) {
-                let terminator: WirInstruction = program.arena.instructions[wir_id_index(UInt32(source.instructions[source.instructions.length() - 1]))];
-                let edge_index: Int = 0;
-                while (edge_index < terminator.edges.length()) {
+                let terminator_id = source.instructions[source.instructions.length() - 1];
+                let terminator: WirInstruction = program.arena.instructions[wir_id_index(UInt32(terminator_id))];
+                for (let edge_index: Int = 0; edge_index < terminator.edges.length(); edge_index++) {
                     let edge: WirEdge = terminator.edges[edge_index];
                     if (edge.target == block_id) {
                         if (!first) {
                             output.write(", ")?;
                         }
+
                         first = false;
 
                         output.write("[ ")?;
@@ -1002,19 +1032,21 @@ func llvm_write_phis(output: strings.Builder, program: WirModule, function: WirF
                         llvm_write_value(output, program, edge.arguments[parameter_index])?;
 
                         output.write(", %")?;
-                        output.write(llvm_block_exit_name(program, source_id))?;
+                        if (llvm_split_edges(terminator)) {
+                            output.write(llvm_edge_name(terminator_id, edge_index))?;
+                        } else {
+                            output.write(llvm_block_exit_name(program, source_id))?;
+                        }
+
                         output.write(" ]")?;
                     }
-                    edge_index++;
                 }
             }
-            source_index++;
         }
 
         output.write("\n")?;
-
-        parameter_index++;
     }
+
     return;
 }
 
@@ -1335,9 +1367,12 @@ func llvm_write_arc_declarations(output: strings.Builder, program: WirModule) ->
 func emit_wir_llvm(program: WirModule) -> WirLLVMResult? {
 // this backend is a serializer, source-language decisions must be gone before this point
     let errors: Vector(String) = llvm_collect_backend_errors(program);
+    let numeric_error = wir_lower_wide_conversions(ref program);
+    if (numeric_error.length() != 0) { errors.append(numeric_error); }
     if (errors.length() != 0) {
         return WirLLVMResult(text="", errors=errors);
     }
+
     let output: strings.Builder = strings.Builder(4096);
 
     output.write("target triple = \"")?;
@@ -1347,11 +1382,13 @@ func emit_wir_llvm(program: WirModule) -> WirLLVMResult? {
     if (llvm_module_uses_trap(program)) {
         output.write("declare void @llvm.trap()\n\n")?;
     }
+
     llvm_write_arc_declarations(output, program)?;
     llvm_write_windows_support(output, program)?;
     let wrote_struct: Bool = false;
+
     let i: Int = 0;
-    while (i < program.arena.types.length()) {
+    for (; i < program.arena.types.length(); i++) {
         let type_id: WirTypeID = WirTypeID(UInt32(i + 1));
         let type: WirType = program.arena.types[i];
         if (type.kind == WirTypeKind.Struct) {
@@ -1360,36 +1397,35 @@ func emit_wir_llvm(program: WirModule) -> WirLLVMResult? {
             output.write(llvm_type_name(type_id))?;
             output.write(" = type { ")?;
 
-            let field: Int = 0;
-            while (field < type.fields.length()) {
+            for (let field: Int = 0; field < type.fields.length(); field++) {
                 if (field != 0) {
                     output.write(", ")?;
                 }
+
                 llvm_write_type(output, program, type.fields[field])?;
-                field++;
             }
 
             output.write(" }\n")?;
         }
-        i++;
     }
+
     if wrote_struct {
         output.write("\n")?;
     }
-    i = 0;
-    while (i < program.arena.globals.length()) {
+
+    for (i = 0; i < program.arena.globals.length(); i++) {
         llvm_write_global(output, program, program.arena.globals[i])?;
-        i++;
     }
+
     if (program.arena.globals.length() != 0) {
         output.write("\n")?;
     }
-    i = 0;
-    while (i < program.arena.functions.length()) {
+
+    for (i = 0; i < program.arena.functions.length(); i++) {
         if (i != 0) { output.write("\n")?; }
 
         llvm_write_function(output, program, program.arena.functions[i])?;
-        i++;
     }
+
     return WirLLVMResult(text=output.build()?, errors=[]);
 }
