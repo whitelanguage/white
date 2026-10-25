@@ -7,7 +7,7 @@ import PARAM_VALUE, PARAM_REF from "../../../frontend/ast.wl"
 
 
 func wir_function_abi(ref types: WirTypeMap, info: FuncInfo) -> WirABI {
-    if (info.abi_name is null || info.abi_name.length() == 0) {
+    if (info.abi_name.length() == 0) {
         // ExportLib is a native boundary, it cannot use an implementation ABI
         // just because scalar arguments happen to use the same registers.
         if ((info.ann_flags & FLAG_ANN_EXPORT) != 0) {
@@ -16,11 +16,14 @@ func wir_function_abi(ref types: WirTypeMap, info: FuncInfo) -> WirABI {
 
         return WirABI.White;
     }
+
     if (info.abi_name == "C" || info.abi_name == "c") { return WirABI.C; }
     if (info.abi_name == "system" || info.abi_name == "System" || info.abi_name == "SYSTEM") {
         return WirABI.System;
     }
+
     types.errors.append("Unknown ABI '" + info.abi_name + "' on function '" + info.name + "'");
+
     return WirABI.White;
 }
 
@@ -62,7 +65,7 @@ func wir_lower_function_decl(ref types: WirTypeMap, ref source: Compiler, ref pr
     let parameters: Vector(WirParam) = [];
 
     let i: Int = 0;
-    for (; info.arg_types is !null && i < info.arg_types.length(); i++) {
+    for (; i < info.arg_types.length(); i++) {
         let parameter: TypeListNode = info.arg_types[i];
         if (parameter.type <= 0) {
             types.errors.append("Parameter " + i + " of function '" + info.name + "' has no resolved type during WIR lowering");
@@ -73,7 +76,7 @@ func wir_lower_function_decl(ref types: WirTypeMap, ref source: Compiler, ref pr
         if (type_id == NO_WIR_TYPE) { return NO_WIR_FUNC; }
 
         let name: String = "arg" + i;
-        if (info.arg_names is !null && i < info.arg_names.length() && info.arg_names[i].length() != 0) {
+        if (i < info.arg_names.length() && info.arg_names[i].length() != 0) {
             name = info.arg_names[i];
         }
         parameters.append(wir_param(name, type_id));
@@ -81,8 +84,6 @@ func wir_lower_function_decl(ref types: WirTypeMap, ref source: Compiler, ref pr
 
     let abi: WirABI = wir_function_abi(ref types, info);
     let linkage: WirLinkage = wir_function_linkage(info, abi);
-    if (linkage == WirLinkage.External && abi == WirABI.White) { return NO_WIR_FUNC; }
-
     let parameter_types: Vector(WirTypeID) = [];
 
     for (i = 0; i < parameters.length(); i++) {

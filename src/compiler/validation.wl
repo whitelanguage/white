@@ -37,12 +37,12 @@ func check_null_return(ref c: Compiler, value_type: Int, return_type: Int, pos: 
 }
 
 func register_extern_library(ref c: Compiler, name: String, pos: Position) -> Void {
-    if (name is null || name.length() == 0) {
+    if (name.length() == 0) {
         return;
     }
 
     let i: Int = 0;
-    while (i < name.length()) {
+    for (; i < name.length(); i++) {
         let ch: Char = name[i];
         let valid: Bool = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
                           (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' ||
@@ -51,16 +51,14 @@ func register_extern_library(ref c: Compiler, name: String, pos: Position) -> Vo
             throw_extern_error(pos, "Invalid extern library name '" + name + "'. Use a linker library name without paths or flags.");
             return;
         }
-        i++;
     }
 
-    i = 0;
-    while (i < c.extra_libs.length()) {
+    for (i = 0; i < c.extra_libs.length(); i++) {
         if (c.extra_libs[i] == name) {
             return;
         }
-        i++;
     }
+
     c.extra_libs.append(name);
 }
 
@@ -148,35 +146,43 @@ func stable_ref_target(ref c: Compiler, node: NodeID) -> Bool {
 
 func method_mutates_self(ref c: Compiler, node: NodeID) -> Bool {
     if (!has_node(node)) { return false; }
+
     let base: Int = node_tag(node);
     if (base == NODE_FIELD_ASSIGN) {
         let value: FieldAssignNode = get_field_assign_node(ref c.arena, node);
         return expr_root_name(ref c, value.obj) == "self" || expr_root_name(ref c, value.value) == "self";
     }
+
     if (base == NODE_INDEX_ASSIGN) {
         let value: IndexAssignNode = get_index_assign_node(ref c.arena, node);
         return expr_root_name(ref c, value.target) == "self" || expr_root_name(ref c, value.value) == "self";
     }
+
     if (base == NODE_PTR_ASSIGN) {
         let value: PtrAssignNode = get_ptr_assign_node(ref c.arena, node);
         return expr_root_name(ref c, value.pointer) == "self" || expr_root_name(ref c, value.value) == "self";
     }
+
     if (base == NODE_POSTFIX) {
         let value: PostfixOpNode = get_postfix_node(ref c.arena, node);
         return expr_root_name(ref c, value.node) == "self";
     }
+
     if (base == NODE_REF) {
         let value: RefNode = get_ref_node(ref c.arena, node);
         return expr_root_name(ref c, value.node) == "self";
     }
+
     if (base == NODE_VAR_DECL) {
         let value: VarDeclareNode = get_var_decl_node(ref c.arena, node);
         return expr_root_name(ref c, value.value) == "self";
     }
+
     if (base == NODE_VAR_ASSIGN) {
         let value: VarAssignNode = get_var_assign_node(ref c.arena, node);
         return expr_root_name(ref c, value.value) == "self";
     }
+
     if (base == NODE_CALL) {
         let call: CallNode = get_call_node(ref c.arena, node);
         let callee: Int = node_tag(call.callee);
@@ -184,74 +190,77 @@ func method_mutates_self(ref c: Compiler, node: NodeID) -> Bool {
             let field: FieldAccessNode = get_field_access_node(ref c.arena, call.callee);
             if (expr_root_name(ref c, field.obj) == "self") { return true; }
         }
-        let i: Int = 0;
-        while (call.args is !null && i < call.args.length()) {
+
+        for (let i: Int = 0; i < call.args.length(); i++) {
             let arg: ArgNode = call.args[i];
             if (expr_root_name(ref c, arg.val) == "self") { return true; }
-            i += 1;
         }
     }
+
     if (base == NODE_FUNC_DEF) {
         let value: FunctionDefNode = get_func_def_node(ref c.arena, node);
         return method_mutates_self(ref c, value.body);
     }
+
     if (base == NODE_BLOCK) {
         let block: BlockNode = get_block_node(ref c.arena, node);
-        let i: Int = 0;
-        while (block.stmts is !null && i < block.stmts.length()) {
+        for (let i: Int = 0; i < block.stmts.length(); i++) {
             if (method_mutates_self(ref c, block.stmts[i])) { return true; }
-            i += 1;
         }
     }
+
     if (base == NODE_IF) {
         let value: IfNode = get_if_node(ref c.arena, node);
         return method_mutates_self(ref c, value.body) || method_mutates_self(ref c, value.else_body);
     }
+
     if (base == NODE_WHILE) {
         let value: WhileNode = get_while_node(ref c.arena, node);
         return method_mutates_self(ref c, value.body);
     }
+
     if (base == NODE_FOR) {
         let value: ForNode = get_for_node(ref c.arena, node);
         return method_mutates_self(ref c, value.init) || method_mutates_self(ref c, value.step) || method_mutates_self(ref c, value.body);
     }
+
     if (base == NODE_CATCH) {
         let value: CatchNode = get_catch_node(ref c.arena, node);
         return method_mutates_self(ref c, value.stmt) || method_mutates_self(ref c, value.body);
     }
+
     return false;
 }
 
 func check_duplicate_params(params: Vector(ParamNode), owner: String, pos: Position) -> Bool {
     let seen: Dict(String, StringConstant) = Dict();
-    let i: Int = 0;
-    while (params is !null && i < params.length()) {
+    for (let i: Int = 0; i < params.length(); i++) {
         let param: ParamNode = params[i];
         let name: String = param.name_tok.value;
         if (seen.contains_key(name)) {
             throw_name_error(param.pos, "Duplicate parameter '" + name + "' in " + owner);
             return false;
         }
+
         seen.put(name, StringConstant(id=0, value=name));
-        i += 1;
     }
+
     return true;
 }
 
 func same_method_signature(parent: FuncInfo, child: FuncInfo) -> Bool {
     if (!has_func(parent) || !has_func(child) || parent.ret_type != child.ret_type) { return false; }
-    let parent_len: Int = 0;
-    if (parent.arg_types is !null) { parent_len = parent.arg_types.length(); }
-    let child_len: Int = 0;
-    if (child.arg_types is !null) { child_len = child.arg_types.length(); }
+
+    let parent_len: Int = parent.arg_types.length();
+    let child_len: Int = child.arg_types.length();
     if (parent_len != child_len) { return false; }
-    let i: Int = 1;
-    while (i < parent_len) {
+
+    for (let i: Int = 1; i < parent_len; i++) {
         let a: TypeListNode = parent.arg_types[i];
         let b: TypeListNode = child.arg_types[i];
         if (a.type != b.type || a.pass_mode != b.pass_mode) { return false; }
-        i += 1;
     }
+
     return true;
 }
 
@@ -265,7 +274,7 @@ func add_interface_type(ref c: Compiler, list: Vector(Struct), type_id: Int, pos
     }
 
     let meta_info: StructInfo = info;
-    for (let parent_index: Int = 0; meta_info.interfaces is !null && parent_index < meta_info.interfaces.length(); parent_index++) {
+    for (let parent_index: Int = 0; parent_index < meta_info.interfaces.length(); parent_index++) {
         let parent: TypeListNode = meta_info.interfaces[parent_index];
         if (!add_interface_type(ref c, list, parent.type, pos)) { return false; }
     }
@@ -287,7 +296,7 @@ func class_has_interface(ref c: Compiler, class_info: StructInfo, target: Struct
     let current: Optional(StructInfo) = class_info;
     while ((current is !null)) {
         let info: StructInfo = current;
-        for (let i: Int = 0; info.interfaces is !null && i < info.interfaces.length(); i++) {
+        for (let i: Int = 0; i < info.interfaces.length(); i++) {
             let item: TypeListNode = info.interfaces[i];
             if (item.type == target.type_id) { return true; }
         }
@@ -312,11 +321,8 @@ func is_unsuffix_int_literal(ref c: Compiler, node: NodeID) -> Bool {
 }
 
 func bind_call_args(args: Vector(ArgNode), names: Vector(String), skip: Int, pos: Position) -> Optional(Vector(ArgNode)) {
-    let expected: Int = 0;
-    if (names is !null) { expected = names.length() - skip; }
-
-    let count: Int = 0;
-    if (args is !null) { count = args.length(); }
+    let expected: Int = names.length() - skip;
+    let count: Int = args.length();
     if (count != expected) {
         throw_type_error(pos, "Expected " + expected + " arguments, got " + count);
         return null;
@@ -401,7 +407,7 @@ func bind_native_args(args: Vector(ArgNode), info: FuncInfo, skip: Int, pos: Pos
     let next_positional: Int = 0;
     let saw_named: Bool = false;
 
-    for (i = 0; args is !null && i < args.length(); i++) {
+    for (i = 0; i < args.length(); i++) {
         let arg: ArgNode = args[i];
         if (arg.name.length() == 0) {
             if saw_named {
@@ -454,7 +460,7 @@ func bind_native_args(args: Vector(ArgNode), info: FuncInfo, skip: Int, pos: Pos
         }
         if (!has_node(ordered[i].val)) {
             let default_index: Int = i;
-            if (info.default_args is !null && default_index < info.default_args.length() && has_node(info.default_args[default_index])) {
+            if (default_index < info.default_args.length() && has_node(info.default_args[default_index])) {
                 ordered[i] = ArgNode(val=info.default_args[default_index], name=names[i + skip], is_spread=false);
             } else {
                 throw_type_error(pos, "Missing argument '" + names[i + skip] + "'.");
@@ -504,9 +510,7 @@ func callable_types_compatible(ref c: Compiler, actual: Int, expected: Int) -> B
 
 func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Position) -> BoundCallArgs {
     let expected: Int = signature.func_arg_types.length();
-    let count: Int = 0;
-    if (args is !null) { count = args.length(); }
-
+    let count: Int = args.length();
     let pack_index: Int = signature.variadic_param - 1;
     let ordered: Vector(ArgNode) = [];
     let packed: Vector(ArgNode) = [];
@@ -563,7 +567,7 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
             saw_named = true;
             let target: Int = -1;
             for (let name_index: Int = pack_index + 1; name_index < expected; name_index++) {
-                if (signature.arg_names is !null && name_index < signature.arg_names.length() && signature.arg_names[name_index] == arg.name) {
+                if (name_index < signature.arg_names.length() && signature.arg_names[name_index] == arg.name) {
                     target = name_index;
                     break;
                 }
@@ -583,7 +587,7 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
     for (i = 0; i < expected; i++) {
         if (i != pack_index && !has_node(ordered[i].val)) {
             let name: String = "";
-            if (signature.arg_names is !null && i < signature.arg_names.length()) {
+            if (i < signature.arg_names.length()) {
                 name = signature.arg_names[i];
             }
             if (name.length() > 0) {
@@ -601,7 +605,7 @@ func bind_callable_args(args: Vector(ArgNode), signature: SymbolInfo, pos: Posit
 }
 
 func reject_named_args(args: Vector(ArgNode), pos: Position, target: String) -> Bool {
-    for (let i: Int = 0; args is !null && i < args.length(); i++) {
+    for (let i: Int = 0; i < args.length(); i++) {
         let arg: ArgNode = args[i];
         if (arg.name.length() != 0) {
             throw_invalid_syntax(pos, "Named arguments are not available when calling " + target);
@@ -613,14 +617,13 @@ func reject_named_args(args: Vector(ArgNode), pos: Position, target: String) -> 
 }
 
 func reject_spread_args(args: Vector(ArgNode), pos: Position, target: String) -> Bool {
-    let i: Int = 0;
-    while (args is !null && i < args.length()) {
+    for (let i: Int = 0; i < args.length(); i++) {
         let arg: ArgNode = args[i];
         if (arg.is_spread) {
             throw_invalid_syntax(pos, "Argument expansion is not available when calling " + target + ".");
             return true;
         }
-        i += 1;
     }
+
     return false;
 }

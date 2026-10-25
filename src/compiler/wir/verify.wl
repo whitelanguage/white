@@ -564,10 +564,15 @@ func wir_check_atomic_pointer(ref program: WirModule, instruction: WirInstructio
 
 func wir_constant_index(ref program: WirModule, value_id: WirValueID) -> Int {
     if (!wir_value_valid(ref program, value_id)) { return -1; }
+
     let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
     if (value.kind != WirValueKind.Integer || !wir_is_integer_type(ref program, value.type_id)) {
         return -1;
     }
+    if (value.integer > UInt128(2147483647U)) {
+        return -1;
+    }
+
     return Int(value.integer);
 }
 

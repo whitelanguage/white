@@ -142,7 +142,7 @@ func wir_emit_ownership_value(ref state: WirFunctionLowering, ref types: WirType
     struct_info = source.struct_id_map.lookup(repr);
     if (is_value_struct(ref source, source_type) && (struct_info is !null)) {
         let meta_struct_info: StructInfo = struct_info;
-        for (let i: Int = 0; meta_struct_info.fields is !null && i < meta_struct_info.fields.length(); i++) {
+        for (let i: Int = 0; i < meta_struct_info.fields.length(); i++) {
             let field: FieldInfo = meta_struct_info.fields[i];
             if (wir_value_needs_drop(ref source, field.type)) {
                 let field_value: WirValueID = wir_field(ref program, state.block, value, field.offset, "", no_wir_location());

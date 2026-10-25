@@ -120,20 +120,19 @@ func check_local_init_block(ref c: Compiler, node: NodeID, ref parent: LocalInit
     let scope: LocalInitScope = LocalInitScope(table=Dict(), parent=ref parent, declarations=[]);
     let state: Vector(String) = initialized;
     let terminates: Bool = false;
+
     let i: Int = 0;
-    while (block.stmts is !null && i < block.stmts.length()) {
+    for (; i < block.stmts.length(); i++) {
         let flow: InitFlow = check_local_init_node(ref c, block.stmts[i], ref scope, state);
         state = flow.initialized;
         if (flow.terminates) {
             terminates = true;
             break;
         }
-        i += 1;
     }
 
     let local_keys: Vector(String) = [];
-    i = 0;
-    while (i < scope.declarations.length()) {
+    for (i = 0; i < scope.declarations.length(); i++) {
         let declaration: VarDeclareNode = scope.declarations[i];
         let key: String = local_init_key(declaration);
         local_keys.append(key);
@@ -141,8 +140,8 @@ func check_local_init_block(ref c: Compiler, node: NodeID, ref parent: LocalInit
             throw_missing_initializer(declaration.pos, "Local variable '" + declaration.name_tok.value + "' is not initialized on every path.");
             init_add(state, key);
         }
-        i += 1;
     }
+
     return InitFlow(init_without(state, local_keys), terminates);
 }
 
@@ -151,6 +150,7 @@ func check_local_init_node(ref c: Compiler, node: NodeID, ref scope: LocalInitSc
     if (!has_node(node)) {
         return InitFlow(initialized, false);
     }
+
     let base: Int = node_tag(node);
 
     if (base == NODE_BLOCK) {
@@ -159,15 +159,19 @@ func check_local_init_node(ref c: Compiler, node: NodeID, ref scope: LocalInitSc
     if (base == NODE_VAR_ACCESS) {
         let access: VarAccessNode = get_var_access_node(ref c.arena, node);
         read_local_init(ref scope, initialized, access.name_tok.value, access.pos);
+
         return InitFlow(initialized, false);
     }
+
     if (base == NODE_VAR_DECL) {
         let declaration: VarDeclareNode = get_var_decl_node(ref c.arena, node);
         let value_flow: InitFlow = check_local_init_node(ref c, declaration.value, ref scope, initialized);
         bind_local_init(ref scope, declaration);
         init_add(value_flow.initialized, local_init_key(declaration));
+
         return InitFlow(value_flow.initialized, false);
     }
+
     if (base == NODE_VAR_ASSIGN) {
         let assignment: VarAssignNode = get_var_assign_node(ref c.arena, node);
         let value_flow: InitFlow = check_local_init_node(ref c, assignment.value, ref scope, initialized);
@@ -175,43 +179,54 @@ func check_local_init_node(ref c: Compiler, node: NodeID, ref scope: LocalInitSc
         if (key.length() > 0) {
             init_add(value_flow.initialized, key);
         }
+
         return InitFlow(value_flow.initialized, false);
     }
+
     if (base == NODE_CATCH) {
         let caught: CatchNode = get_catch_node(ref c.arena, node);
         let before: Vector(String) = init_copy(initialized);
         let success: InitFlow = check_local_init_node(ref c, caught.stmt, ref scope, init_copy(initialized));
         let failure: InitFlow = check_local_init_block(ref c, caught.body, ref scope, init_copy(before));
+
         return merge_local_init(before, success, failure);
     }
+
     if (base == NODE_IF) {
         let branch: IfNode = get_if_node(ref c.arena, node);
         let condition_flow: InitFlow = check_local_init_node(ref c, branch.condition, ref scope, initialized);
         let selected: Int = fold_target_cond(ref c, branch.condition);
         let condition: Int = node_tag(branch.condition);
-        if (condition != 0 && condition == NODE_BOOL) {
+        if (condition == NODE_BOOL) {
             let boolean: BooleanNode = get_bool_node(ref c.arena, branch.condition);
             selected = boolean.value;
         }
+
         if (selected == 1) {
             return check_local_init_node(ref c, branch.body, ref scope, condition_flow.initialized);
         }
         if (selected == 0) {
             return check_local_init_node(ref c, branch.else_body, ref scope, condition_flow.initialized);
         }
+
         let then_flow: InitFlow = check_local_init_node(ref c, branch.body, ref scope, init_copy(condition_flow.initialized));
         let else_flow: InitFlow = InitFlow(init_copy(condition_flow.initialized), false);
+
         if (has_node(branch.else_body)) {
             else_flow = check_local_init_node(ref c, branch.else_body, ref scope, init_copy(condition_flow.initialized));
         }
+
         return merge_local_init(condition_flow.initialized, then_flow, else_flow);
     }
+
     if (base == NODE_WHILE) {
         let loop: WhileNode = get_while_node(ref c.arena, node);
         let condition_flow: InitFlow = check_local_init_node(ref c, loop.condition, ref scope, initialized);
         check_local_init_node(ref c, loop.body, ref scope, init_copy(condition_flow.initialized));
+
         return InitFlow(condition_flow.initialized, must_terminate(ref c, node));
     }
+
     if (base == NODE_FOR) {
         let loop: ForNode = get_for_node(ref c.arena, node);
         let state: Vector(String) = initialized;
@@ -223,128 +238,152 @@ func check_local_init_node(ref c: Compiler, node: NodeID, ref scope: LocalInitSc
         if (!body_flow.terminates) {
             check_local_init_node(ref c, loop.step, ref scope, body_flow.initialized);
         }
+
         return InitFlow(state, must_terminate(ref c, node));
     }
+
     if (base == NODE_RETURN) {
         let statement: ReturnNode = get_return_node(ref c.arena, node);
         check_local_init_node(ref c, statement.value, ref scope, initialized);
+
         return InitFlow(initialized, true);
     }
+
     if (base == NODE_THROW) {
         let statement: ThrowNode = get_throw_node(ref c.arena, node);
         check_local_init_node(ref c, statement.value, ref scope, initialized);
+
         return InitFlow(initialized, true);
     }
+
     if (base == NODE_BREAK || base == NODE_CONTINUE) {
         return InitFlow(initialized, true);
     }
     if (base == NODE_BINOP || base == NODE_IS || base == NODE_IS_NOT) {
         let binary: BinOpNode = get_binop_node(ref c.arena, node);
         let left_flow: InitFlow = check_local_init_node(ref c, binary.left, ref scope, initialized);
+
         return check_local_init_node(ref c, binary.right, ref scope, left_flow.initialized);
     }
+
     if (base == NODE_UNARYOP) {
         let unary: UnaryOpNode = get_unary_node(ref c.arena, node);
         return check_local_init_node(ref c, unary.node, ref scope, initialized);
     }
+
     if (base == NODE_POSTFIX) {
         let postfix: PostfixOpNode = get_postfix_node(ref c.arena, node);
         return check_local_init_node(ref c, postfix.node, ref scope, initialized);
     }
+
     if (base == NODE_REF) {
         let reference: RefNode = get_ref_node(ref c.arena, node);
         return check_local_init_node(ref c, reference.node, ref scope, initialized);
     }
+
     if (base == NODE_DEREF) {
         let dereference: DerefNode = get_deref_node(ref c.arena, node);
         return check_local_init_node(ref c, dereference.node, ref scope, initialized);
     }
+
     if (base == NODE_TRY_UNWRAP) {
         let unwrap: TryUnwrapNode = get_try_unwrap_node(ref c.arena, node);
         return check_local_init_node(ref c, unwrap.expr, ref scope, initialized);
     }
+
     if (base == NODE_CALL) {
         let call: CallNode = get_call_node(ref c.arena, node);
         let state: Vector(String) = check_local_init_node(ref c, call.callee, ref scope, initialized).initialized;
-        let i: Int = 0;
-        while (call.args is !null && i < call.args.length()) {
+        for (let i: Int = 0; i < call.args.length(); i++) {
             let arg: ArgNode = call.args[i];
             state = check_local_init_node(ref c, arg.val, ref scope, state).initialized;
-            i += 1;
         }
+
         return InitFlow(state, false);
     }
+
     if (base == NODE_FIELD_ACCESS) {
         let access: FieldAccessNode = get_field_access_node(ref c.arena, node);
         return check_local_init_node(ref c, access.obj, ref scope, initialized);
     }
+
     if (base == NODE_FIELD_ASSIGN) {
         let assignment: FieldAssignNode = get_field_assign_node(ref c.arena, node);
         let object_flow: InitFlow = check_local_init_node(ref c, assignment.obj, ref scope, initialized);
+
         return check_local_init_node(ref c, assignment.value, ref scope, object_flow.initialized);
     }
+
     if (base == NODE_PTR_ASSIGN) {
         let assignment: PtrAssignNode = get_ptr_assign_node(ref c.arena, node);
         let pointer_flow: InitFlow = check_local_init_node(ref c, assignment.pointer, ref scope, initialized);
+
         return check_local_init_node(ref c, assignment.value, ref scope, pointer_flow.initialized);
     }
+
     if (base == NODE_INDEX_ACCESS) {
         let access: IndexAccessNode = get_index_access_node(ref c.arena, node);
         let target_flow: InitFlow = check_local_init_node(ref c, access.target, ref scope, initialized);
+
         return check_local_init_node(ref c, access.index_node, ref scope, target_flow.initialized);
     }
+
     if (base == NODE_INDEX_ASSIGN) {
         let assignment: IndexAssignNode = get_index_assign_node(ref c.arena, node);
         let target_flow: InitFlow = check_local_init_node(ref c, assignment.target, ref scope, initialized);
         let index_flow: InitFlow = check_local_init_node(ref c, assignment.index_node, ref scope, target_flow.initialized);
+
         return check_local_init_node(ref c, assignment.value, ref scope, index_flow.initialized);
     }
+
     if (base == NODE_SLICE_ACCESS) {
         let access: SliceAccessNode = get_slice_access_node(ref c.arena, node);
         let state: Vector(String) = check_local_init_node(ref c, access.target, ref scope, initialized).initialized;
         state = check_local_init_node(ref c, access.start_idx, ref scope, state).initialized;
+
         return check_local_init_node(ref c, access.end_idx, ref scope, state);
     }
+
     if (base == NODE_VECTOR_LIT) {
         let vector: VectorLitNode = get_vector_lit_node(ref c.arena, node);
         let state: Vector(String) = initialized;
-        let i: Int = 0;
-        while (vector.elements is !null && i < vector.elements.length()) {
+        for (let i: Int = 0; i < vector.elements.length(); i++) {
             let element: ArgNode = vector.elements[i];
             state = check_local_init_node(ref c, element.val, ref scope, state).initialized;
-            i += 1;
         }
+
         return InitFlow(state, false);
     }
+
     if (base == NODE_MAP_LIT) {
         let map: MapLitNode = get_map_lit_node(ref c.arena, node);
         let state: Vector(String) = initialized;
-        let i: Int = 0;
-        while (map.pairs is !null && i < map.pairs.length()) {
+        for (let i: Int = 0; i < map.pairs.length(); i++) {
             let pair: MapPairNode = map.pairs[i];
             state = check_local_init_node(ref c, pair.key, ref scope, state).initialized;
             state = check_local_init_node(ref c, pair.value, ref scope, state).initialized;
-            i += 1;
         }
+
         return InitFlow(state, false);
     }
+
     if (base == NODE_FUNC_DEF) {
         let function: FunctionDefNode = get_func_def_node(ref c.arena, node);
         let captures: CaptureScope = CaptureScope(local_vars=Dict(), captured_vars=Dict(), captured_list=[]);
         let i: Int = 0;
-        while (function.params is !null && i < function.params.length()) {
+        for (; i < function.params.length(); i++) {
             let param: ParamNode = function.params[i];
             captures.local_vars.put(param.name_tok.value, true);
-            i += 1;
         }
+
         analyze_captures(c.arena, function.body, captures);
-        i = 0;
-        while (i < captures.captured_list.length()) {
+        for (i = 0; i < captures.captured_list.length(); i++) {
             read_local_init(ref scope, initialized, captures.captured_list[i], function.pos);
-            i += 1;
         }
+
         return InitFlow(initialized, false);
     }
+
     return InitFlow(initialized, false);
 }
 
@@ -500,7 +539,7 @@ func class_requires_initialization(ref c: Compiler, info: Optional(StructInfo)) 
 
     let class_node: ClassDefNode = get_class_def_node(ref c.arena, record.init_body);
     let fields: Vector(NodeID) = class_node.fields;
-    for (let i: Int = 0; fields is !null && i < fields.length(); i++) {
+    for (let i: Int = 0; i < fields.length(); i++) {
         let field: VarDeclareNode = get_var_decl_node(ref c.arena, fields[i]);
         if (!has_node(field.value)) { return true; }
     }
@@ -524,7 +563,7 @@ func check_init_node(ref c: Compiler, class_name: String, node: NodeID, required
     if (base == NODE_BLOCK) {
         let block: BlockNode = get_block_node(ref c.arena, node);
         let state: Vector(String) = initialized;
-        for (let i: Int = 0; block.stmts is !null && i < block.stmts.length(); i++) {
+        for (let i: Int = 0; i < block.stmts.length(); i++) {
             let flow: InitFlow = check_init_node(
                 ref c, class_name, block.stmts[i], required, known_fields, state, receiver
             );
@@ -543,7 +582,7 @@ func check_init_node(ref c: Compiler, class_name: String, node: NodeID, required
 
         let selected: Int = fold_target_cond(ref c, branch.condition);
         let condition: Int = node_tag(branch.condition);
-        if (condition != 0 && condition == NODE_BOOL) {
+        if (condition == NODE_BOOL) {
             let boolean: BooleanNode = get_bool_node(ref c.arena, branch.condition);
             selected = boolean.value;
         }
@@ -786,7 +825,7 @@ func check_init_node(ref c: Compiler, class_name: String, node: NodeID, required
             }
         }
 
-        for (let i: Int = 0; call.args is !null && i < call.args.length(); i++) {
+        for (let i: Int = 0; i < call.args.length(); i++) {
             let arg: ArgNode = call.args[i];
             check_init_node(
                 ref c, class_name, arg.val, required, known_fields, initialized, receiver
@@ -940,7 +979,7 @@ func check_init_node(ref c: Compiler, class_name: String, node: NodeID, required
 
     if (base == NODE_VECTOR_LIT) {
         let vector: VectorLitNode = get_vector_lit_node(ref c.arena, node);
-        for (let i: Int = 0; vector.elements is !null && i < vector.elements.length(); i++) {
+        for (let i: Int = 0; i < vector.elements.length(); i++) {
             let element: ArgNode = vector.elements[i];
             check_init_node(
                 ref c, class_name, element.val, required, known_fields, initialized, receiver
@@ -952,7 +991,7 @@ func check_init_node(ref c: Compiler, class_name: String, node: NodeID, required
 
     if (base == NODE_MAP_LIT) {
         let map: MapLitNode = get_map_lit_node(ref c.arena, node);
-        for (let i: Int = 0; map.pairs is !null && i < map.pairs.length(); i++) {
+        for (let i: Int = 0; i < map.pairs.length(); i++) {
             let pair: MapPairNode = map.pairs[i];
             check_init_node(
                 ref c, class_name, pair.key, required, known_fields, initialized, receiver
@@ -986,7 +1025,7 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
 
     let fields: Vector(NodeID) = node.fields;
     let i: Int = 0;
-    for (; fields is !null && i < fields.length(); i++) {
+    for (; i < fields.length(); i++) {
         let field: VarDeclareNode = get_var_decl_node(ref c.arena, fields[i]);
         let name: String = field.name_tok.value;
         known_fields.append(name);
@@ -1015,7 +1054,7 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
         default_state.append("$super");
     }
 
-    for (i = 0; fields is !null && i < fields.length(); i++) {
+    for (i = 0; i < fields.length(); i++) {
         let field: VarDeclareNode = get_var_decl_node(ref c.arena, fields[i]);
         if (has_node(field.value)) {
             check_init_node(
@@ -1036,7 +1075,7 @@ func check_class_initialization(ref c: Compiler, class_name: String, node: Class
 
     let initializer_id: NodeID = NO_NODE;
     let methods: Vector(NodeID) = node.methods;
-    for (i = 0; methods is !null && i < methods.length(); i++) {
+    for (i = 0; i < methods.length(); i++) {
         let method_node: MethodDefNode = get_method_def_node(ref c.arena, methods[i]);
         if (method_node.name_tok.value == "$init") {
             initializer_id = methods[i];
@@ -1130,6 +1169,7 @@ func emit_class_field_initializers(ref c: Compiler, class_info: StructInfo, obje
 
 func must_terminate(ref c: Compiler, node: NodeID) -> Bool {
     if (!has_node(node)) { return false; }
+
     let base: Int = node_tag(node);
 
     if (base == NODE_RETURN || base == NODE_BREAK ||
@@ -1139,7 +1179,8 @@ func must_terminate(ref c: Compiler, node: NodeID) -> Bool {
 
     if (base == NODE_BLOCK) {
         let block: BlockNode = get_block_node(ref c.arena, node);
-        if (block.stmts is null || block.stmts.length() == 0) { return false; }
+        if (block.stmts.length() == 0) { return false; }
+
         return must_terminate(ref c, block.stmts[block.stmts.length() - 1]);
     }
 
@@ -1165,11 +1206,12 @@ func must_terminate(ref c: Compiler, node: NodeID) -> Bool {
     if (base == NODE_WHILE) {
         let loop: WhileNode = get_while_node(ref c.arena, node);
         let condition: Int = node_tag(loop.condition);
-        if (condition != 0 && condition == NODE_BOOL) {
+        if (condition == NODE_BOOL) {
             let boolean: BooleanNode = get_bool_node(ref c.arena, loop.condition);
             return boolean.value == 1 && !has_loop_break(ref c, loop.body);
         }
     }
+
     if (base == NODE_FOR) {
         let loop: ForNode = get_for_node(ref c.arena, node);
         if (!has_node(loop.cond) && !has_loop_break(ref c, loop.body)) { return true; }
@@ -1181,32 +1223,36 @@ func must_terminate(ref c: Compiler, node: NodeID) -> Bool {
             }
         }
     }
+
     return false;
 }
 
 func has_loop_break(ref c: Compiler, node: NodeID) -> Bool {
     if (!has_node(node)) { return false; }
+
     let base: Int = node_tag(node);
     if (base == NODE_BREAK) { return true; }
     if (base == NODE_WHILE || base == NODE_FOR) { return false; }
     if (base == NODE_BLOCK) {
         let block: BlockNode = get_block_node(ref c.arena, node);
-        let i: Int = 0;
-        while (block.stmts is !null && i < block.stmts.length()) {
+        for (let i: Int = 0; i < block.stmts.length(); i++) {
             if (has_loop_break(ref c, block.stmts[i])) { return true; }
-            i += 1;
         }
+
         return false;
     }
+
     if (base == NODE_IF) {
         let branch: IfNode = get_if_node(ref c.arena, node);
         return has_loop_break(ref c, branch.body) ||
                has_loop_break(ref c, branch.else_body);
     }
+
     if (base == NODE_CATCH) {
         let caught: CatchNode = get_catch_node(ref c.arena, node);
         return has_loop_break(ref c, caught.stmt) ||
                has_loop_break(ref c, caught.body);
     }
+
     return false;
 }
