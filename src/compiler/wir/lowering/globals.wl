@@ -198,6 +198,10 @@ func wir_lower_global_decl(ref types: WirTypeMap, ref source: Compiler, ref prog
 
     update_symbol(ref source, source_name, symbol);
     wir_record_numeric_constant(ref source, node, source_type, register_name);
+    if (node.is_const && has_node(node.value)) {
+        source.static_constants.put(register_name, StaticConstant(node=node.value, source_type=source_type, context=capture_type_context(ref source)));
+        types.static_values.put(register_name, initializer);
+    }
 
     return global_id;
 }
