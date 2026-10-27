@@ -6,6 +6,7 @@ import * from "types.wl"
 import * from "declarations.wl"
 import * from "globals.wl"
 import * from "functions.wl"
+import wir_finish_type_tests from "type_tests.wl"
 import * from "ownership_runtime.wl"
 import * from "target_runtime.wl"
 import * from "../../context.wl"
@@ -536,7 +537,7 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
     }
 
     let i: Int = 0;
-    while (i < modules.length()) {
+    for (; i < modules.length(); i++) {
         let module: ParsedModule = modules[i];
         set_module_context(ref source, module);
         if (!has_node(module.ast) || node_tag(module.ast) != NODE_BLOCK) {
@@ -544,8 +545,6 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
         } else {
             wir_declare_root_items(ref types, ref source, ref program, get_block_node(ref source.arena, module.ast));
         }
-
-        i++;
     }
 
     wir_declare_generic_classes(ref types, ref source, ref program);
@@ -553,15 +552,12 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
 
     if verbose { print("Lowering WIR bodies"); }
 
-    i = 0;
-    while (i < modules.length()) {
+    for (i = 0; i < modules.length(); i++) {
         let module: ParsedModule = modules[i];
         set_module_context(ref source, module);
         if (has_node(module.ast) && node_tag(module.ast) == NODE_BLOCK) {
             wir_lower_root_items(ref types, ref source, ref program, get_block_node(ref source.arena, module.ast));
         }
-
-        i++;
     }
 
     if verbose {
@@ -569,6 +565,7 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
     }
 
     wir_lower_generic_instances(ref types, ref source, ref program);
+
     // a failed instantiation already has a source diagnostic. Do not verify the
     // half-built function and replace it with a list of backend errors.
     if (GLOBAL_ERROR_COUNT > 0) {
@@ -582,11 +579,13 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
 
     wir_emit_required_runtime(ref types, ref source, ref program);
     wir_emit_target_runtime(ref source, ref program, types.errors);
+    wir_finish_type_tests(ref types, ref source, ref program);
     if verbose {
         print("Verifying WIR");
     }
 
     wir_verify_lowering(ref types, program, verbose);
+
     return WirLoweringResult(program=program, errors=types.errors);
 }
 
@@ -612,6 +611,7 @@ func wir_lower_module(ref source: Compiler, root_node: NodeID, target: String, p
     }
     wir_emit_required_runtime(ref types, ref source, ref program);
     wir_emit_target_runtime(ref source, ref program, types.errors);
+    wir_finish_type_tests(ref types, ref source, ref program);
     wir_verify_lowering(ref types, program);
 
     return WirLoweringResult(program=program, errors=types.errors);
