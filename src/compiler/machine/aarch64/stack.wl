@@ -3,9 +3,11 @@ import * from "../../wir/model.wl"
 import * from "allocator.wl"
 import A64Register from "model.wl"
 import * from "abi.wl"
+import A64HFA, a64_hfa_type from "../../abi/aapcs64.wl"
 import * from "flow.wl"
 import * from "types.wl"
 import * from "../homes.wl"
+import machine_call_signature from "../calls.wl"
 
 
 struct A64StackSlot(value: WirValueID, offset: Int, size: Int)
@@ -148,7 +150,7 @@ func a64_outgoing_stack(ref program: WirModule, ref function: WirFunction, layou
         for (let j: Int = 0; j < block.instructions.length(); j++) {
             let instruction: WirInstruction = program.arena.instructions[wir_id_index(UInt32(block.instructions[j]))];
             if (instruction.opcode == WirOpcode.Call && instruction.call_type != NO_WIR_TYPE) {
-                let call_type: WirType = program.arena.types[wir_id_index(UInt32(instruction.call_type))];
+                let call_type: WirType = machine_call_signature(ref program, instruction);
                 let state: A64ArgumentState = A64ArgumentState(integer=0, floating=0, stack=0);
                 for (let arg: Int = 0; arg < call_type.parameters.length(); arg++) {
                     let location: A64ArgumentLocation = a64_argument_location(ref program, call_type.parameters[arg], layouts, ref state);
