@@ -143,7 +143,7 @@ func pe_special_section(object: CoffObject, prefix: CoffSpan) -> Bool {
         coff_name_matches(object, prefix, ".gljmp") || coff_name_matches(object, prefix, ".00cfg");
 }
 
-func plan_pe(objects: Vector(CoffObject)) -> PeLayoutResult {
+func plan_pe(objects: Vector(CoffObject), import_object: Int = -1) -> PeLayoutResult {
 // compute PE section RVAs and file offsets before applying relocations
     let layout = PeLayout();
     for (let object_id = 0; object_id < objects.length(); object_id++) {
@@ -173,7 +173,9 @@ func plan_pe(objects: Vector(CoffObject)) -> PeLayoutResult {
                 return pe_layout_error(CoffLinkStatus.Unsupported, object_id, section_id, "PE image section names must fit eight bytes");
             }
 
-            if (input.size != 0U && pe_special_section(object, prefix)) {
+            // only our synthesized import object supplies complete .idata directories.
+            let generated = object_id == import_object && coff_name_matches(object, prefix, ".idata");
+            if (input.size != 0U && pe_special_section(object, prefix) && !generated) {
                 return pe_layout_error(CoffLinkStatus.Unsupported, object_id, section_id, "Input section needs unsupported PE loader metadata");
             }
             if (input.size == 0U) { continue; }
