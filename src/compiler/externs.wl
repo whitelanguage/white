@@ -1,8 +1,10 @@
 // src/compiler/externs.wl
+import "sys"
 import * from "../frontend/ast.wl"
 import * from "../frontend/arena.wl"
 import * from "../frontend/diagnostics.wl"
 import * from "context.wl"
+import get_target_os from "target.wl"
 import check_duplicate_params, register_extern_library from "validation.wl"
 
 
@@ -13,6 +15,18 @@ func normalize_extern_abi(name: String, pos: Position) -> String {
     throw_extern_error(pos, "Unsupported extern ABI '" + name + "'. Expected 'C' or 'system'.");
 
     return "C";
+}
+
+func __link_extern_library(pos: Position) -> Bool {
+// the shared std source imports both platform modules before target branches are folded
+    if (get_target_os() == sys.Os.Windows || !pos.fn.ends_with("/internal/platform/windows.wl")) {
+        return true;
+    }
+
+    let root: Optional(String) = sys.env.get_env("WL_PATH");
+    if (root is null) { return true; }
+
+    return pos.fn != to_normpath(root + "/std/internal/platform/windows.wl");
 }
 
 func register_extern(ref c: Compiler, node: ExternFuncNode) -> Void {
@@ -69,7 +83,12 @@ func register_extern(ref c: Compiler, node: ExternFuncNode) -> Void {
         ret_type=result, arg_types=types, arg_names=names, is_varargs=node.is_varargs,
         abi_name=abi, mutates_self=false, ann_flags=0, compiler_link_name="",
         variadic_param=0, default_args=[], ref_body=NodeID(0U), ref_context=null, ref_bindings=null));
-    register_extern_library(ref c, node.link_name, node.pos);
+    if (__link_extern_library(node.pos)) {
+        register_extern_library(ref c, node.link_name, node.pos);
+    }
+    if (node.link_name.length() != 0) {
+        c.extern_libraries.append(ExternLibrary(symbol=node.name_tok.value, library=node.link_name));
+    }
 }
 
 func register_extern_block(ref c: Compiler, node: ExternBlockNode) -> Void {
