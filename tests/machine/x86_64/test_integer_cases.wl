@@ -6,7 +6,7 @@ import * from "../../../src/compiler/wir/model.wl"
 import * from "../../../src/compiler/wir/builder.wl"
 import verify_wir from "../../../src/compiler/wir/verify.wl"
 import * from "../../../src/compiler/machine/x86_64/lowering.wl"
-import X86ModuleResult from "../../../src/compiler/machine/x86_64/model.wl"
+import X86ModuleResult, X86Object from "../../../src/compiler/machine/x86_64/model.wl"
 import x86_lower_module from "../../../src/compiler/machine/x86_64/module.wl"
 import * from "../../../src/compiler/machine/x86_64/coff.wl"
 
@@ -53,12 +53,14 @@ func main() -> Int {
         IntegerCase(32, true, WirOpcode.Not, 2147483648UL, 0UL, 2147483647UL, false),
         IntegerCase(64, true, WirOpcode.Not, 9223372036854775808UL, 0UL, 9223372036854775807UL, false)
     ];
+
     let program: WirModule = new_wir_module("x86_64-pc-windows-msvc", 64);
     let i32: WirTypeID = wir_signed_int_type(ref program, 32);
     let main_id: WirFuncID = wir_add_function(ref program, "main", [], i32, false, WirLinkage.Exported, WirABI.White);
     let block: WirBlockID = wir_add_block(ref program, main_id, "entry", []);
+
     let i: Int = 0;
-    while (i < cases.length()) {
+    for (; i < cases.length(); i++) {
         let item: IntegerCase = cases[i];
         let scalar: WirTypeID = wir_signed_int_type(ref program, item.bits);
         if (item.unsigned) { scalar = wir_unsigned_int_type(ref program, item.bits); }
@@ -67,12 +69,15 @@ func main() -> Int {
         let parameters: Vector(WirValueID) = program.arena.functions[wir_id_index(UInt32(function))].parameters;
         let right: WirValueID = parameters[1];
         if (item.immediate) { right = wir_const_int(ref program, scalar, UInt128(item.right)); }
+
         let result: WirValueID = NO_WIR_VALUE;
+
         if (item.opcode == WirOpcode.Negate || item.opcode == WirOpcode.Not) {
             result = wir_unary(ref program, entry, item.opcode, scalar, parameters[0], "result", no_wir_location());
         } else {
             result = wir_binary(ref program, entry, item.opcode, scalar, parameters[0], right, "result", no_wir_location());
         }
+
         wir_return(ref program, entry, result, no_wir_location());
 
         let signature: WirTypeID = wir_function_type(ref program, [scalar, scalar], scalar, false, WirABI.White);
@@ -82,34 +87,39 @@ func main() -> Int {
         wir_binary(ref program, block, WirOpcode.Add, i32, wir_const_int(ref program, i32, UInt128(1U)), wir_const_int(ref program, i32, UInt128(1U)), "clobber", no_wir_location());
         let next: WirBlockID = wir_add_block(ref program, main_id, "next_" + i, []);
         let fail: WirBlockID = wir_add_block(ref program, main_id, "fail_" + i, []);
+
         wir_append(ref program, block, WirOpcode.Branch, program.void_type, [condition], [wir_edge(next, []), wir_edge(fail, [])], no_wir_location());
         wir_return(ref program, fail, wir_const_int(ref program, i32, UInt128(UInt32(i + 1))), no_wir_location());
         block = next;
-        i++;
     }
+
     wir_return(ref program, block, wir_const_int(ref program, i32, UInt128(0U)), no_wir_location());
     let errors: Vector(String) = verify_wir(program);
     if (errors.length() != 0) {
         print("FAIL: invalid integer cases: ", errors[0]);
         return 1;
     }
+
     let lowered: X86ModuleResult = x86_lower_module(ref program);
     if (lowered.errors.length() != 0) {
         print("FAIL: integer cases lowering: ", lowered.errors[0]);
         return 1;
     }
-    let object: Vector(Byte) = coff_object_for_text_symbols(lowered.bytes, lowered.symbols, lowered.relocations)?;
+
+    let object: Vector(Byte) = coff_object(X86Object(sections=lowered.sections, symbols=lowered.symbols, relocations=lowered.relocations))?;
     catch(err) {
         print("FAIL: integer cases COFF output");
         return 1;
     }
+
     print("PASS: x86_64 integer cases");
     print("OBJECT-BEGIN");
-    i = 0;
-    while (i < object.length()) {
+
+    for (i = 0; i < object.length(); i++) {
         print(Int(object[i]));
-        i++;
     }
+
     print("OBJECT-END");
+
     return 0;
 }

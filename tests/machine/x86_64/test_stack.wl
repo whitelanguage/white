@@ -16,6 +16,7 @@ func main() -> Int {
     let entry: WirBlockID = wir_add_block(ref program, function_id, "entry", []);
     let slot: WirValueID = wir_stack_alloc(ref program, entry, int_type, "value", no_wir_location());
     let answer: WirValueID = wir_const_int(ref program, int_type, UInt128(42U));
+
     wir_store(ref program, entry, answer, slot, no_wir_location());
 
     let loaded: WirValueID = wir_load(ref program, entry, slot, "loaded", no_wir_location());
@@ -27,10 +28,12 @@ func main() -> Int {
         print("FAIL: x86_64 stack lowering failed: ", lowered.errors[0]);
         return 1;
     }
-    if (lowered.bytes.length() != 33 || lowered.bytes[0] != Byte(85) || lowered.bytes[32] != Byte(195)) {
+
+    if (lowered.bytes.length() != 34 || lowered.bytes[0] != Byte(85) || lowered.bytes[33] != Byte(195)) {
         print("FAIL: unexpected stack frame encoding");
         return 1;
     }
+
     let object: Vector(Byte) = coff_object_for_text("main", lowered.bytes)?;
     catch(err) {
         print("FAIL: could not write stack test object");
@@ -48,11 +51,10 @@ func main() -> Int {
     print("WIR-END");
 
     print("OBJECT-BEGIN");
-    let i: Int = 0;
-    while (i < object.length()) {
+    for (let i: Int = 0; i < object.length(); i++) {
         print(Int(object[i]));
-        i += 1;
     }
+
     print("OBJECT-END");
 
     print("PASS: Stack load and store lowering");
