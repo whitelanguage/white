@@ -322,7 +322,7 @@ func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector
 
         for (let section_id: Int = 0; section_id < object.sections.length(); section_id++) {
             let section: CoffSection = object.sections[section_id];
-            if (section.discarded) { continue; }
+            if (section.discarded || section.collected) { continue; }
             for (let i: Int = 0; i < section.relocs.length(); i++) {
                 let reloc: CoffReloc = section.relocs[i];
                 if (reloc.symbol < 0 || reloc.symbol >= object.symbols.length()) {
