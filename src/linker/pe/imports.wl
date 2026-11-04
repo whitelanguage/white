@@ -75,9 +75,9 @@ func pe_same_import(left: PeImport, right: PeImport) -> Bool {
     return a == b;
 }
 
-func pe_select_imports(objects: Vector(CoffObject), requests: Vector(PeImport), required: Optional(Vector(CoffSymbolRef)) = null) -> PeImportSelection {
+func pe_select_imports(objects: Vector(CoffObject), requests: Vector(PeImport), required: Optional(Vector(CoffSymbolRef)) = null, alternates: Optional(Vector(CoffAlias)) = null) -> PeImportSelection {
 // select DLL imports only for symbols left unresolved by object files
-    let unresolved = coff_resolve_symbols(objects, required);
+    let unresolved = coff_resolve_symbols(objects, required, alternates);
     let i = 0;
     for (; i < unresolved.errors.length(); i++) {
         if (unresolved.errors[i].status != CoffLinkStatus.UndefinedSymbol) {
