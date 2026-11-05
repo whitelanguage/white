@@ -98,7 +98,9 @@ func lower_program_to_machine(
         print("Lowering WIR to x86-64");
     }
 
-    let machine: X86ModuleResult = x86_lower_module(ref lowered.program, verbose, native_link);
+    // section collection is a size policy, ordinary and external-link builds keep their packed text.
+    let split_functions = native_link && (opt_level == "-Os" || opt_level == "-Oz");
+    let machine: X86ModuleResult = x86_lower_module(ref lowered.program, verbose, native_link, split_functions);
     if (machine.errors.length() != 0) {
         return MachinePipelineResult(bytes=[], errors=machine.errors);
     }

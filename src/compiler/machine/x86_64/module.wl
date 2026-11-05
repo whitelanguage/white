@@ -11,6 +11,7 @@ import x86_address_symbol, x86_emit_globals from "data.wl"
 import WirReachability, wir_reachable_symbols from "../../wir/deadcode.wl"
 import * from "lowering.wl"
 import x86_emit_unwind from "unwind.wl"
+import x86_function_section, x86_function_unwind from "coff_functions.wl"
 import * from "types.wl"
 import * from "values.wl"
 import machine_lower_remainders from "../remainder.wl"
@@ -66,10 +67,11 @@ func x86_patch_calls(ref program: WirModule, ref output: X86CodeBuffer, codes: V
     return true;
 }
 
-func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link: Bool = false) -> X86ModuleResult {
+func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link: Bool = false, split_functions: Bool = false) -> X86ModuleResult {
 // required legalization runs here before functions share the final type layouts
     let is_windows: Bool = program.target == "x86_64-pc-windows-msvc";
     let is_linux: Bool = program.target == "x86_64-unknown-linux-gnu";
+    let sectioned = is_windows && native_link && split_functions;
     if ((!is_windows && !is_linux) || !machine_layout_valid(program)) {
         return x86_module_error("the x86_64 machine backend does not support this target");
     }
@@ -84,14 +86,30 @@ func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link
     let codes: Vector(X86FunctionCode) = [];
     let unwind: Vector(X86UnwindRecord) = [];
     let layouts: Vector(WirTypeLayout) = x86_type_layouts(ref program);
-
     let relocations: Vector(X86Relocation) = [];
     let symbols: Vector(X86Symbol) = [];
+    let symbol_names: Dict(String, Bool) = Dict();
+    let object = X86Object(sections=[], symbols=symbols, relocations=relocations);
     let output: X86CodeBuffer = x86_new_code_buffer();
     let reachable: WirReachability = wir_reachable_symbols(program);
+
+    if sectioned {
+        let count = 0;
+        for (let n = 0; n < program.arena.functions.length(); n++) {
+            let function = program.arena.functions[n];
+            if (reachable.functions[n] && (function.linkage != WirLinkage.External || x86_is_memop(function.name))) { count++; }
+        }
+
+        // one code and up to two unwind sections per function, leave room for readonly and writable data.
+        // a size optimization must not make a large program exceed ordinary COFF's section limit.
+        if (count > 10921) {
+            sectioned = false;
+            if verbose { print("Keeping packed text within the ordinary COFF section limit"); }
+        }
+    }
+
     let retain_function: WirFuncID = x86_find_function(ref program, "__wl_retain");
     let release_function: WirFuncID = x86_find_function(ref program, "__wl_release");
-
     // checks share two runtime targets, resolve them once rather than searching
     // every function name again for each checked load and index operation.
     let null_function: WirFuncID = x86_find_function(ref program, "__wl_fail_null");
@@ -119,15 +137,33 @@ func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link
             }
 
             codes.append(X86FunctionCode(function=function_id, offset=offset, bytes=lowered.bytes, calls=lowered.calls));
-            if (is_windows && lowered.unwind.length() != 0) {
+            let section = ".text";
+            let symbol_offset = UInt32(offset);
+            if sectioned {
+                section = x86_function_section(function_index);
+                symbol_offset = 0U;
+                // packed text had no padding between functions, size builds keep that density.
+                object.sections.append(X86CodeSection(name=section, bytes=lowered.bytes, alignment=1, executable=true, writable=false, comdat=1U));
+            }
+
+            if (is_windows && !sectioned && lowered.unwind.length() != 0) {
                 unwind.append(X86UnwindRecord(begin=offset, end=output.bytes.length(), bytes=lowered.unwind));
             }
 
-            symbols.append(X86Symbol(name=function.name, section=".text", offset=UInt32(offset), external=function.linkage == WirLinkage.Exported));
+            symbols.append(X86Symbol(name=function.name, section=section, offset=symbol_offset, external=function.linkage == WirLinkage.Exported));
+            symbol_names.put(function.name, true);
+            if (sectioned && !x86_function_unwind(ref object, function_index, function.name, lowered.bytes.length(), lowered.unwind)) {
+                return x86_module_error("cannot emit function unwind tables");
+            }
 
             for (i = 0; i < lowered.relocations.length(); i++) {
                 let relocation: X86Relocation = lowered.relocations[i];
-                relocation.offset += UInt32(offset);
+                if sectioned {
+                    relocation.section = section;
+                } else {
+                    relocation.offset += UInt32(offset);
+                }
+
                 relocations.append(relocation);
             }
         }
@@ -143,10 +179,19 @@ func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link
             }
 
             let target: WirFunction = program.arena.functions[target_index];
-            if (is_linux || target.linkage == WirLinkage.External) {
+            if (is_linux || sectioned || target.linkage == WirLinkage.External) {
                 let kind = X86RelocationKind.Rel32;
                 if is_linux { kind = X86RelocationKind.Call32; }
-                relocations.append(X86Relocation(section=".text", offset=UInt32(code.offset + call.offset), kind=kind, symbol=target.name, addend=0L));
+
+                let section = ".text";
+                let at = code.offset + call.offset;
+
+                if sectioned {
+                    section = x86_function_section(wir_id_index(UInt32(code.function)));
+                    at = call.offset;
+                }
+
+                relocations.append(X86Relocation(section=section, offset=UInt32(at), kind=kind, symbol=target.name, addend=0L));
             }
         }
     }
@@ -154,21 +199,27 @@ func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link
     for (function_index = 0; function_index < program.arena.functions.length(); function_index++) {
         let function: WirFunction = program.arena.functions[function_index];
         if (reachable.functions[function_index] && function.linkage == WirLinkage.External) {
-            let duplicate = false;
-            for (let symbol_index = 0; symbol_index < symbols.length(); symbol_index++) {
-                if (symbols[symbol_index].name == function.name) { duplicate = true; }
-            }
-
-            if (!duplicate) {
+            if (!symbol_names.contains_key(function.name)) {
                 if (x86_is_memop(function.name)) {
                     let offset: Int = output.bytes.length();
                     if (!x86_emit_memop(ref output, function.name)) {
                         return x86_module_error("cannot emit machine memory support");
                     }
-                    symbols.append(X86Symbol(name=function.name, section=".text", offset=UInt32(offset), external=true));
+                    let section = ".text";
+                    let at = UInt32(offset);
+                    if sectioned {
+                        section = x86_function_section(function_index);
+                        at = 0U;
+                        let bytes: Vector(Byte) = [];
+                        for (let b = offset; b < output.bytes.length(); b++) { bytes.append(output.bytes[b]); }
+                        object.sections.append(X86CodeSection(name=section, bytes=bytes, alignment=1, executable=true, writable=false, comdat=1U));
+                    }
+                    symbols.append(X86Symbol(name=function.name, section=section, offset=at, external=true));
                 } else {
                     symbols.append(X86Symbol(name=function.name, section="", offset=0U, external=true));
                 }
+
+                symbol_names.put(function.name, true);
             }
         }
     }
@@ -176,9 +227,10 @@ func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link
     if (!is_linux && !x86_patch_calls(ref program, ref output, codes)) {
         return x86_module_error("the x86_64 lowering could not resolve a direct call target");
     }
-
-    let object: X86Object = X86Object(sections=[X86CodeSection(name=".text", bytes=output.bytes, alignment=16, executable=true, writable=false)], symbols=symbols, relocations=relocations);
-    if (is_windows && !x86_emit_unwind(ref object, unwind)) {
+    if (!sectioned) {
+        object.sections.append(X86CodeSection(name=".text", bytes=output.bytes, alignment=16, executable=true, writable=false));
+    }
+    if (is_windows && !sectioned && !x86_emit_unwind(ref object, unwind)) {
         return x86_module_error("cannot emit Windows unwind tables");
     }
     if verbose {

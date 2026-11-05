@@ -17,7 +17,7 @@ struct CoffReachable(
 struct CoffCollection(objects: Vector(CoffObject) = [], errors: Vector(CoffLinkError) = [], removed: Int = 0)
 
 func coff_has_gc_sections(objects: Vector(CoffObject)) -> Bool {
-// skip GC unless at least one COMDAT section exists
+// bail out early if no object has collectable COMDAT sections
     for (let obj = 0; obj < objects.length(); obj++) {
         for (let sec = 0; sec < objects[obj].sections.length(); sec++) {
             let section = objects[obj].sections[sec];
