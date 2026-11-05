@@ -1,5 +1,6 @@
 // src/compiler/machine/x86_64/coff.wl
 import * from "model.wl"
+import coff_plan from "coff_layout.wl"
 
 
 // COFF object fields are little-endian. The timestamp is always zero, this also
@@ -35,18 +36,6 @@ func coff_emit_name(ref output: Vector(Byte), name: String, width: Int) -> Bool 
     return true;
 }
 
-func coff_find_name(names: Vector(String), name: String) -> Int {
-    let i = 0;
-
-    while (i < names.length()) {
-        if (names[i] == name) { return i; }
-
-        i++;
-    }
-
-    return -1;
-}
-
 func coff_find_symbol(symbols: Vector(X86Symbol), name: String) -> Int {
     let i = 0;
 
@@ -77,17 +66,6 @@ func coff_emit_symbol_name(ref output: Vector(Byte), name: String, offsets: Dict
     return true;
 }
 
-func coff_section_index(sections: Vector(X86CodeSection), name: String) -> Int {
-    let i: Int = 0;
-
-    while (i < sections.length()) {
-        if (sections[i].name == name) { return i; }
-        i++;
-    }
-
-    return -1;
-}
-
 func coff_alignment_bits(alignment: Int) -> UInt32 {
     if (alignment == 0) {
         return 0U;
@@ -104,260 +82,155 @@ func coff_alignment_bits(alignment: Int) -> UInt32 {
     return code << 20U;
 }
 
+func coff_section_name(ref output: Vector(Byte), name: String, offsets: Dict(String, Int)) -> Bool {
+    if (name.length() <= 8 && name[0] != Byte(47)) {
+        return coff_emit_name(ref output, name, 8);
+    }
+
+    let offset = offsets.get(name)?;
+    catch(err) { return false; }
+
+    return coff_emit_name(ref output, "/" + offset, 8);
+}
+
+func coff_emit_section_def(ref output: Vector(Byte), section: X86CodeSection, number: Int, parent: Int, count: Int, offsets: Dict(String, Int)) -> Bool {
+// a COMDAT definition precedes its key symbol, associative auxiliaries carry the owner's section number
+    if (!coff_emit_symbol_name(ref output, section.name, offsets)) { return false; }
+
+    coff_emit_u32(ref output, 0U);
+    coff_emit_u16(ref output, UInt32(number));
+    coff_emit_u16(ref output, 0U);
+    output.append(Byte(3));
+    output.append(Byte(1));
+
+    coff_emit_u32(ref output, UInt32(section.bytes.length()));
+    let relocs = count;
+    if (relocs > 65535) { relocs = 65535; }
+    coff_emit_u16(ref output, UInt32(relocs));
+    coff_emit_u16(ref output, 0U);
+    coff_emit_u32(ref output, 0U);
+    coff_emit_u16(ref output, UInt32(parent + 1));
+    output.append(Byte(section.comdat));
+    output.append(Byte(0));
+    coff_emit_u16(ref output, 0U);
+
+    return true;
+}
+
 func coff_object(input: X86Object) -> Vector(Byte)? {
-    if (input.sections.length() == 0 || input.sections.length() > 32767 ||
-        input.symbols.length() == 0) {
-        throw Error.InvalidArgument;
-    }
-
-    let long_names: Vector(String) = [];
-    let symbol_indices: Dict(String, Int) = Dict();
-    let name_offsets: Dict(String, Int) = Dict();
-    let string_table_size: Long = 4L;
-    let i: Int = 0;
-    while (i < input.sections.length()) {
-        let section: X86CodeSection = input.sections[i];
-
-        if (section.name.length() == 0 || section.name.length() > 8 ||
-            coff_section_index(input.sections, section.name) != i) {
-            throw Error.InvalidArgument;
-        }
-
-        if (section.alignment < 0 || section.alignment > 8192 ||
-            (section.alignment != 0 && (section.alignment & (section.alignment - 1)) != 0)) {
-            throw Error.InvalidArgument;
-        }
-
-        i++;
-    }
-
-    for (i = 0; i < input.symbols.length(); i++) {
-        let symbol: X86Symbol = input.symbols[i];
-
-        if (symbol.name.length() == 0 || symbol_indices.contains_key(symbol.name)) {
-            throw Error.InvalidArgument;
-        }
-
-        symbol_indices.put(symbol.name, i + 1);
-        let section: Int = coff_section_index(input.sections, symbol.section);
-
-        if (symbol.section.length() != 0 && (section < 0 || symbol.offset > UInt32(input.sections[section].bytes.length()))) {
-            throw Error.InvalidArgument;
-        }
-
-        if (symbol.name.length() > 8) {
-            name_offsets.put(symbol.name, Int(string_table_size));
-            string_table_size += Long(symbol.name.length()) + 1L;
-            if (string_table_size > 2147483647L) {
-                throw Error.Overflow;
-            }
-
-            long_names.append(symbol.name);
-        }
-    }
-
-    let counts: Vector(Int) = [];
-    for (i = 0; i < input.sections.length(); i++) {
-        counts.append(0);
-    }
-
-    for (i = 0; i < input.relocations.length(); i++) {
-        let relocation: X86Relocation = input.relocations[i];
-        let section: Int = coff_section_index(input.sections, relocation.section);
-        let width: UInt64 = 4UL;
-
-        if (relocation.kind == X86RelocationKind.Abs64) {
-            width = 8UL;
-        } else if (relocation.kind != X86RelocationKind.Rel32 && relocation.kind != X86RelocationKind.Call32 && relocation.kind != X86RelocationKind.Addr32NB) {
-            throw Error.InvalidArgument;
-        }
-
-        if (section < 0 || UInt64(relocation.offset) + width > UInt64(input.sections[section].bytes.length())) {
-            throw Error.InvalidArgument;
-        }
-
-        let symbol_index = 0;
-
-        symbol_index = symbol_indices.get(relocation.symbol)?;
-        catch(err) { symbol_index = 0; }
-
-        if (symbol_index == 0) { throw Error.InvalidArgument; }
-
-        if ((relocation.kind == X86RelocationKind.Rel32 || relocation.kind == X86RelocationKind.Call32) &&
-            (relocation.addend < -2147483648L || relocation.addend > 2147483647L)) {
-            throw Error.InvalidArgument;
-        }
-
-        if (relocation.kind == X86RelocationKind.Addr32NB && (relocation.addend < 0L || relocation.addend > 4294967295L)) {
-            throw Error.InvalidArgument;
-        }
-
-        counts[section] = counts[section] + 1;
-    }
-
-    // work out the whole file layout before writing the first header. Relocation
-    // and symbol offsets point forward, keeping them here avoids a patching pass.
-    let raw_offsets: Vector(UInt32) = [];
-    let relocation_offsets: Vector(UInt32) = [];
-    let offset: Long = 20L + Long(input.sections.length()) * 40L;
-
-    for (i = 0; i < input.sections.length(); i++) {
-        raw_offsets.append(UInt32(offset));
-        offset += Long(input.sections[i].bytes.length());
-        relocation_offsets.append(UInt32(offset));
-        offset += Long(counts[i]) * 10L;
-
-        if (counts[i] > 65535) { offset += 10L; }
-        if (offset > 2147483647L) {
-            throw Error.Overflow;
-        }
-    }
-
-    let symbol_offset: UInt32 = UInt32(offset);
-    offset += Long(input.symbols.length()) * 18L;
-    if (offset + string_table_size > 2147483647L) {
-        throw Error.Overflow;
-    }
-
+    let plan = coff_plan(input)?;
     let output: Vector(Byte) = [];
     coff_emit_u16(ref output, 34404U);
     coff_emit_u16(ref output, UInt32(input.sections.length()));
     coff_emit_u32(ref output, 0U);
-    coff_emit_u32(ref output, symbol_offset);
-    coff_emit_u32(ref output, UInt32(input.symbols.length()));
+    coff_emit_u32(ref output, plan.symbol_offset);
+    coff_emit_u32(ref output, UInt32(input.symbols.length() + plan.aux_count));
     coff_emit_u16(ref output, 0U);
     coff_emit_u16(ref output, 4U);
 
-    for (i = 0; i < input.sections.length(); i++) {
-        let section: X86CodeSection = input.sections[i];
-
-        if (!coff_emit_name(ref output, section.name, 8)) {
-            throw Error.InvalidArgument;
-        }
+    for (let i = 0; i < input.sections.length(); i++) {
+        let section = input.sections[i];
+        if (!coff_section_name(ref output, section.name, plan.name_offsets)) { throw Error.InvalidArgument; }
 
         coff_emit_u32(ref output, 0U);
         coff_emit_u32(ref output, 0U);
         coff_emit_u32(ref output, UInt32(section.bytes.length()));
-        if (section.bytes.length() == 0) {
-            coff_emit_u32(ref output, 0U);
-        } else {
-            coff_emit_u32(ref output, raw_offsets[i]);
-        }
+        let raw = 0U;
+        let reloc = 0U;
 
-        if (counts[i] == 0) {
-            coff_emit_u32(ref output, 0U);
-        } else {
-            coff_emit_u32(ref output, relocation_offsets[i]);
-        }
+        if (section.bytes.length() != 0) { raw = plan.raw_offsets[i]; }
+        if (plan.counts[i] != 0) { reloc = plan.relocation_offsets[i]; }
 
+        coff_emit_u32(ref output, raw);
+        coff_emit_u32(ref output, reloc);
         coff_emit_u32(ref output, 0U);
 
-        if (counts[i] > 65535) {
-            coff_emit_u16(ref output, 65535U);
-        } else {
-            coff_emit_u16(ref output, UInt32(counts[i]));
-        }
-
+        let count = plan.counts[i];
+        if (count > 65535) { count = 65535; }
+        coff_emit_u16(ref output, UInt32(count));
         coff_emit_u16(ref output, 0U);
 
-        let flags: UInt32 = 1073741888U;
-
+        let flags = 1073741888U;
         if (section.executable) { flags = 1610612768U; }
         if (section.writable) { flags |= 2147483648U; }
 
-        // linker directives are discarded after consumption, keep them out of the image
+        // directive bytes never become part of the image.
         if (section.name == ".drectve") { flags = 2560U; }
-        if (counts[i] > 65535) { flags |= 16777216U; }
+        if (section.comdat != 0U) { flags |= 4096U; }
+        if (plan.counts[i] > 65535) { flags |= 16777216U; }
         flags |= coff_alignment_bits(section.alignment);
         coff_emit_u32(ref output, flags);
     }
 
-    for (i = 0; i < input.sections.length(); i++) {
-        let section: X86CodeSection = input.sections[i];
-        let j: Int = 0;
-        while (j < section.bytes.length()) {
-            output.append(section.bytes[j]);
-            j++;
-        }
-
-        // the overflow record counts itself but is not a relocation to be applied
-        if (counts[i] > 65535) {
-            coff_emit_u32(ref output, UInt32(counts[i]) + 1U);
+    for (let sec = 0; sec < input.sections.length(); sec++) {
+        let section = input.sections[sec];
+        for (let b = 0; b < section.bytes.length(); b++) { output.append(section.bytes[b]); }
+        // the overflow sentinel counts itself, its index is never a symbol reference.
+        if (plan.counts[sec] > 65535) {
+            coff_emit_u32(ref output, UInt32(plan.counts[sec]) + 1U);
             coff_emit_u32(ref output, 0U);
             coff_emit_u16(ref output, 0U);
         }
 
-        for (j = 0; j < input.relocations.length(); j++) {
-            let relocation: X86Relocation = input.relocations[j];
-
-            if (relocation.section == section.name) {
-                // COFF stores the addend in the section bytes, not in the relocation record
-                let width: Int = 4;
-                let kind: UInt32 = 4U;
-
-                if (relocation.kind == X86RelocationKind.Abs64) {
-                    width = 8;
-                    kind = 1U;
-                } else if (relocation.kind == X86RelocationKind.Addr32NB) {
-                    kind = 3U;
-                }
-
-                let k: Int = 0;
-                while (k < width) {
-                    output[Int(raw_offsets[i] + relocation.offset) + k] = Byte((relocation.addend >> Long(k * 8)) & 255L);
-                    k++;
-                }
-
-                coff_emit_u32(ref output, relocation.offset);
-                let symbol_index = 0;
-                symbol_index = symbol_indices.get(relocation.symbol)?;
-                catch(err) { symbol_index = 0; }
-
-                coff_emit_u32(ref output, UInt32(symbol_index - 1));
-                coff_emit_u16(ref output, kind);
+        let r = plan.heads[sec];
+        while (r >= 0) {
+            let relocation = input.relocations[r];
+            let width = 4;
+            let kind = 4U;
+            if (relocation.kind == X86RelocationKind.Abs64) {
+                width = 8;
+                kind = 1U;
+            } else if (relocation.kind == X86RelocationKind.Addr32NB) {
+                kind = 3U;
             }
+
+            for (let byte_index = 0; byte_index < width; byte_index++) {
+                output[Int(plan.raw_offsets[sec] + relocation.offset) + byte_index] = Byte((relocation.addend >> Long(byte_index * 8)) & 255L);
+            }
+
+            let symbol_index = plan.symbol_ids.get(relocation.symbol)?;
+
+            coff_emit_u32(ref output, relocation.offset);
+            coff_emit_u32(ref output, UInt32(symbol_index - 1));
+            coff_emit_u16(ref output, kind);
+            r = plan.next[r];
         }
     }
 
-    for (i = 0; i < input.symbols.length(); i++) {
-        let symbol: X86Symbol = input.symbols[i];
-
-        if (!coff_emit_symbol_name(ref output, symbol.name, name_offsets)) {
+    for (let def = 0; def < input.sections.length(); def++) {
+        let section = input.sections[def];
+        if (section.comdat != 0U &&
+            !coff_emit_section_def(ref output, section, def + 1, plan.parents[def], plan.counts[def], plan.name_offsets)) {
             throw Error.InvalidArgument;
         }
+    }
 
-        let section: Int = coff_section_index(input.sections, symbol.section);
+    for (let s = 0; s < input.symbols.length(); s++) {
+        let symbol = input.symbols[s];
+        if (!coff_emit_symbol_name(ref output, symbol.name, plan.name_offsets)) { throw Error.InvalidArgument; }
 
-        if (section < 0) {
-            coff_emit_u32(ref output, 0U);
-        } else {
-            coff_emit_u32(ref output, symbol.offset);
+        let section = plan.symbol_sections[s];
+        let value = 0U;
+        let type = 0U;
+
+        if (section >= 0) {
+            value = symbol.offset;
+            if (input.sections[section].executable) { type = 32U; }
         }
 
+        coff_emit_u32(ref output, value);
         coff_emit_u16(ref output, UInt32(section + 1));
-
-        if (symbol.section == ".text") {
-            coff_emit_u16(ref output, 32U);
-        } else {
-            coff_emit_u16(ref output, 0U);
-        }
-
-        if (symbol.external) {
-            output.append(Byte(2));
-        } else {
-            output.append(Byte(3));
-        }
-
+        coff_emit_u16(ref output, type);
+        let storage = Byte(3);
+        if (symbol.external) { storage = Byte(2); }
+        output.append(storage);
         output.append(Byte(0));
     }
 
-    coff_emit_u32(ref output, UInt32(string_table_size));
-    for (i = 0; i < long_names.length(); i++) {
-        let j: Int = 0;
-        while (j < long_names[i].length()) {
-            output.append(long_names[i][j]);
-            j++;
-        }
+    coff_emit_u32(ref output, UInt32(plan.string_size));
+    for (let n = 0; n < plan.names.length(); n++) {
+        let name = plan.names[n];
+        for (let b = 0; b < name.length(); b++) { output.append(name[b]); }
 
         output.append(Byte(0));
     }

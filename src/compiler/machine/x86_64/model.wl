@@ -137,7 +137,9 @@ struct X86CodeSection(
     bytes: Vector(Byte),
     alignment: Int,
     executable: Bool,
-    writable: Bool
+    writable: Bool,
+    comdat: UInt32 = 0U,
+    parent: String = ""
 )
 
 struct X86Object(
