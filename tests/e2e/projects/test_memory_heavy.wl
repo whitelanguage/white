@@ -6,9 +6,9 @@
 class Node {
     let id: Int;
     let data: Int;
-    let next: Node;
+    let next: Optional(Node);
 
-    init(id: Int, data: Int, next: Node) {
+    init(id: Int, data: Int, next: Optional(Node)) {
         self.id = id;
         self.data = data;
         self.next = next;
@@ -20,24 +20,30 @@ struct Rect(top_left: Point, width: Int, height: Int)
 func build_chain(count: Int) -> Node {
     let head: Node = Node(0, 0, null);
     let curr: Node = head;
-    let i: Int = 1;
-    while (i < count) {
-        curr.next = Node(i, i * 10, null);
-        curr = curr.next;
-        i++;
+    for (let i: Int = 1; i < count; i++) {
+        let next = Node(i, i * 10, null);
+        curr.next = next;
+        curr = next;
     }
+
     return head;
 }
 
 func main() -> Int {
     // linked list stress
     let list: Node = build_chain(10);
-    let tail_val: Int = list.next.next.data; // 20
+    let second = list.next;
+    if (second is null) { return 1; }
+
+    let third = second.next;
+    if (third is null) { return 1; }
+
+    let tail_val: Int = third.data; // 20
 
     // nested struct offsets
     let r: Rect = Rect(Point(10, 20), 100, 200);
     let nested_y: Int = r.top_left.y; // 20
-    
+
     // pointer dereference mutation
     let target: Int = 1;
     let ptr p: Int = ref target;
@@ -49,5 +55,6 @@ func main() -> Int {
         print("FAIL: Memory layout or pointer mutation");
         return 1;
     }
+
     return 0;
 }
