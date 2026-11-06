@@ -8,6 +8,8 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from test_archive_driver import archive_bytes
+from test_comdat_driver import object_bytes as section_object, text as text_section
+from test_import_driver import short_import
 
 
 def object_bytes(symbols, code=b"", references=()):
@@ -46,6 +48,10 @@ def alias(name="answer", fallback="fallback", **kwargs):
     return object_bytes([dict(name=name, fallback=fallback, **kwargs), dict(name=fallback)])
 
 
+def directive(rule):
+    return dict(name=".drectve", data=rule.encode("ascii"), flags=0x00100A00)
+
+
 def check_weak(compiler, clang=None):
     repo = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
@@ -62,13 +68,13 @@ def check_weak(compiler, clang=None):
             path.write_bytes(data)
             return path
 
-        def run(inputs, success=True, needle="", source=fixture):
+        def run(inputs, success=True, needle="", source=fixture, flags=()):
             nonlocal checks
             output = root / f"case-{checks}.exe"
             if not success:
                 output.write_bytes(b"untouched")
             result = subprocess.run([str(compiler), str(source), "--backend=machine", "--linker=white",
-                                     "-o", str(output), *map(str, inputs)], cwd=repo, env=env,
+                                     "-o", str(output), *flags, *map(str, inputs)], cwd=repo, env=env,
                                     capture_output=True, timeout=40)
             text = (result.stdout + result.stderr).decode("utf-8", errors="replace")
             assert (result.returncode == 0) == success, (inputs, text)
@@ -84,7 +90,7 @@ def check_weak(compiler, clang=None):
 
         fallback = save("fallback.obj", definition("fallback"))
         weak = save("weak.obj", alias())
-        for mode in (1, 3):
+        for mode in (1, 2, 3):
             current = save(f"mode-{mode}.obj", alias(search=mode))
             run([current, fallback])
             run([fallback, current])
@@ -114,7 +120,6 @@ def check_weak(compiler, clang=None):
                 ("aux-tag", dict(tag=1), "primary symbol"),
                 ("defined", dict(section=1), "weak external record"),
                 ("nonzero", dict(value=1), "weak external record"),
-                ("library-search", dict(search=2), "search mode"),
                 ("zero-search", dict(search=0), "search mode"),
                 ("anti-dependency", dict(search=4), "search mode")):
             run([save(label + ".obj", alias(**changes)), fallback], False, needle)
@@ -127,6 +132,62 @@ def check_weak(compiler, clang=None):
         run([weak, poison, provider])
         run([provider, poison, weak])
         run([save("no-library.obj", alias(search=1)), poison, provider])
+        search = save("search.obj", alias(search=2))
+        original = save("original.lib", archive_bytes([("answer.obj", definition("answer"), ["answer"])]))
+        bad_fallback = save("bad-fallback.lib", archive_bytes([("bad.obj", b"bad COFF", ["fallback"])]))
+        for inputs in ([search, bad_fallback, original], [original, bad_fallback, search]):
+            run(inputs)
+        run([search, original, save("wrong-fallback.obj", definition("fallback", 17))])
+        run([search, poison, provider], False, "Selected archive member")
+        stale_search = save("stale-search.lib", archive_bytes([
+            ("other.obj", definition("other"), ["answer"])]))
+        run([search, stale_search, provider], False, "does not define")
+        run([search, provider])
+        run([provider, search])
+        run([search], False, "undefined")
+        run([search, save("repeat-search.obj", alias(search=2)), provider])
+        for mode in (1, 3):
+            different = save(f"different-search-{mode}.obj", alias(search=mode))
+            run([search, different, fallback], False, "library search modes")
+            run([different, search, fallback], False, "library search modes")
+            run([search, different, save("strong-answer.obj", definition("answer"))])
+        # SEARCH_LIBRARY in an archive member reopens an earlier ordinary demand.
+        searching_lib = save("searching.lib", archive_bytes([("search.obj", alias(search=2), ["answer"])]))
+        run([searching_lib, original, bad_fallback])
+        run([original, searching_lib, bad_fallback])
+        run([searching_lib, provider])
+        # A chain of search-enabled aliases must drain primary demands before following defaults.
+        chain_search = save("search-chain.obj", object_bytes([
+            dict(name="answer", fallback="middle", search=2),
+            dict(name="middle", fallback="fallback", search=2), dict(name="fallback")]))
+        run([chain_search, provider])
+        run([chain_search, original, bad_fallback])
+        search_cycle = save("search-cycle.obj", object_bytes([
+            dict(name="answer", fallback="loop", search=2),
+            dict(name="loop", fallback="answer", search=2)]))
+        run([search_cycle], False, "alias cycle")
+        run([search_cycle, original])
+        run([search_cycle, original, bad_fallback])
+        loop_provider = save("loop.lib", archive_bytes([("loop.obj", definition("loop"), ["loop"])]))
+        run([search_cycle, loop_provider])
+        run([save("mixed-cycle.obj", object_bytes([
+            dict(name="answer", fallback="loop", search=3),
+            dict(name="loop", fallback="answer", search=2)])), loop_provider])
+        search_long = [dict(name="answer", fallback="part0", search=2)]
+        search_long += [dict(name=f"part{i}", fallback=f"part{i + 1}", search=2) for i in range(4096)]
+        search_long += [dict(name="part4096", fallback="fallback", search=2), dict(name="fallback")]
+        run([save("search-long.obj", object_bytes(search_long)), provider])
+        # Ordinary member directives discover the primary library before fallback extraction.
+        late_directive = save("search-default.obj", section_object([directive('/defaultlib:original')]))
+        run([search, late_directive, bad_fallback], flags=("-L", str(root)))
+        discover = save("discover.lib", archive_bytes([("discover.obj", section_object([
+            text_section(key="helper", mode=0), directive('/defaultlib:original')]), ["helper"])]))
+        demand_helper = save("demand-helper.obj", object_bytes([
+            dict(name="invoke", section=1), dict(name="helper")], b"\xe9\0\0\0\0", [(1, 4, "helper")]))
+        run([search, demand_helper, bad_fallback, discover], flags=("-L", str(root)))
+        run([search, late_directive, provider,
+             save("exclude-original.obj", section_object([directive('/nodefaultlib:original')]))],
+            flags=("-L", str(root)))
         # A selected member can itself define a weak alias rather than executable code.
         weak_lib = save("weak.lib", archive_bytes([("weak.obj", alias(), ["answer"])]))
         run([weak_lib, provider])
@@ -150,6 +211,12 @@ def check_weak(compiler, clang=None):
                             '    print("PASS: Weak DLL fallback");\n'
                             '    return 0;\n}\n', encoding="utf-8")
         run([save("import-alias.obj", alias("process_alias", "GetCurrentProcess"))], source=imported)
+        primary_import = save("primary-import.lib", archive_bytes([("import.obj",
+            short_import("process_alias", name_mode=4, dll="kernel32.dll", export="GetCurrentProcess"),
+            ["process_alias", "__imp_process_alias"])]))
+        primary_weak = save("primary-import-weak.obj", alias("process_alias", "wrong_process", search=2))
+        run([primary_weak, primary_import], source=imported)
+        run([primary_weak, primary_import, save("wrong-process.obj", definition("wrong_process", 17))], source=imported)
 
         if clang:
             assembly = root / "independent.s"

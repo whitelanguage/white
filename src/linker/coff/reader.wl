@@ -261,7 +261,7 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
             }
 
             let search = coff_u32(bytes, symbol.aux.offset + 4);
-            if (search != 1U && search != 3U) {
+            if (search != 1U && search != 2U && search != 3U) {
                 return coff_unsupported(symbol.aux.offset + 4, "Unsupported COFF weak external search mode");
             }
 

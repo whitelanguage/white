@@ -4,7 +4,7 @@ import * from "link_model.wl"
 import coff_range from "reader.wl"
 
 
-struct CoffNameEntry(name: CoffSymbolRef, definition: CoffSymbolRef = CoffSymbolRef(), next: Int = -1, fallback: CoffSymbolRef = CoffSymbolRef(), alternate: Bool = false)
+struct CoffNameEntry(name: CoffSymbolRef, definition: CoffSymbolRef = CoffSymbolRef(), next: Int = -1, fallback: CoffSymbolRef = CoffSymbolRef(), alternate: Bool = false, search_library: Bool = false)
 struct CoffNameIndex(buckets: Dict(UInt64, Int) = Dict(), entries: Vector(CoffNameEntry) = [])
 
 func coff_address_symbol(symbol: CoffSymbol) -> Bool {
@@ -103,13 +103,23 @@ func coff_register_object_aliases(objects: Vector(CoffObject), id: Int, ref name
         coff_name_slot(objects, ref names, target);
         if (names.entries[slot].definition.object >= 0) { continue; }
         let previous = names.entries[slot].fallback;
-        if (previous.object >= 0 && !names.entries[slot].alternate && !coff_same_name(objects, previous, target)) {
-            errors.append(CoffLinkError(status=CoffLinkStatus.DuplicateSymbol, object=id, symbol=s, other=previous,
-                message="Conflicting weak external fallbacks"));
-        } else {
-            names.entries[slot].fallback = target;
-            names.entries[slot].alternate = false;
+        if (previous.object >= 0 && !names.entries[slot].alternate) {
+            if (!coff_same_name(objects, previous, target)) {
+                errors.append(CoffLinkError(status=CoffLinkStatus.DuplicateSymbol, object=id, symbol=s, other=previous,
+                    message="Conflicting weak external fallbacks"));
+                continue;
+            }
+
+            if (names.entries[slot].search_library != (symbol.weak_search == 2U)) {
+                errors.append(CoffLinkError(status=CoffLinkStatus.DuplicateSymbol, object=id, symbol=s, other=previous,
+                    message="Conflicting weak external library search modes"));
+                continue;
+            }
         }
+
+        names.entries[slot].fallback = target;
+        names.entries[slot].alternate = false;
+        names.entries[slot].search_library = symbol.weak_search == 2U;
     }
 
     return errors;
@@ -227,7 +237,7 @@ func coff_bind_aliases(objects: Vector(CoffObject), ref names: CoffNameIndex) ->
     return CoffSymbolResult();
 }
 
-func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector(CoffSymbolRef)) = null, alternates: Optional(Vector(CoffAlias)) = null) -> CoffSymbolResult {
+func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector(CoffSymbolRef)) = null, alternates: Optional(Vector(CoffAlias)) = null, bind_aliases: Bool = true) -> CoffSymbolResult {
 // two-pass COFF symbol resolution: collect definitions, then bind references
     let result: CoffSymbolResult = CoffSymbolResult();
     let names: CoffNameIndex = CoffNameIndex();
@@ -257,7 +267,7 @@ func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector
                     !coff_range(object.bytes.length(), Long(symbol.aux.offset), 18L, 1) ||
                     symbol.weak_target < 0 || symbol.weak_target >= object.symbols.length()) {
                     result.errors.append(CoffLinkError(status=CoffLinkStatus.InvalidObject, object=object_id, symbol=symbol_id, message="Invalid COFF weak external record"));
-                } else if (symbol.weak_search != 1U && symbol.weak_search != 3U) {
+                } else if (symbol.weak_search != 1U && symbol.weak_search != 2U && symbol.weak_search != 3U) {
                     result.errors.append(CoffLinkError(status=CoffLinkStatus.Unsupported, object=object_id, symbol=symbol_id, message="Unsupported COFF weak external search mode"));
                 } else if (object.symbols[symbol.weak_target].storage != Byte(2) && object.symbols[symbol.weak_target].storage != Byte(105)) {
                     result.errors.append(CoffLinkError(status=CoffLinkStatus.InvalidObject, object=object_id, symbol=symbol_id, message="Weak external fallback must be external"));
@@ -298,8 +308,10 @@ func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector
         if (added.length() != 0) { return CoffSymbolResult(errors=added); }
     }
 
-    let bound = coff_bind_aliases(objects, ref names);
-    if (bound.errors.length() != 0) { return bound; }
+    if bind_aliases {
+        let bound = coff_bind_aliases(objects, ref names);
+        if (bound.errors.length() != 0) { return bound; }
+    }
 
     for (object_id = 0; object_id < objects.length(); object_id++) {
         let object: CoffObject = objects[object_id];

@@ -92,6 +92,10 @@ func main() -> Int {
 
     object.symbols[0].weak_search = 2U;
     symbols = coff_resolve_symbols([object]);
+    if (symbols.errors.length() != 1 || symbols.errors[0].status != CoffLinkStatus.UndefinedSymbol) { return 1; }
+
+    object.symbols[0].weak_search = 4U;
+    symbols = coff_resolve_symbols([object]);
     if (symbols.errors.length() != 1 || symbols.errors[0].status != CoffLinkStatus.Unsupported) { return 1; }
 
     print("PASS: Weak COFF bindings, entries and exports");

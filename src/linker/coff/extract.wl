@@ -32,7 +32,7 @@ struct ArchiveWork(
     unresolved: Vector(CoffSymbolRef) = [],
     roots: Vector(CoffSymbolRef) = [],
     alternates: Vector(CoffAlias) = [],
-    alternate_work: Vector(CoffSymbolRef) = [],
+    fallback_work: Vector(CoffSymbolRef) = [],
     cursor: Int = 0,
     errors: Vector(CoffLinkError) = []
 )
@@ -86,6 +86,31 @@ func archive_add_roots(roots: Vector(CoffSymbolRef), work: Vector(ArchiveDemand)
     for (let s = 0; s < roots.length(); s++) { work.append(ArchiveDemand(roots[s])); }
 }
 
+func archive_import_bindings(ref state: ArchiveWork, id: Int) -> CoffObject {
+// clear weak fallback once a real or import definition resolves the symbol
+    let object = state.objects[id];
+    let symbols: Vector(CoffSymbol) = [];
+    for (let s = 0; s < object.symbols.length(); s++) {
+        if (object.symbols[s].storage != Byte(105)) { continue; }
+        let slot = coff_name_slot(state.objects, ref state.names, CoffSymbolRef(id, s));
+        if (state.names.entries[slot].definition.object != state.import_id) { continue; }
+
+        // copy only the modified symbol vector so decoded inputs stay reusable.
+        if (symbols.length() == 0) {
+            for (let copy = 0; copy < object.symbols.length(); copy++) { symbols.append(object.symbols[copy]); }
+        }
+
+        symbols[s].storage = Byte(2);
+        symbols[s].aux = CoffSpan();
+        symbols[s].weak_target = -1;
+        symbols[s].weak_search = 0U;
+    }
+
+    if (symbols.length() != 0) { object.symbols = symbols; }
+
+    return object;
+}
+
 func begin_archive_work(inputs: Vector(CoffObject)) -> ArchiveWork {
 // initialize incremental archive extraction state for iterative default-lib discovery
     let chosen = coff_select_objects(inputs);
@@ -94,7 +119,8 @@ func begin_archive_work(inputs: Vector(CoffObject)) -> ArchiveWork {
     let directives = coff_collect_directives(chosen.objects);
     if (directives.errors.length() != 0) { return ArchiveWork(errors=directives.errors); }
 
-    let checked = coff_resolve_symbols(chosen.objects);
+    // finalize alias bindings once archive extraction settles.
+    let checked = coff_resolve_symbols(chosen.objects, bind_aliases=false);
     for (let e = 0; e < checked.errors.length(); e++) {
         if (checked.errors[e].status != CoffLinkStatus.UndefinedSymbol) { return ArchiveWork(errors=checked.errors); }
     }
@@ -166,8 +192,8 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
         if (state.cursor == state.work.length()) {
             // finish ordinary demands before extracting fallback providers. Their directives
             // may discover more libraries, where the original name still gets first choice.
-            for (let pending = 0; pending < state.alternate_work.length(); pending++) {
-                let name = coff_name_slot(state.objects, ref state.names, state.alternate_work[pending]);
+            for (let pending = 0; pending < state.fallback_work.length(); pending++) {
+                let name = coff_name_slot(state.objects, ref state.names, state.fallback_work[pending]);
                 let entry = state.names.entries[name];
                 if (entry.definition.object < 0 && entry.fallback.object >= 0 && !state.followed.contains_key(name)) {
                     state.followed.put(name, true);
@@ -175,7 +201,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                 }
             }
 
-            state.alternate_work = [];
+            state.fallback_work = [];
             if (state.cursor == state.work.length()) { break; }
         }
 
@@ -187,7 +213,8 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
         state.demanded.put(slot, true);
         if (state.names.entries[slot].definition.object >= 0) { continue; }
         let fallback = state.names.entries[slot].fallback;
-        if (fallback.object >= 0 && !state.names.entries[slot].alternate) {
+        let search_first = state.names.entries[slot].alternate || state.names.entries[slot].search_library;
+        if (fallback.object >= 0 && !search_first) {
             // respect /NODEFAULTLIB and alias exclusions during archive lookup.
             if (!state.followed.contains_key(slot)) {
                 state.followed.put(slot, true);
@@ -201,7 +228,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
         let search_from = 0;
         if (previous is !null) {
             if (previous >= archives.length()) {
-                if (state.names.entries[slot].alternate) { state.alternate_work.append(demand); }
+                if search_first { state.fallback_work.append(demand); }
 
                 continue;
             }
@@ -301,7 +328,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                     state.unresolved = [];
                     state.demanded = Dict();
                     state.followed = Dict();
-                    state.alternate_work = [];
+                    state.fallback_work = [];
                     state.cursor = 0;
                     slot = coff_name_slot(state.objects, ref state.names, demand);
                 } else {
@@ -323,20 +350,29 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                 }
             }
 
-            if (state.names.entries[slot].definition.object < 0 && state.names.entries[slot].fallback.object < 0 &&
+            if (state.names.entries[slot].definition.object < 0 &&
                 !archive_defines_name(state.objects, state.loaded[lib][member_id], demand)) {
                 return ArchiveSelection(library=lib, errors=[CoffLinkError(status=CoffLinkStatus.InvalidObject, object=lib,
                     offset=UInt32(archive.members[member_id].header), message="Archive directory names a symbol which its selected member does not define")]);
             }
 
+            if (state.names.entries[slot].definition.object < 0 && state.names.entries[slot].search_library) {
+                // this member introduced a new SEARCH_LIBRARY entry, so later archives haven't
+                // been searched for the primary symbol yet; re-queue the weak demand.
+                state.queried.put(slot, lib + 1);
+            }
+
             break;
         }
 
-        if (state.names.entries[slot].definition.object < 0 && state.names.entries[slot].alternate) {
-            state.alternate_work.append(demand);
+        // extracting a member can promote a directive fallback to a weak record;
+        // re-evaluate search policy once its symbols are registered.
+        search_first = state.names.entries[slot].alternate || state.names.entries[slot].search_library;
+        if (state.names.entries[slot].definition.object < 0 && search_first) {
+            state.fallback_work.append(demand);
         }
         if (state.names.entries[slot].definition.object < 0 &&
-            (state.names.entries[slot].fallback.object < 0 || state.names.entries[slot].alternate)) {
+            (state.names.entries[slot].fallback.object < 0 || search_first)) {
             state.unresolved.append(demand);
         }
 
@@ -345,7 +381,10 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
 
     let selected: Vector(CoffObject) = [];
     for (let selected_id = 0; selected_id < state.objects.length(); selected_id++) {
-        if (selected_id != state.import_id) { selected.append(state.objects[selected_id]); }
+        if (selected_id != state.import_id) {
+            if (state.imports.length() == 0) { selected.append(state.objects[selected_id]); }
+            else { selected.append(archive_import_bindings(ref state, selected_id)); }
+        }
     }
 
     return ArchiveSelection(objects=selected, imports=state.imports);
