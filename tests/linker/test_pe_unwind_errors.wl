@@ -1,6 +1,6 @@
 // Test: PE_UNWIND_ERRORS
 // File: tests/linker/test_pe_unwind_errors.wl
-// Focus: truncated slots, invalid code ranges, unsupported handlers and table padding.
+// Focus: truncated slots, invalid code ranges, damaged handler tails and table padding.
 import * from "../../src/linker/pe/model.wl"
 import * from "../../src/linker/pe/unwind.wl"
 import write_pe from "../../src/linker/pe/writer.wl"

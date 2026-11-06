@@ -10,7 +10,16 @@ import coff_put_word from "../coff/reloc.wl"
 
 struct PeImageSpan(section: Int = -1, offset: Int = 0, remaining: Int = 0)
 struct PeRuntimeFunction(begin: UInt32, end: UInt32, unwind: UInt32)
-struct PeUnwindInfo(prologue: Int = 0, message: String = "", status: CoffLinkStatus = CoffLinkStatus.InvalidObject)
+struct PeUnwindInfo(
+    prologue: Int = 0,
+    message: String = "",
+    status: CoffLinkStatus = CoffLinkStatus.InvalidObject,
+    frame: Int = 0,
+    flags: Int = 0,
+    handler: UInt32 = 0U,
+    chain: PeRuntimeFunction = PeRuntimeFunction(0U, 0U, 0U),
+    complete: Bool = false
+)
 struct PeExceptionTable(rva: UInt32 = 0U, size: UInt32 = 0U, errors: Vector(CoffLinkError) = [])
 
 func pe_exception_error(status: CoffLinkStatus, section: Int, offset: UInt32, message: String) -> PeExceptionTable {
@@ -42,15 +51,17 @@ func pe_check_unwind(bytes: Vector(Byte), offset: Int, available: Int) -> PeUnwi
 
     let version = Int(bytes[offset]) & 7;
     let flags = Int(bytes[offset]) >> 3;
-    if (version != 1 || flags != 0) {
-        return PeUnwindInfo(status=CoffLinkStatus.Unsupported, message="Only version 1 unwind records without handlers or chains are supported");
+    if (version != 1 || (flags & ~7) != 0) {
+        return PeUnwindInfo(status=CoffLinkStatus.Unsupported, message="Unsupported UNWIND_INFO version or flags");
+    }
+    if ((flags & 4) != 0 && (flags & 3) != 0) {
+        return PeUnwindInfo(message="Chained unwind records cannot have exception handlers");
     }
 
     let prologue = Int(bytes[offset + 1]);
     let count = Int(bytes[offset + 2]);
     let frame = Int(bytes[offset + 3]) & 15;
     let frame_offset = Int(bytes[offset + 3]) >> 4;
-
     let size = 4 + ((count + 1) & ~1) * 2;
     if (size > available || (frame == 0 && frame_offset != 0) || (frame != 0 && !pe_nonvolatile_register(frame))) {
         return PeUnwindInfo(message="Invalid UNWIND_INFO slots or frame register");
@@ -67,6 +78,11 @@ func pe_check_unwind(bytes: Vector(Byte), offset: Int, available: Int) -> PeUnwi
         let info = Int(bytes[at + 1]) >> 4;
         let slots = 1;
 
+        // chained UNWIND_INFO inherits its primary frame; repeating stack setup
+        // here would apply it twice during OS unwinding.
+        if ((flags & 4) != 0 && opcode != 4 && opcode != 5 && opcode != 8 && opcode != 9) {
+            return PeUnwindInfo(message="Chained unwind codes must only save registers");
+        }
         if (code_offset == 0 || code_offset > previous) { return PeUnwindInfo(message="Unwind codes must have descending prologue offsets"); }
 
         previous = code_offset;
@@ -107,11 +123,95 @@ func pe_check_unwind(bytes: Vector(Byte), offset: Int, available: Int) -> PeUnwi
         i += slots;
     }
 
-    if ((frame != 0 && frame_code < 0) || (frame != 0 && first_save <= frame_code)) {
+    if ((flags & 4) == 0 && ((frame != 0 && frame_code < 0) || (frame != 0 && first_save <= frame_code))) {
         return PeUnwindInfo(message="Frame-relative saves must follow frame-pointer setup");
     }
 
-    return PeUnwindInfo(prologue=prologue);
+    let result = PeUnwindInfo(prologue=prologue, frame=Int(bytes[offset + 3]), flags=flags);
+
+    // CountOfCodes omits the alignment pad; the exception handler RVA always
+    // starts on a DWORD boundary, followed by opaque handler data.
+    if ((flags & 4) != 0) {
+        if (available - size < 12) { return PeUnwindInfo(message="Truncated chained runtime function"); }
+        result.chain = PeRuntimeFunction(coff_u32(bytes, offset + size), coff_u32(bytes, offset + size + 4), coff_u32(bytes, offset + size + 8));
+    } else if ((flags & 3) != 0) {
+        if (available - size < 4) { return PeUnwindInfo(message="Truncated exception handler RVA"); }
+        result.handler = coff_u32(bytes, offset + size);
+    }
+
+    return result;
+}
+
+func pe_check_runtime(entry: PeRuntimeFunction, layout: PeLayout, data: Vector(Vector(Byte)), table: Int, ref checked: Dict(UInt32, PeUnwindInfo)) -> PeUnwindInfo {
+// validate an UNWIND_INFO record and any chained parent with cycle detection
+    let current = entry;
+    let path: Vector(UInt32) = [];
+    let first = PeUnwindInfo();
+    let expected_frame = -1;
+
+    while true {
+        if (current.begin >= current.end || (current.unwind & 3U) != 0U) {
+            return PeUnwindInfo(message="Invalid runtime function range or unwind alignment");
+        }
+
+        let code = pe_image_span(layout, data, current.begin, Long(current.end) - Long(current.begin));
+        if (code.section < 0) { return PeUnwindInfo(message="Runtime function range is outside initialized code"); }
+        if ((layout.sections[code.section].flags & 0x20000000U) == 0U) {
+            return PeUnwindInfo(message="Runtime function range is not executable");
+        }
+
+        let info = PeUnwindInfo();
+        let cached = checked.lookup(current.unwind);
+        if (cached is !null) {
+            info = cached;
+            if (!info.complete) { return PeUnwindInfo(message="Chained unwind records form a cycle"); }
+        } else {
+            let storage = pe_image_span(layout, data, current.unwind, 4L);
+            if (storage.section < 0 || (layout.sections[storage.section].flags & 0xE0000000U) != 0x40000000U || storage.section == table) {
+                return PeUnwindInfo(message="Unwind info must refer to initialized read-only storage");
+            }
+            info = pe_check_unwind(data[storage.section], storage.offset, storage.remaining);
+            if (info.message.length() != 0) { return info; }
+            if ((info.flags & 3) != 0) {
+                let handler = pe_image_span(layout, data, info.handler, 1L);
+                if (info.handler == 0U || handler.section < 0 || (layout.sections[handler.section].flags & 0x20000000U) == 0U) {
+                    return PeUnwindInfo(message="Exception handler RVA must refer to initialized executable code");
+                }
+            }
+        }
+
+        // one UNWIND_INFO can cover multiple code ranges, so still validate bounds
+        // on cache hits—an earlier valid range may have been longer.
+        if (Long(info.prologue) > Long(current.end) - Long(current.begin)) {
+            return PeUnwindInfo(message="Unwind prologue extends beyond its function");
+        }
+        if (expected_frame >= 0 && expected_frame != info.frame) {
+            return PeUnwindInfo(message="Chained unwind frame register and offset must match the primary record");
+        }
+        if (path.length() == 0) { first = info; }
+        if (cached is !null || (info.flags & 4) == 0) {
+            info.complete = true;
+            checked.put(current.unwind, info);
+            break;
+        }
+
+        checked.put(current.unwind, info);
+        path.append(current.unwind);
+        expected_frame = info.frame;
+        current = info.chain;
+    }
+
+    for (let p = 0; p < path.length(); p++) {
+        let saved = checked.lookup(path[p]);
+        if (saved is null) { return PeUnwindInfo(message="Missing chained unwind cache entry"); }
+
+        let info: PeUnwindInfo = saved;
+        info.complete = true;
+        checked.put(path[p], info);
+    }
+
+    first.complete = true;
+    return first;
 }
 
 func pe_sort_runtime(entries: Vector(PeRuntimeFunction)) -> Vector(PeRuntimeFunction) {
@@ -199,32 +299,8 @@ func pe_exception_table(objects: Vector(CoffObject), layout: PeLayout, data: Vec
     i = 0;
     while (i < bytes.length()) {
         let entry = PeRuntimeFunction(coff_u32(bytes, i), coff_u32(bytes, i + 4), coff_u32(bytes, i + 8));
-        if (entry.begin >= entry.end || (entry.unwind & 3U) != 0U) {
-            return pe_exception_error(CoffLinkStatus.InvalidObject, section_id, UInt32(i), "Invalid runtime function range or unwind alignment");
-        }
-
-        let code = pe_image_span(layout, data, entry.begin, Long(entry.end) - Long(entry.begin));
-        if (code.section < 0) { return pe_exception_error(CoffLinkStatus.InvalidObject, section_id, UInt32(i), "Runtime function range is outside initialized code"); }
-        if ((layout.sections[code.section].flags & 0x20000000U) == 0U) {
-            return pe_exception_error(CoffLinkStatus.InvalidObject, section_id, UInt32(i), "Runtime function range is not executable");
-        }
-
-        let info = PeUnwindInfo();
-        let cached = checked.lookup(entry.unwind);
-        if (cached is !null) { info = cached; }
-        else {
-            let storage = pe_image_span(layout, data, entry.unwind, 4L);
-            if (storage.section < 0 || (layout.sections[storage.section].flags & 0xE0000000U) != 0x40000000U || storage.section == section_id) {
-                return pe_exception_error(CoffLinkStatus.InvalidObject, section_id, UInt32(i + 8), "Unwind info must refer to initialized read-only storage");
-            }
-            info = pe_check_unwind(data[storage.section], storage.offset, storage.remaining);
-            if (info.message.length() != 0) { return pe_exception_error(info.status, section_id, UInt32(i + 8), info.message); }
-            checked.put(entry.unwind, info);
-        }
-
-        if (Long(info.prologue) > Long(entry.end) - Long(entry.begin)) {
-            return pe_exception_error(CoffLinkStatus.InvalidObject, section_id, UInt32(i), "Unwind prologue extends beyond its function");
-        }
+        let info = pe_check_runtime(entry, layout, data, section_id, ref checked);
+        if (info.message.length() != 0) { return pe_exception_error(info.status, section_id, UInt32(i), info.message); }
 
         entries.append(entry);
         i += 12;
