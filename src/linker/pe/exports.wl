@@ -4,6 +4,7 @@ import * from "../coff/model.wl"
 import * from "../coff/link_model.wl"
 import * from "../coff/symbols.wl"
 import coff_put_word from "../coff/reloc.wl"
+import pe_forwarder_valid from "forwarders.wl"
 
 
 struct PeExportTable(bytes: Vector(Byte) = [], errors: Vector(CoffLinkError) = [], bindings: Vector(PeExportBinding) = [])
@@ -133,6 +134,9 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
         if (!pe_export_text(item.symbol, false) || (item.name.length() != 0 && !pe_export_text(item.name, true))) {
             return pe_export_error("Invalid PE export name or symbol");
         }
+        if (item.forwarder.length() != 0 && !pe_forwarder_valid(item.forwarder)) {
+            return pe_export_error("Invalid PE export forwarder");
+        }
         if (item.name.length() == 0 && item.ordinal is null) {
             return pe_export_error("Unnamed exports require an explicit ordinal");
         }
@@ -153,7 +157,9 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
         }
 
         normalized.append(item);
-        query_size += Long(item.symbol.length()) + 1L;
+        if (item.forwarder.length() == 0) { query_size += Long(item.symbol.length()) + 1L; }
+        else { name_size += Long(item.forwarder.length()) + 1L; }
+
         i++;
     }
 
@@ -199,12 +205,20 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
     while (i < objects.length()) { inputs.append(objects[i]); i++; }
 
     let query = CoffObject();
+    let query_symbols: Vector(Int) = [];
 
     for (i = 0; i < normalized.length(); i++) {
+        if (normalized[i].forwarder.length() != 0) {
+            query_symbols.append(-1);
+            continue;
+        }
+
         let offset = query.bytes.length();
         pe_export_string(ref query.bytes, normalized[i].symbol);
+        let symbol_id = query.symbols.length();
+        query_symbols.append(symbol_id);
         query.symbols.append(CoffSymbol(name=CoffSpan(offset, normalized[i].symbol.length()), value=0U, section=0,
-            type=0U, storage=Byte(2), table_index=i, aux=CoffSpan()));
+            type=0U, storage=Byte(2), table_index=symbol_id, aux=CoffSpan()));
     }
 
     let query_id = inputs.length();
@@ -254,31 +268,39 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
     for (i = 0; i < order.length(); i++) {
         let request_id = order[i];
         let item = normalized[request_id];
-        let slot = coff_name_slot(inputs, ref index, CoffSymbolRef(query_id, request_id));
-        let target = index.entries[slot].definition;
-        if (target.object < 0) {
-            return PeExportTable(errors=[CoffLinkError(status=CoffLinkStatus.UndefinedSymbol, object=-1,
-                message="PE export symbol '" + item.symbol + "' is not defined by an input object")]);
+        let address = 0U;
+        let is_data = item.data;
+
+        if (item.forwarder.length() != 0) {
+            // write forwarder string RVAs directly into the EAT slot.
+            let offset = pe_export_string(ref bytes, item.forwarder);
+            address = rva + UInt32(offset);
+        } else {
+            let slot = coff_name_slot(inputs, ref index, CoffSymbolRef(query_id, query_symbols[request_id]));
+            let target = index.entries[slot].definition;
+            if (target.object < 0) {
+                return PeExportTable(errors=[CoffLinkError(status=CoffLinkStatus.UndefinedSymbol, object=-1,
+                    message="PE export symbol '" + item.symbol + "' is not defined by an input object")]);
+            }
+            if (target.object == import_object) { return pe_export_error("PE export must be defined by an input object, not a DLL import"); }
+            let symbol = objects[target.object].symbols[target.symbol];
+            if (symbol.section <= 0) { return pe_export_error("PE export must point into loadable storage"); }
+            let section = objects[target.object].sections[symbol.section - 1];
+            let place = layout.placements[target.object][symbol.section - 1];
+            if (place.section == 0 || symbol.value >= section.size) { return pe_export_error("PE export must point into loadable storage"); }
+            if (item.data && (section.flags & 0x20000000U) != 0U) { return pe_export_error("COFF DATA export must point into data storage"); }
+            address = place.rva + symbol.value;
+            is_data = (section.flags & 0x20000000U) == 0U;
         }
-
-        if (target.object == import_object) { return pe_export_error("PE export must be defined by an input object, not a DLL import"); }
-
-        let symbol = objects[target.object].symbols[target.symbol];
-        if (symbol.section <= 0) { return pe_export_error("PE export must point into loadable storage"); }
-
-        let section = objects[target.object].sections[symbol.section - 1];
-        let place = layout.placements[target.object][symbol.section - 1];
-        if (place.section == 0 || symbol.value >= section.size) { return pe_export_error("PE export must point into loadable storage"); }
-        if (item.data && (section.flags & 0x20000000U) != 0U) { return pe_export_error("COFF DATA export must point into data storage"); }
 
         let assigned = item.ordinal;
         if (assigned is null) { return pe_export_error("Missing assigned PE export ordinal"); }
 
         let ordinal: UInt32 = assigned;
-        bindings.append(PeExportBinding(item.name, item.symbol, ordinal, UInt32(name_id), (section.flags & 0x20000000U) == 0U));
+        bindings.append(PeExportBinding(item.name, item.symbol, ordinal, UInt32(name_id), is_data));
         let address_slot = Int(ordinal - base);
 
-        coff_put_word(bytes, 40 + address_slot * 4, 4, UInt64(place.rva) + UInt64(symbol.value));
+        coff_put_word(bytes, 40 + address_slot * 4, 4, UInt64(address));
         if (item.name.length() != 0) {
             let name_offset = pe_export_string(ref bytes, item.name);
             coff_put_word(bytes, name_table + name_id * 4, 4, UInt64(rva) + UInt64(name_offset));

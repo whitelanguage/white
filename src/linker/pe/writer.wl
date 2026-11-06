@@ -5,6 +5,7 @@ import * from "layout.wl"
 import * from "reloc.wl"
 import * from "imports.wl"
 import pe_export_table from "exports.wl"
+import pe_forwarder_valid from "forwarders.wl"
 import pe_exception_table from "unwind.wl"
 import * from "../coff/model.wl"
 import * from "../coff/link_model.wl"
@@ -159,6 +160,9 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     for (let exp = 0; exp < options.exports.length(); exp++) {
         let item = options.exports[exp];
         if (item.symbol.length() == 0) { item.symbol = item.name; }
+        if (item.forwarder.length() != 0 && !pe_forwarder_valid(item.forwarder)) {
+            return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Invalid PE export forwarder");
+        }
         if (item.name.length() != 0) {
             if (explicit_names.contains_key(item.name)) {
                 return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Duplicate PE export name '" + item.name + "'");

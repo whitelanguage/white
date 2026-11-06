@@ -4,6 +4,7 @@ import * from "model.wl"
 import * from "link_model.wl"
 import coff_name_matches, coff_range from "reader.wl"
 import PeExport from "../pe/model.wl"
+import pe_forwarder_valid from "../pe/forwarders.wl"
 
 
 struct CoffDirectiveToken(text: String, offset: Int)
@@ -184,7 +185,7 @@ func coff_directive_export(ref state: CoffDirectives, item: PeExport) -> Bool {
         let old = state.exports[old_id];
         let a = old.ordinal;
         let b = item.ordinal;
-        if (old.symbol != item.symbol || (a is null) != (b is null)) { return false; }
+        if (old.symbol != item.symbol || old.forwarder != item.forwarder || (a is null) != (b is null)) { return false; }
         if (a is !null && b is !null && a != b) { return false; }
         state.exports[old_id].data = old.data || item.data;
     } else {
@@ -192,7 +193,9 @@ func coff_directive_export(ref state: CoffDirectives, item: PeExport) -> Bool {
         state.exports.append(item);
     }
 
-    coff_directive_root(ref state, item.symbol);
+    // forwarded exports are resolved by the OS loader; don't pull local archive members for them.
+    if (item.forwarder.length() == 0) { coff_directive_root(ref state, item.symbol); }
+
     return true;
 }
 
@@ -209,13 +212,19 @@ func coff_parse_export(ref state: CoffDirectives, argument: String) -> String {
         item.name = head.slice(0, equal);
         item.symbol = head.slice(equal + 1, head.length());
         for (let dot = 0; dot < item.symbol.length(); dot++) {
-            if (item.symbol[dot] == '.') { return "Forwarded COFF exports are not supported yet"; }
+            if (item.symbol[dot] == '.') {
+                item.forwarder = item.symbol;
+                item.symbol = item.name;
+                break;
+            }
         }
     }
 
     if (item.name.length() == 0 || item.symbol.length() == 0) { return "Invalid COFF export name or symbol"; }
+    if (item.forwarder.length() != 0 && !pe_forwarder_valid(item.forwarder)) { return "Invalid COFF export forwarder"; }
 
     let noname = false;
+
     while (split < argument.length()) {
         let start = split + 1;
         split = start;

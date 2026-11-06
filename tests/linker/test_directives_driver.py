@@ -150,7 +150,7 @@ def check_directives(compiler, clang=None):
             ('answer,@0', 'ordinal'), ('answer,@65536', 'ordinal'), ('answer,@42949672960', 'ordinal'),
             ('answer,@1,@2', 'attribute'), ('answer,NONAME', 'requires an ordinal'),
             ('answer,PRIVATE', 'attribute'), ('answer,CONSTANT', 'attribute'), ('answer,', 'attribute'),
-            ('Public=other.answer', 'Forwarded')):
+            ('Public=other.#0', 'forwarder')):
             run([save("invalid-export.obj", object_bytes([text(mode=0), directive('/export:' + argument)]))],
                 False, needle, shared=True)
         run([save("conflict.obj", object_bytes([text(mode=0), directive('/export:answer /export:answer=other')]))],
