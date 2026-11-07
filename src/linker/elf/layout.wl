@@ -18,7 +18,7 @@ func elf_load_group(section: ElfSection) -> Int {
     return 1;
 }
 
-func elf_image_layout(objects: Vector(ElfObject), base: UInt64) -> ElfLayout {
+func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64) -> ElfLayout {
 // partition kept sections into R/RX/RW PT_LOAD segments with page separation
     let layout = ElfLayout();
     for (let o = 0; o < objects.length(); o++) {
@@ -31,7 +31,7 @@ func elf_image_layout(objects: Vector(ElfObject), base: UInt64) -> ElfLayout {
         for (let s = 0; s < objects[o].sections.length(); s++) {
             let section = objects[o].sections[s];
             placements.append(ElfPlacement());
-            if (section.kind == 17U) { return ElfLayout(message="ELF COMDAT selection is not supported yet"); }
+            if (!selection.kept[o][s]) { continue; }
             if ((section.flags & 4UL) != 0UL && elf_name_matches(objects[o], section.name, ".note.GNU-stack")) {
                 return ElfLayout(message="Executable ELF stacks are not supported");
             }
@@ -66,7 +66,7 @@ func elf_image_layout(objects: Vector(ElfObject), base: UInt64) -> ElfLayout {
             for (let o = 0; o < objects.length(); o++) {
                 for (let s = 0; s < objects[o].sections.length(); s++) {
                     let section = objects[o].sections[s];
-                    if ((section.flags & 2UL) == 0UL || elf_load_group(section) != group ||
+                    if (!selection.kept[o][s] || (section.flags & 2UL) == 0UL || elf_load_group(section) != group ||
                         ((section.kind == 8U) != (pass == 1))) { continue; }
 
                     present = true;
@@ -83,6 +83,25 @@ func elf_image_layout(objects: Vector(ElfObject), base: UInt64) -> ElfLayout {
             }
 
             if (pass == 0) { file_end = position; }
+        }
+
+        if (group == 2) {
+            // place COMMON symbols after NOBITS at the tail of the RW segment.
+            for (let c = 0; c < names.commons.length(); c++) {
+                let common = names.commons[c];
+                if (common.alignment > 1048576UL || common.size > 2147483647UL) {
+                    return ElfLayout(message="ELF COMMON exceeds the current size or alignment limit");
+                }
+
+                position = elf_image_align(base + position, common.alignment) - base;
+                if (position > 2147483647UL || common.size > 2147483647UL - position) {
+                    return ElfLayout(message="ELF COMMON exceeds the current image size limit");
+                }
+
+                layout.commons.append(base + position);
+                position += common.size;
+                present = true;
+            }
         }
 
         if present {

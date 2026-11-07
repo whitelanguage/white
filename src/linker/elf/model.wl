@@ -2,7 +2,7 @@
 
 struct ElfSpan(offset: Int = 0, size: Int = 0)
 
-struct ElfReloc(offset: UInt64, symbol: Int, kind: UInt32, addend: Long, record: Int)
+struct ElfReloc(offset: UInt64, symbol: Int, kind: UInt32, addend: Long, record: Int, source: Int = -1)
 
 struct ElfSection(
     name: ElfSpan,

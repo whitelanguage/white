@@ -272,7 +272,7 @@ func elf_read_relocs(ref object: ElfObject) -> ElfResult {
             }
 
             object.sections[target].relocs.append(ElfReloc(offset, table.symbols + Int(symbol), kind,
-                elf_read_i64(object.bytes, at + 16), at));
+                elf_read_i64(object.bytes, at + 16), at, index));
         }
     }
 
@@ -284,6 +284,7 @@ func elf_read_groups(ref object: ElfObject) -> ElfResult {
     for (let index = 1; index < object.sections.length(); index++) {
         let section = object.sections[index];
         if (section.kind != 17U) { continue; }
+        if (section.flags != 0UL) { return elf_invalid(section.header + 8, "ELF section group has nonzero section flags"); }
         if (section.entsize != 4UL || section.size < 4UL || section.size % 4UL != 0UL) {
             return elf_invalid(section.header + 32, "Invalid ELF section group size");
         }

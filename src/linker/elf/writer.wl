@@ -3,6 +3,7 @@ import * from "model.wl"
 import * from "image_model.wl"
 import * from "symbols.wl"
 import elf_image_layout from "layout.wl"
+import elf_select_groups from "groups.wl"
 
 
 func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
@@ -25,25 +26,39 @@ func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names
     if (target.object < 0) { return ElfAddress(message="Undefined ELF symbol"); }
 
     symbol = objects[target.object].symbols[target.symbol];
+    if (symbol.section == -2) {
+        let common = names.common_map.lookup(elf_common_key(target));
+        if (common is null) { return ElfAddress(message="ELF COMMON has no allocation"); }
+
+        return ElfAddress(layout.commons[common]);
+    }
+
     if (symbol.section == -1) { return ElfAddress(symbol.value); }
     if (symbol.section <= 0) { return ElfAddress(message="Undefined local ELF symbol"); }
 
     let section = objects[target.object].sections[symbol.section];
     if ((section.flags & 2UL) == 0UL) { return ElfAddress(message="ELF relocation references a non-allocated section"); }
+    if (layout.placements[target.object][symbol.section].address == 0UL) {
+        return ElfAddress(message="ELF relocation references a discarded local symbol");
+    }
 
     return ElfAddress(layout.placements[target.object][symbol.section].address + symbol.value);
 }
 
-func elf_relocate(objects: Vector(ElfObject), layout: ElfLayout, ref names: ElfNameIndex, bytes: Vector(Byte)) -> String {
+func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: ElfLayout, ref names: ElfNameIndex, bytes: Vector(Byte)) -> String {
 // apply an ELF64 relocation using 64-bit wrapping arithmetic before width checks
     for (let o = 0; o < objects.length(); o++) {
         for (let s = 0; s < objects[o].sections.length(); s++) {
             let section = objects[o].sections[s];
-            if ((section.flags & 2UL) == 0UL) { continue; }
+            if (!selection.kept[o][s] || (section.flags & 2UL) == 0UL) { continue; }
             let place = layout.placements[o][s];
 
             for (let r = 0; r < section.relocs.length(); r++) {
                 let relocation = section.relocs[r];
+                if (relocation.source >= 0 && !selection.kept[o][relocation.source]) { continue; }
+                if (!selection.kept[o][objects[o].symbols[relocation.symbol].table]) {
+                    return "ELF relocation references a discarded symbol table";
+                }
                 if (relocation.kind == 0U) { continue; }
                 let width = 4;
                 if (relocation.kind == 1U) { width = 8; }
@@ -102,12 +117,15 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
         return ElfImageResult(message="Invalid ELF entry or image base");
     }
 
-    let layout = elf_image_layout(objects, base);
-    if (layout.message.length() != 0) { return ElfImageResult(message=layout.message); }
+    let selection = elf_select_groups(objects);
+    if (selection.message.length() != 0) { return ElfImageResult(message=selection.message); }
 
     let names = ElfNameIndex();
-    let message = elf_define_symbols(objects, ref names);
+    let message = elf_define_symbols(objects, selection, ref names);
     if (message.length() != 0) { return ElfImageResult(message=message); }
+
+    let layout = elf_image_layout(objects, selection, names, base);
+    if (layout.message.length() != 0) { return ElfImageResult(message=layout.message); }
 
     let entry_ref = elf_entry_symbol(objects, names, entry);
     if (entry_ref.object < 0) { return ElfImageResult(message="Undefined ELF entry symbol"); }
@@ -134,7 +152,7 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
         }
     }
 
-    message = elf_relocate(objects, layout, ref names, bytes);
+    message = elf_relocate(objects, selection, layout, ref names, bytes);
     if (message.length() != 0) { return ElfImageResult(message=message); }
 
     bytes[0] = Byte(127);

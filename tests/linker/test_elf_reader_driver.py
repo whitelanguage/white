@@ -141,6 +141,7 @@ def check_reader(compiler, clang=None):
             gh = struct.unpack_from('<Q', group, 40)[0]
             gd = struct.unpack_from('<Q', group, gh + 5 * 64 + 24)[0]
             read(group)
+            read(changed(group, gh + 5 * 64 + 8, '<Q', 2), False, 'group has nonzero section flags')
             read(changed(group, gd + 4, '<I', 0), False, 'group member')
             read(changed(group, gd + 4, '<I', 1), False, 'group member')
             read(changed(group, gd, '<I', 2), False, 'group flags')

@@ -43,21 +43,42 @@ func elf_symbol_slot(objects: Vector(ElfObject), ref names: ElfNameIndex, name: 
     return index;
 }
 
-func elf_define_symbols(objects: Vector(ElfObject), ref names: ElfNameIndex) -> String {
-// register global ELF definitions (strong beats weak; duplicate strong errors)
+func elf_common_key(symbol: ElfSymbolRef) -> UInt64 {
+    return (UInt64(symbol.object) << 32UL) | UInt64(symbol.symbol);
+}
+
+func elf_add_common(ref names: ElfNameIndex, symbol: ElfSymbolRef, size: UInt64, alignment: UInt64) -> Void {
+    names.common_map.put(elf_common_key(symbol), names.commons.length());
+    names.commons.append(ElfCommon(size, alignment));
+}
+
+func elf_define_symbols(objects: Vector(ElfObject), selection: ElfSelection, ref names: ElfNameIndex) -> String {
+// register a defined/COMMON/weak symbol (strong > COMMON > weak)
     for (let o = 0; o < objects.length(); o++) {
         for (let s = 0; s < objects[o].symbols.length(); s++) {
             let symbol = objects[o].symbols[s];
-            if (symbol.section == -2) { return "ELF common symbols are not supported yet"; }
-            if (symbol.kind == 6 || symbol.kind == 10 || symbol.binding > 2 || (symbol.other & ~3) != 0) {
+            if (!selection.kept[o][symbol.table]) { continue; }
+            if (symbol.kind == 6) { return "ELF TLS symbols are not supported yet"; }
+            if (symbol.kind == 10 || symbol.binding > 2 || (symbol.other & ~3) != 0) {
                 return "Unsupported ELF symbol type, binding or calling convention";
             }
-            if (symbol.binding == 0) { continue; }
+            if (symbol.kind == 5 && symbol.section != -2) { return "ELF COMMON symbol has no common storage"; }
+            if (symbol.section == -2 && symbol.binding == 2) { return "Weak ELF COMMON symbols are not supported"; }
+            if (symbol.binding == 0) {
+                if (symbol.section == -2) { return "Local ELF COMMON symbols are not supported, use NOBITS storage"; }
+
+                continue;
+            }
+
             if (symbol.name.size == 0) { return "ELF global symbol has no name"; }
 
             let slot = elf_symbol_slot(objects, ref names, ElfSymbolRef(o, s));
+            if (symbol.section == 0 || (symbol.section > 0 && !selection.kept[o][symbol.section])) { continue; }
+            if (symbol.section == -2) {
+                if (symbol.size > names.entries[slot].common_size) { names.entries[slot].common_size = symbol.size; }
+                if (symbol.value > names.entries[slot].common_align) { names.entries[slot].common_align = symbol.value; }
+            }
 
-            if (symbol.section == 0) { continue; }
             let previous = names.entries[slot].definition;
             if (previous.object < 0) {
                 names.entries[slot].definition = ElfSymbolRef(o, s);
@@ -65,8 +86,28 @@ func elf_define_symbols(objects: Vector(ElfObject), ref names: ElfNameIndex) -> 
             }
 
             let old = objects[previous.object].symbols[previous.symbol];
+            if (symbol.section == -2) {
+                if (old.section != -2 && old.binding == 2) { names.entries[slot].definition = ElfSymbolRef(o, s); }
+
+                continue;
+            }
+
+            if (old.section == -2) {
+                if (symbol.binding == 1) { names.entries[slot].definition = ElfSymbolRef(o, s); }
+
+                continue;
+            }
+
             if (symbol.binding == 1 && old.binding == 1) { return "ELF symbol is defined more than once"; }
             if (symbol.binding == 1) { names.entries[slot].definition = ElfSymbolRef(o, s); }
+        }
+    }
+
+    // collect only winning COMMON definitions for BSS allocation.
+    for (let n = 0; n < names.entries.length(); n++) {
+        let item = names.entries[n];
+        if (item.definition.object >= 0 && objects[item.definition.object].symbols[item.definition.symbol].section == -2) {
+            elf_add_common(ref names, item.definition, item.common_size, item.common_align);
         }
     }
 
