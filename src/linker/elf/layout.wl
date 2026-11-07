@@ -1,0 +1,99 @@
+// src/linker/elf/layout.wl
+import * from "model.wl"
+import * from "image_model.wl"
+import elf_name_matches from "reader.wl"
+
+
+func elf_image_align(value: UInt64, alignment: UInt64) -> UInt64 {
+// align value up to a validated power-of-two boundary
+    if (alignment <= 1UL) { return value; }
+
+    return (value + alignment - 1UL) & ~(alignment - 1UL);
+}
+
+func elf_load_group(section: ElfSection) -> Int {
+    if ((section.flags & 4UL) != 0UL) { return 0; }
+    if ((section.flags & 1UL) != 0UL) { return 2; }
+
+    return 1;
+}
+
+func elf_image_layout(objects: Vector(ElfObject), base: UInt64) -> ElfLayout {
+// partition kept sections into R/RX/RW PT_LOAD segments with page separation
+    let layout = ElfLayout();
+    for (let o = 0; o < objects.length(); o++) {
+        if (objects[o].machine != 62U || (objects[o].osabi != 0 && objects[o].osabi != 3) || objects[o].abi_version != 0) {
+            return ElfLayout(message="This ELF image writer requires Linux x86-64 objects");
+        }
+
+        let placements: Vector(ElfPlacement) = [];
+
+        for (let s = 0; s < objects[o].sections.length(); s++) {
+            let section = objects[o].sections[s];
+            placements.append(ElfPlacement());
+            if (section.kind == 17U) { return ElfLayout(message="ELF COMDAT selection is not supported yet"); }
+            if ((section.flags & 4UL) != 0UL && elf_name_matches(objects[o], section.name, ".note.GNU-stack")) {
+                return ElfLayout(message="Executable ELF stacks are not supported");
+            }
+            if ((section.flags & 2147483648UL) != 0UL) {
+                return ElfLayout(message="Excluded ELF sections are not supported yet");
+            }
+            if ((section.flags & 2UL) == 0UL) { continue; }
+            if ((section.kind != 1U && section.kind != 8U) || (section.flags & 1024UL) != 0UL) {
+                return ElfLayout(message="Unsupported allocated ELF section type or TLS storage");
+            }
+
+            if ((section.flags & 5UL) == 5UL) { return ElfLayout(message="Writable executable ELF sections are not supported"); }
+            if (section.alignment > 1048576UL || section.size > 2147483647UL) {
+                return ElfLayout(message="ELF section exceeds the current image size or alignment limit");
+            }
+        }
+
+        layout.placements.append(placements);
+    }
+
+    let cursor = 0UL;
+    let file_end = 0UL;
+    for (let group = 0; group < 3; group++) {
+        let start = elf_image_align(cursor, 4096UL);
+        let position = start;
+        if (group == 0) { position = 4096UL; }
+
+        let present = group == 0;
+
+        // place SHT_PROGBITS before SHT_NOBITS within each segment.
+        for (let pass = 0; pass < 2; pass++) {
+            for (let o = 0; o < objects.length(); o++) {
+                for (let s = 0; s < objects[o].sections.length(); s++) {
+                    let section = objects[o].sections[s];
+                    if ((section.flags & 2UL) == 0UL || elf_load_group(section) != group ||
+                        ((section.kind == 8U) != (pass == 1))) { continue; }
+
+                    present = true;
+                    position = elf_image_align(base + position, section.alignment) - base;
+                    if (position > 2147483647UL || section.size > 2147483647UL - position) {
+                        return ElfLayout(message="ELF image exceeds the current size limit");
+                    }
+
+                    layout.placements[o][s] = ElfPlacement(address=base + position);
+                    if (pass == 0) { layout.placements[o][s].file = Int(position); }
+
+                    position += section.size;
+                }
+            }
+
+            if (pass == 0) { file_end = position; }
+        }
+
+        if present {
+            let flags = 4U;
+            if (group == 0) { flags |= 1U; }
+            if (group == 2) { flags |= 2U; }
+            layout.segments.append(ElfSegment(Int(start), base + start, Int(file_end - start), position - start, flags));
+            cursor = position;
+            if (file_end > UInt64(layout.file_size)) { layout.file_size = Int(file_end); }
+        }
+    }
+
+    return layout;
+}
