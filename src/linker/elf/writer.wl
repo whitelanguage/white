@@ -4,6 +4,8 @@ import * from "image_model.wl"
 import * from "symbols.wl"
 import elf_image_layout from "layout.wl"
 import elf_select_groups from "groups.wl"
+import ElfArchive from "archive_model.wl"
+import extract_elf_archives from "extract.wl"
 
 
 func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
@@ -110,11 +112,21 @@ func elf_program_header(bytes: Vector(Byte), at: Int, kind: UInt32, flags: UInt3
     elf_put(bytes, at + 48, 8, alignment);
 }
 
-func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt64 = 4194304UL) -> ElfImageResult {
+func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt64 = 4194304UL, archives: Optional(Vector(ElfArchive)) = null) -> ElfImageResult {
 // write a static non-dynamic ELF64 executable
-    if (objects.length() == 0 || entry.length() == 0 || (base & 4095UL) != 0UL || base < 4096UL ||
+    let libraries: Vector(ElfArchive) = [];
+    if (archives is !null) { libraries = archives; }
+    if ((objects.length() == 0 && libraries.length() == 0) || entry.length() == 0 || (base & 4095UL) != 0UL || base < 4096UL ||
         base > 140737488355328UL - 2147483647UL) {
         return ElfImageResult(message="Invalid ELF entry or image base");
+    }
+
+    if (libraries.length() != 0) {
+        let extracted = extract_elf_archives(objects, libraries, entry);
+        if (extracted.message.length() != 0) { return ElfImageResult(message=extracted.message); }
+
+        // copy only the local vector handle; never mutate the caller's slice.
+        objects = extracted.objects;
     }
 
     let selection = elf_select_groups(objects);

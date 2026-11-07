@@ -4,12 +4,15 @@ import * from "../../src/linker/elf/model.wl"
 import * from "../../src/linker/elf/image_model.wl"
 import read_elf, elf_read_u16, elf_read_u64 from "../../src/linker/elf/reader.wl"
 import write_elf from "../../src/linker/elf/writer.wl"
+import ElfArchive from "../../src/linker/elf/archive_model.wl"
+import read_elf_archive, elf_archive_magic from "../../src/linker/elf/archive.wl"
 import * from "../../src/compiler/machine/object.wl"
 import elf64_object from "../../src/compiler/machine/elf.wl"
 
 
 func main(argc: Int, ptr argv: String) -> Int {
     let objects: Vector(ElfObject) = [];
+    let archives: Vector(ElfArchive) = [];
     if (argc == 1) {
         let code: Vector(Byte) = [Byte(191), Byte(42), Byte(0), Byte(0), Byte(0), Byte(184), Byte(60), Byte(0), Byte(0), Byte(0), Byte(15), Byte(5)];
         let encoded = elf64_object(MachineObject(62U, [MachineSection(".text", code, 16, true, false)],
@@ -27,17 +30,23 @@ func main(argc: Int, ptr argv: String) -> Int {
             input.close();
             let bytes: Vector(Byte) = [];
             for (let b = 0; b < raw.length(); b++) { bytes.append(raw[b]); }
+            if (elf_archive_magic(bytes, "!<arch>\n") || elf_archive_magic(bytes, "!<thin>\n")) {
+                let decoded = read_elf_archive(bytes);
+                if (decoded.archive is null) { print("LinkError:", decoded.message); return 1; }
+                archives.append(decoded.archive);
+                continue;
+            }
             let result = read_elf(bytes);
             if (result.object is null) { print("LinkError:", result.message); return 1; }
             objects.append(result.object);
         }
     }
 
-    let result = write_elf(objects);
+    let result = write_elf(objects, archives=archives);
     if (result.image is null) { print("LinkError:", result.message); return 1; }
 
     let image: ElfImage = result.image;
-    let again = write_elf(objects);
+    let again = write_elf(objects, archives=archives);
     if (again.image is null) { return 1; }
 
     let second: ElfImage = again.image;
