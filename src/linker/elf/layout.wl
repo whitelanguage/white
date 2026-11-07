@@ -18,9 +18,14 @@ func elf_load_group(section: ElfSection) -> Int {
     return 1;
 }
 
-func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64) -> ElfLayout {
+func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64, got_count: Int = 0) -> ElfLayout {
 // partition kept sections into R/RX/RW PT_LOAD segments with page separation
+    if (got_count < 0 || UInt64(got_count) > 2147483647UL / 8UL) {
+        return ElfLayout(message="ELF GOT exceeds the current image size limit");
+    }
+
     let layout = ElfLayout();
+
     for (let o = 0; o < objects.length(); o++) {
         if (objects[o].machine != 62U || (objects[o].osabi != 0 && objects[o].osabi != 3) || objects[o].abi_version != 0) {
             return ElfLayout(message="This ELF image writer requires Linux x86-64 objects");
@@ -82,7 +87,22 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
                 }
             }
 
-            if (pass == 0) { file_end = position; }
+            if (pass == 0) {
+                if (group == 1 && got_count != 0) {
+                    // place static/read-only sections in R rather than RW.
+                    position = elf_image_align(base + position, 8UL) - base;
+                    let size = UInt64(got_count) * 8UL;
+                    if (position > 2147483647UL || size > 2147483647UL - position) {
+                        return ElfLayout(message="ELF GOT exceeds the current image size limit");
+                    }
+
+                    layout.got = ElfPlacement(Int(position), base + position);
+                    position += size;
+                    present = true;
+                }
+
+                file_end = position;
+            }
         }
 
         if (group == 2) {

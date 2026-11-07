@@ -6,6 +6,7 @@ import elf_image_layout from "layout.wl"
 import elf_select_groups from "groups.wl"
 import ElfArchive from "archive_model.wl"
 import extract_elf_archives from "extract.wl"
+import elf_collect_got, elf_got_reloc, elf_got_key from "got.wl"
 
 
 func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
@@ -47,7 +48,7 @@ func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names
     return ElfAddress(layout.placements[target.object][symbol.section].address + symbol.value);
 }
 
-func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: ElfLayout, ref names: ElfNameIndex, bytes: Vector(Byte)) -> String {
+func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: ElfLayout, ref names: ElfNameIndex, got: ElfGot, bytes: Vector(Byte)) -> String {
 // apply an ELF64 relocation using 64-bit wrapping arithmetic before width checks
     for (let o = 0; o < objects.length(); o++) {
         for (let s = 0; s < objects[o].sections.length(); s++) {
@@ -64,7 +65,8 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
                 if (relocation.kind == 0U) { continue; }
                 let width = 4;
                 if (relocation.kind == 1U) { width = 8; }
-                else if (relocation.kind != 2U && relocation.kind != 4U && relocation.kind != 10U && relocation.kind != 11U) {
+                else if (relocation.kind != 2U && relocation.kind != 4U && relocation.kind != 10U && relocation.kind != 11U &&
+                    !elf_got_reloc(relocation.kind)) {
                     return "Unsupported x86-64 ELF relocation";
                 }
 
@@ -72,11 +74,23 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
                     return "ELF relocation field is outside initialized section storage";
                 }
 
-                let address = elf_symbol_address(objects, layout, ref names, ElfSymbolRef(o, relocation.symbol));
+                let source = ElfSymbolRef(o, relocation.symbol);
+                let address = ElfAddress();
+
+                if (elf_got_reloc(relocation.kind)) {
+                    let slot = got.index.lookup(elf_got_key(objects, ref names, source));
+                    if (slot is null || layout.got.file < 0) { return "ELF GOT relocation has no allocated slot"; }
+                    address.value = layout.got.address + UInt64(slot) * 8UL;
+                } else {
+                    address = elf_symbol_address(objects, layout, ref names, source);
+                }
+
                 if (address.message.length() != 0) { return address.message; }
 
                 let value = Int128(address.value) + Int128(relocation.addend);
-                if (relocation.kind == 2U || relocation.kind == 4U) { value -= Int128(place.address + relocation.offset); }
+                if (relocation.kind == 2U || relocation.kind == 4U || elf_got_reloc(relocation.kind)) {
+                    value -= Int128(place.address + relocation.offset);
+                }
 
                 let modulus = Int128(18446744073709551615UL) + Int128(1);
                 if (value < Int128(0)) { value += modulus; }
@@ -136,7 +150,10 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     let message = elf_define_symbols(objects, selection, ref names);
     if (message.length() != 0) { return ElfImageResult(message=message); }
 
-    let layout = elf_image_layout(objects, selection, names, base);
+    let got = elf_collect_got(objects, selection, ref names);
+    if (got.message.length() != 0) { return ElfImageResult(message=got.message); }
+
+    let layout = elf_image_layout(objects, selection, names, base, got.slots.length());
     if (layout.message.length() != 0) { return ElfImageResult(message=layout.message); }
 
     let entry_ref = elf_entry_symbol(objects, names, entry);
@@ -164,7 +181,14 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
         }
     }
 
-    message = elf_relocate(objects, selection, layout, ref names, bytes);
+    for (let g = 0; g < got.slots.length(); g++) {
+        let address = elf_symbol_address(objects, layout, ref names, got.slots[g]);
+        if (address.message.length() != 0) { return ElfImageResult(message=address.message); }
+
+        elf_put(bytes, layout.got.file + g * 8, 8, address.value);
+    }
+
+    message = elf_relocate(objects, selection, layout, ref names, got, bytes);
     if (message.length() != 0) { return ElfImageResult(message=message); }
 
     bytes[0] = Byte(127);

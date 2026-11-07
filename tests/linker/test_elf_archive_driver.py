@@ -144,6 +144,9 @@ def check_archives(compiler, clang, docker_image=None, opt='-O0'):
         lib = library('basic', [('long_archive_member_name.o', leaf.read_bytes(), ['answer'])])
         read(lib.read_bytes(), needle='ARCHIVE: 1 1')
         build('basic', [caller, lib])
+        got_caller = assemble('got-caller', '.globl _start\n.text\n_start:\n'
+                              ' call *answer@GOTPCREL(%rip)\n mov %eax,%edi\n mov $60,%eax\n syscall\n')
+        build('got-extracts-provider', [got_caller, lib])
         build('earlier-library', [lib, caller])
         wide = library('wide', [('leaf.o', leaf.read_bytes(), ['answer'])], width=8)
         read(wide.read_bytes(), needle='ARCHIVE: 1 1')
@@ -166,6 +169,10 @@ def check_archives(compiler, clang, docker_image=None, opt='-O0'):
         absent = assemble('weak-undefined', '.weak answer\n.globl _start\n.text\n_start:\n'
                           ' movabs $answer,%rax\n add $42,%eax\n mov %eax,%edi\n mov $60,%eax\n syscall\n')
         build('weak-does-not-extract', [absent, lib])
+        weak_got = assemble('weak-got', '.weak answer\n.globl _start\n.text\n_start:\n'
+                            ' mov answer@GOTPCREL(%rip),%rax\n add $42,%eax\n'
+                            ' mov %eax,%edi\n mov $60,%eax\n syscall\n')
+        build('weak-got-does-not-extract', [weak_got, lib])
         entry_lib = library('entry', [('entry.o', caller.read_bytes(), ['_start']),
                                       ('leaf.o', leaf.read_bytes(), ['answer'])])
         build('entry-from-library', [entry_lib])
