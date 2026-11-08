@@ -26,6 +26,7 @@ struct ElfResolved(definition: ElfSymbolRef = ElfSymbolRef(), import_id: Int = -
 struct ElfImports(
     bindings: Dict(UInt64, ElfResolved) = Dict(),
     imports: Vector(ElfSharedRef) = [],
+    weak: Vector(Bool) = [],
     reference: ElfSymbolRef = ElfSymbolRef(),
     message: String = ""
 )

@@ -97,8 +97,13 @@ func resolve_elf_imports(objects: Vector(ElfObject), libraries: Vector(ElfShared
     let message = elf_define_symbols(objects, selection, ref names);
     if (message.length() != 0) { return ElfImports(message=message); }
 
-    let index = ElfLinkIndex();
+    return elf_bind_imports(objects, libraries, selection, names, machine);
+}
 
+func elf_bind_imports(objects: Vector(ElfObject), libraries: Vector(ElfShared), selection: ElfSelection, names: ElfNameIndex, machine: UInt32) -> ElfImports {
+// prepare groups, symbol definitions, and dynamic imports for ELF output
+    let message = "";
+    let index = ElfLinkIndex();
     for (let o = 0; o < objects.length(); o++) {
         if (objects[o].machine != machine) { return ElfImports(message="ELF import object has the wrong machine"); }
 
@@ -118,8 +123,21 @@ func resolve_elf_imports(objects: Vector(ElfObject), libraries: Vector(ElfShared
     let slots: Vector(Vector(Int)) = [];
     message = elf_link_objects(objects, selection, names, ref index, ref slots);
     if (message.length() != 0) { return ElfImports(message=message); }
+
+    let ordinary_count = index.entries.length();
+
     message = elf_index_exports(libraries, objects.length(), ref index);
     if (message.length() != 0) { return ElfImports(message=message); }
+
+    let strong_imports: Dict(UInt64, Bool) = Dict();
+    for (let n = 0; n < ordinary_count; n++) {
+        let entry = index.entries[n];
+        if (entry.strong && !entry.local && entry.definition.object < 0 && entry.shared.library >= 0) {
+            // track strongest binding across plain and versioned aliases sharing one .dynsym slot.
+            let key = (UInt64(entry.shared.library) << 32UL) | UInt64(entry.shared.symbol);
+            strong_imports.put(key, true);
+        }
+    }
 
     let result = ElfImports();
     let imported: Dict(UInt64, Int) = Dict();
@@ -174,6 +192,7 @@ func resolve_elf_imports(objects: Vector(ElfObject), libraries: Vector(ElfShared
                     id = result.imports.length();
                     imported.put(import_key, id);
                     result.imports.append(target);
+                    result.weak.append(!strong_imports.contains_key(import_key));
                 }
 
                 result.bindings.put(key, ElfResolved(import_id=id));
