@@ -94,7 +94,7 @@ def check_startup(compiler, clang, docker_image, opt='-O0', bootstrap=False):
             path = root / (name + '.c')
             path.write_text(source, encoding='ascii')
             obj = path.with_suffix('.o')
-            # Native unwind sections are outside the current internal writer contract.
+            # Keep startup fixtures independent of unwind-table coverage.
             run([clang, '--target=x86_64-unknown-linux-gnu', '-fno-stack-protector', '-fno-builtin',
                  '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-fno-addrsig',
                  '-c', path, '-o', obj])

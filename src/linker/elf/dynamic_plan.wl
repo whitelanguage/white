@@ -10,6 +10,7 @@ import elf_bind_imports from "imports.wl"
 import elf_image_layout from "layout.wl"
 import elf_got_reloc from "got.wl"
 import elf_lifecycle from "lifecycle.wl"
+import elf_collect_frames from "frames.wl"
 
 
 func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared)) -> ElfDynamicPlan {
@@ -23,8 +24,11 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared)) 
     plan.arrays = elf_lifecycle(objects, plan.selection);
     if (plan.arrays.message.length() != 0) { return ElfDynamicPlan(message=plan.arrays.message); }
 
+    plan.frames = elf_collect_frames(objects, plan.selection);
+    if (plan.frames.message.length() != 0) { return ElfDynamicPlan(message=plan.frames.message); }
+
     // verify section permissions and bounds before scheduling runtime relocations.
-    let layout = elf_image_layout(objects, plan.selection, plan.names, 4194304UL, allow_arrays=true);
+    let layout = elf_image_layout(objects, plan.selection, plan.names, 4194304UL, allow_arrays=true, allow_frames=true);
     if (layout.message.length() != 0) { return ElfDynamicPlan(message=layout.message); }
 
     plan.imports = elf_bind_imports(objects, libraries, plan.selection, plan.names, 62U);

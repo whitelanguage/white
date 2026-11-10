@@ -2,6 +2,7 @@
 import ElfSelection, ElfNameIndex from "image_model.wl"
 import ElfImports, ElfResolved from "import_model.wl"
 import ElfLifecycle from "lifecycle.wl"
+import ElfFrames from "frame_model.wl"
 
 
 struct ElfDynamicFixup(
@@ -22,6 +23,7 @@ struct ElfDynamicPlan(
     fixups: Vector(ElfDynamicFixup) = [],
     runtime: Vector(Int) = [],
     arrays: ElfLifecycle = ElfLifecycle(),
+    frames: ElfFrames = ElfFrames(),
     message: String = ""
 )
 struct ElfDynamicRelocs(bytes: Vector(Byte) = [], message: String = "")
