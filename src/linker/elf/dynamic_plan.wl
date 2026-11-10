@@ -9,6 +9,7 @@ import elf_define_symbols, elf_common_key from "symbols.wl"
 import elf_bind_imports from "imports.wl"
 import elf_image_layout from "layout.wl"
 import elf_got_reloc from "got.wl"
+import elf_lifecycle from "lifecycle.wl"
 
 
 func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared)) -> ElfDynamicPlan {
@@ -19,8 +20,11 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared)) 
     let message = elf_define_symbols(objects, plan.selection, ref plan.names);
     if (message.length() != 0) { return ElfDynamicPlan(message=message); }
 
+    plan.arrays = elf_lifecycle(objects, plan.selection);
+    if (plan.arrays.message.length() != 0) { return ElfDynamicPlan(message=plan.arrays.message); }
+
     // verify section permissions and bounds before scheduling runtime relocations.
-    let layout = elf_image_layout(objects, plan.selection, plan.names, 4194304UL);
+    let layout = elf_image_layout(objects, plan.selection, plan.names, 4194304UL, allow_arrays=true);
     if (layout.message.length() != 0) { return ElfDynamicPlan(message=layout.message); }
 
     plan.imports = elf_bind_imports(objects, libraries, plan.selection, plan.names, 62U);

@@ -66,15 +66,21 @@ func write_dynamic_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared),
         if (plan.got[g].import_id >= 0) { rela_count++; }
     }
 
-    if (rela_count > 2147483647 / 24 || tables.needed.length() > 2147483647 / 16 - 16) {
+    if (rela_count > 2147483647 / 24 || tables.needed.length() > 2147483647 / 16 - 22) {
         return ElfImageResult(message="ELF dynamic records exceed the image size limit");
     }
 
     let tag_count = tables.needed.length() + 13;
     if (tables.need_count != 0) { tag_count += 3; }
+
+    for (let array = 0; array < 3; array++) {
+        if (plan.arrays.sizes[array] != 0) { tag_count += 2; }
+    }
+
     let dynamic_size = tag_count * 16;
     let got_size = plan.got.length() * 8;
-    let protected_size = elf_image_align(UInt64(dynamic_size) + UInt64(got_size), 4096UL);
+    let arrays_size = UInt64(plan.arrays.sizes[0]) + UInt64(plan.arrays.sizes[1]) + UInt64(plan.arrays.sizes[2]);
+    let protected_size = elf_image_align(UInt64(dynamic_size) + UInt64(got_size) + arrays_size, 4096UL);
     if (protected_size > 2147483647UL) { return ElfImageResult(message="ELF GOT exceeds the image size limit"); }
 
     // lay out synthetic sections with normal segment rules; the trailing writable
@@ -90,13 +96,24 @@ func write_dynamic_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     elf_image_section(ref metadata, elf_zero_bytes(rela_count * 24), 2UL, 8UL);
     elf_image_section(ref metadata, elf_zero_bytes(dynamic_size), 3UL, 4096UL);
     elf_image_section(ref metadata, elf_zero_bytes(got_size), 3UL, 8UL);
-    elf_image_section(ref metadata, elf_zero_bytes(Int(protected_size) - dynamic_size - got_size), 3UL, 1UL);
+
+    for (let kind = 0; kind < 3; kind++) {
+        elf_image_section(ref metadata, elf_zero_bytes(plan.arrays.sizes[kind]), 3UL, 8UL);
+    }
+
+    elf_image_section(ref metadata, elf_zero_bytes(Int(protected_size) - dynamic_size - got_size - Int(arrays_size)), 3UL, 1UL);
 
     let inputs: Vector(ElfObject) = [];
     let kept = ElfSelection();
     for (let o = 0; o < objects.length(); o++) {
         inputs.append(objects[o]);
-        kept.kept.append(plan.selection.kept[o]);
+        let flags: Vector(Bool) = [];
+        for (let sec = 0; sec < objects[o].sections.length(); sec++) {
+            let kind = objects[o].sections[sec].kind;
+            flags.append(plan.selection.kept[o][sec] && kind != 14U && kind != 15U && kind != 16U);
+        }
+
+        kept.kept.append(flags);
     }
 
     let synthetic = inputs.length();
@@ -121,6 +138,15 @@ func write_dynamic_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared),
             let data = inputs[input].sections[s].data;
             for (let b = 0; b < data.size; b++) { bytes[place.file + b] = inputs[input].bytes[data.offset + b]; }
         }
+    }
+
+    for (let contribution = 0; contribution < plan.arrays.parts.length(); contribution++) {
+        let part = plan.arrays.parts[contribution];
+        let array = places[10 + part.kind];
+        let place = ElfPlacement(array.file + part.offset, array.address + UInt64(part.offset));
+        layout.placements[part.object][part.section] = place;
+        let data = objects[part.object].sections[part.section].data;
+        for (let b = 0; b < data.size; b++) { bytes[place.file + b] = objects[part.object].bytes[data.offset + b]; }
     }
 
     let relocs = elf_apply_dynamic(objects, plan, layout, places[9], places[0], bytes);
@@ -148,6 +174,25 @@ func write_dynamic_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     elf_dynamic_tag(bytes, ref at, 7UL, places[7].address);
     elf_dynamic_tag(bytes, ref at, 8UL, UInt64(relocs.bytes.length()));
     elf_dynamic_tag(bytes, ref at, 9UL, 24UL);
+
+    for (let lifecycle = 0; lifecycle < 3; lifecycle++) {
+        if (plan.arrays.sizes[lifecycle] == 0) { continue; }
+        let address_tag = 32UL;
+        let size_tag = 33UL;
+        if (lifecycle == 1) {
+            address_tag = 25UL;
+            size_tag = 27UL;
+        }
+
+        if (lifecycle == 2) {
+            address_tag = 26UL;
+            size_tag = 28UL;
+        }
+
+        elf_dynamic_tag(bytes, ref at, address_tag, places[10 + lifecycle].address);
+        elf_dynamic_tag(bytes, ref at, size_tag, UInt64(plan.arrays.sizes[lifecycle]));
+    }
+
     if (tables.need_count != 0) {
         // glibc allocates its version map from DT_VERNEED/DT_VERDEF; emitting
         // DT_VERSYM alone would make relocation lookup index an unallocated map.

@@ -18,7 +18,7 @@ func elf_load_group(section: ElfSection) -> Int {
     return 1;
 }
 
-func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64, got_count: Int = 0) -> ElfLayout {
+func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64, got_count: Int = 0, allow_arrays: Bool = false) -> ElfLayout {
 // partition kept sections into R/RX/RW PT_LOAD segments with page separation
     if (got_count < 0 || UInt64(got_count) > 2147483647UL / 8UL) {
         return ElfLayout(message="ELF GOT exceeds the current image size limit");
@@ -44,7 +44,8 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
                 return ElfLayout(message="Excluded ELF sections are not supported yet");
             }
             if ((section.flags & 2UL) == 0UL) { continue; }
-            if ((section.kind != 1U && section.kind != 8U) || (section.flags & 1024UL) != 0UL) {
+            let array = allow_arrays && (section.kind == 14U || section.kind == 15U || section.kind == 16U);
+            if ((section.kind != 1U && section.kind != 8U && !array) || (section.flags & 1024UL) != 0UL) {
                 return ElfLayout(message="Unsupported allocated ELF section type or TLS storage");
             }
 
