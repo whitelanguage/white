@@ -148,7 +148,6 @@ int main(void) { int result = bottom(); if (result == 42) write(1,"PASS: native 
         exit_main = obj('exit-main', '''
 extern int atexit(void (*)(void));
 extern long write(int,const void*,unsigned long);
-__attribute__((visibility("hidden"))) void *__dso_handle;
 static void cleanup(void) { write(1,"exit\\n",5); }
 int main(void) { if (atexit(cleanup)) return 1; write(1,"PASS: atexit\\n",13); return 42; }
 ''')
