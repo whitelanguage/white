@@ -4,6 +4,7 @@ import ElfSymbolRef from "image_model.wl"
 
 
 struct ElfSharedRef(library: Int = -1, symbol: Int = -1)
+struct ElfExportSlots(slots: Vector(Int) = [], symbols: Vector(Int) = [], message: String = "")
 struct ElfLinkName(source: Int, name: ElfSpan, version: ElfSpan = ElfSpan())
 struct ElfLinkEntry(
     name: ElfLinkName,
