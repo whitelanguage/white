@@ -6,7 +6,7 @@ import elf_name_matches from "reader.wl"
 
 
 func elf_start_needs_handle(objects: Vector(ElfObject), selection: ElfSelection) -> Bool {
-// a caller-supplied CRT owns its handle, undefined references still need our executable definition
+// check whether an input CRT already defines __dso_handle
     for (let o = 0; o < objects.length(); o++) {
         let object = objects[o];
         for (let s = 0; s < object.symbols.length(); s++) {
