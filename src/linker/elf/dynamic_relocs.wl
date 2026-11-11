@@ -66,6 +66,16 @@ func elf_dynamic_rela(bytes: Vector(Byte), address: UInt64, symbol: Int, kind: U
     elf_put(bytes, at + 16, 8, elf_signed_bits(addend));
 }
 
+func elf_relative_rela(bytes: Vector(Byte), address: UInt64, value: UInt64) -> Void {
+// append an Elf64_Rela entry preserving the full 64-bit addend bit pattern
+    let at = bytes.length();
+    for (let i = 0; i < 24; i++) { bytes.append(Byte(0)); }
+
+    elf_put(bytes, at, 8, address);
+    elf_put(bytes, at + 8, 8, 8UL);
+    elf_put(bytes, at + 16, 8, value);
+}
+
 func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout: ElfLayout, got: ElfPlacement, plt: ElfPlacement, bytes: Vector(Byte)) -> ElfDynamicRelocs {
 // apply static link-time relocations, emit GOT/PLT stubs, and collect dynamic .rela.dyn entries
     if (plan.message.length() != 0) { return ElfDynamicRelocs(message=plan.message); }
@@ -85,6 +95,9 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         if (target.import_id >= 0) {
             // populate eager GOT slots via R_*_GLOB_DAT; no lazy PLT resolver needed.
             elf_dynamic_rela(result.bytes, got.address + UInt64(g) * 8UL, target.import_id + 1, 6U, 0L);
+        } else if (plan.movable && target.definition.object >= 0 &&
+            objects[target.definition.object].symbols[target.definition.symbol].section != -1) {
+            elf_relative_rela(result.bytes, got.address + UInt64(g) * 8UL, address.value);
         }
     }
 
@@ -131,6 +144,9 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         if (bits.message.length() != 0) { return ElfDynamicRelocs(message=bits.message); }
 
         elf_put(bytes, place.file + Int(reloc.offset), width, bits.value);
+        if (fixup.relative) {
+            elf_relative_rela(result.bytes, place.address + reloc.offset, bits.value);
+        }
     }
 
     return result;

@@ -3,9 +3,10 @@ import * from "model.wl"
 import * from "image_model.wl"
 import * from "shared_model.wl"
 import ElfDynamicPlan from "dynamic_model.wl"
-import elf_symbol_slot, elf_name_hash from "symbols.wl"
+import elf_name_hash from "symbols.wl"
 import elf_version_hash from "shared_versions.wl"
 import elf_put from "writer.wl"
+import elf_dynamic_visibility from "dynamic_visibility.wl"
 
 
 struct ElfNeededVersion(library: Int, source: Int, name: Int, index: Int, weak: Bool)
@@ -148,28 +149,10 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
         sym_versions.append(version);
     }
 
-    // DSOs can bind back to executable definitions, so export those in .dynsym
-    // to prevent the dynamic linker from picking a competing DSO symbol.
+    // export all visible defined symbols in .dynsym so external images can
+    // resolve them even without local relocations.
     let names = plan.names;
-    let visibility: Dict(Int, Int) = Dict();
-
-    for (let o = 0; o < objects.length(); o++) {
-        for (let s = 0; s < objects[o].symbols.length(); s++) {
-            let symbol = objects[o].symbols[s];
-            if (symbol.binding == 0 || !plan.selection.kept[o][symbol.table]) { continue; }
-            let slot = elf_symbol_slot(objects, ref names, ElfSymbolRef(o, s));
-            let old = visibility.lookup(slot);
-            let merged = symbol.visibility;
-
-            if (old is !null) {
-                if (old == 1 || merged == 1) { merged = 1; }
-                else if (old == 2 || merged == 2) { merged = 2; }
-                else if (old == 3) { merged = 3; }
-            }
-
-            visibility.put(slot, merged);
-        }
-    }
+    let visibility = elf_dynamic_visibility(objects, plan.selection, names);
 
     for (let e = 0; e < names.entries.length(); e++) {
         let target = names.entries[e].definition;
@@ -183,11 +166,13 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
 
         for (let b = 0; b < symbol.name.size; b++) {
             if (objects[target.object].bytes[symbol.name.offset + b] == Byte(64)) {
+                if (plan.movable) { return ElfDynamicTables(message="Versioned shared ELF exports are not supported yet"); }
                 return ElfDynamicTables(message="Versioned executable ELF exports are not supported yet");
             }
         }
 
         if (symbol.kind != 0 && symbol.kind != 1 && symbol.kind != 2 && symbol.kind != 5) {
+            if (plan.movable) { return ElfDynamicTables(message="Unsupported shared ELF export type"); }
             return ElfDynamicTables(message="Unsupported executable ELF export type");
         }
 

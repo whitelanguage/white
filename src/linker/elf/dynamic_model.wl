@@ -11,7 +11,8 @@ struct ElfDynamicFixup(
     reloc: Int,
     target: ElfResolved,
     got: Int = -1,
-    plt: Int = -1
+    plt: Int = -1,
+    relative: Bool = false
 )
 struct ElfDynamicPlan(
     selection: ElfSelection = ElfSelection(),
@@ -24,6 +25,7 @@ struct ElfDynamicPlan(
     runtime: Vector(Int) = [],
     arrays: ElfLifecycle = ElfLifecycle(),
     frames: ElfFrames = ElfFrames(),
+    movable: Bool = false,
     message: String = ""
 )
 struct ElfDynamicRelocs(bytes: Vector(Byte) = [], message: String = "")
