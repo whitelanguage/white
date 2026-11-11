@@ -92,9 +92,9 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         if (address.message.length() != 0) { return ElfDynamicRelocs(message=address.message); }
 
         elf_put(bytes, got.file + g * 8, 8, address.value);
-        if (target.import_id >= 0) {
+        if (plan.got_symbols[g] > 0) {
             // populate eager GOT slots via R_*_GLOB_DAT; no lazy PLT resolver needed.
-            elf_dynamic_rela(result.bytes, got.address + UInt64(g) * 8UL, target.import_id + 1, 6U, 0L);
+            elf_dynamic_rela(result.bytes, got.address + UInt64(g) * 8UL, plan.got_symbols[g], 6U, 0L);
         } else if (plan.movable && target.definition.object >= 0 &&
             objects[target.definition.object].symbols[target.definition.symbol].section != -1) {
             elf_relative_rela(result.bytes, got.address + UInt64(g) * 8UL, address.value);
@@ -102,7 +102,7 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
     }
 
     for (let p = 0; p < plan.plt.length(); p++) {
-        let slot = plan.import_got[plan.plt[p]];
+        let slot = plan.plt_got[p];
         if (slot < 0) { return ElfDynamicRelocs(message="ELF PLT entry has no GOT slot"); }
 
         let at = plt.file + p * 8;
@@ -130,9 +130,9 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         let address = ElfAddress();
         if (fixup.plt >= 0) { address.value = plt.address + UInt64(fixup.plt) * 8UL; }
         else if (fixup.got >= 0) { address.value = got.address + UInt64(fixup.got) * 8UL; }
-        else if (fixup.target.import_id >= 0) {
+        else if (fixup.symbol > 0) {
             elf_put(bytes, place.file + Int(reloc.offset), 8, 0UL);
-            elf_dynamic_rela(result.bytes, place.address + reloc.offset, fixup.target.import_id + 1, 1U, reloc.addend);
+            elf_dynamic_rela(result.bytes, place.address + reloc.offset, fixup.symbol, 1U, reloc.addend);
             continue;
         } else { address = elf_defined_address(objects, layout, plan.names, fixup.target.definition); }
 

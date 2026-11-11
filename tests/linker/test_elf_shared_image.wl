@@ -87,6 +87,17 @@ func main(argc: Int, ptr argv: String) -> Int {
     if (argc == 1) {
         if (write_shared_elf(objects, libraries, "").image is !null ||
             write_shared_elf(objects, libraries, "lib" + Char(0) + ".so").image is !null) { return 14; }
+        let preemptible = shared_fixture()?;
+        catch(err) { return 20; }
+        for (let s = 0; s < preemptible.symbols.length(); s++) {
+            if (elf_name_matches(preemptible, preemptible.symbols[s].name, "anchor")) {
+                preemptible.symbols[s].visibility = 0;
+            }
+        }
+        let dynamic = elf_plan_dynamic([preemptible], libraries, true);
+        if (dynamic.message.length() != 0 || dynamic.runtime.length() != 1 ||
+            dynamic.fixups[0].relative || dynamic.fixups[0].symbol <= 0) { return 21; }
+        if (write_shared_elf([preemptible], libraries, soname).image is null) { return 22; }
         let object = objects[0];
         object.sections[2].relocs[0].kind = 10U;
         if (elf_plan_dynamic([object], libraries, true).message != "ELF shared output requires position-independent references") { return 15; }

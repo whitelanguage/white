@@ -95,7 +95,7 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     let rela_count = plan.runtime.length();
     for (let g = 0; g < plan.got.length(); g++) {
         let target = plan.got[g];
-        if (target.import_id >= 0 || (shared_output && target.definition.object >= 0 &&
+        if (plan.got_symbols[g] > 0 || (shared_output && target.definition.object >= 0 &&
             objects[target.definition.object].symbols[target.definition.symbol].section != -1)) { rela_count++; }
     }
 

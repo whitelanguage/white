@@ -40,6 +40,8 @@ def check_shared(compiler, clang, docker_image, opt='-O0', arm_image=None):
 #include <unistd.h>
 #include <stdio.h>
 int protected_state = 7;
+int preempt_state = 42;
+int interposed(void) { return 42; }
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     for (int i = 0; i < 2; i++) {
@@ -88,13 +90,21 @@ int main(int argc, char **argv) {
 
             strings = file_at(tags[5], tags[10])
             assert raw[strings + tags[14]:].split(b'\0', 1)[0] == soname.encode('ascii')
+            symbols = file_at(tags[6])
+            symbol_count = struct.unpack_from('<I', raw, file_at(tags[4]) + 4)[0]
             relocations = []
             for at in range(file_at(tags[7], tags[8]), file_at(tags[7], tags[8]) + tags[8], 24):
                 place, info, addend = struct.unpack_from('<QQq', raw, at)
                 kind, symbol = info & 0xffffffff, info >> 32
                 assert kind in (1, 6, 8) and (kind != 8 or symbol == 0)
+                assert kind == 8 or 0 < symbol < symbol_count
                 assert any(p[1] & 2 and p[3] <= place and place + 8 <= p[3] + p[5] for p in loads)
-                relocations.append((kind, symbol, addend))
+                name = b''
+                if symbol:
+                    name_at = struct.unpack_from('<I', raw, symbols + symbol * 24)[0]
+                    assert name_at < tags[10]
+                    name = raw[strings + name_at:strings + tags[10]].split(b'\0', 1)[0]
+                relocations.append((kind, symbol, addend, name))
             checks += 1
             return relocations
 
@@ -172,8 +182,30 @@ __attribute__((visibility("protected"))) int answer(void) {
 ''')
         link('unwind', [unwind], [root / 'libgcc_s.so.1', libc])
 
-        preemptible = obj('preemptible', 'int state=42; int answer(void){return state;}')
-        link('bad-preemptible', [preemptible], error='Preemptible ELF definitions require shared-symbol relocation binding')
+        preemptible = obj('preemptible', 'int state=40; int answer(void){return state+2;}')
+        assert any(r[0] == 6 for r in link('self-definition', [preemptible]))
+        data = obj('preempt-data', 'int preempt_state=1; int answer(void){return preempt_state;}')
+        assert any(r[0] == 6 and r[3] == b'preempt_state' for r in link('preempt-data', [data]))
+        function = obj('preempt-function', 'int interposed(void){return 1;} int answer(void){return interposed();}')
+        assert any(r[0] == 6 and r[3] == b'interposed' for r in link('preempt-function', [function]))
+        pointer = obj('preempt-pointer', 'int interposed(void){return 1;} '
+                      'static int (*saved)(void)=interposed; '
+                      'int answer(void){return saved==interposed && saved()==interposed() ? interposed() : 0;}')
+        records = link('preempt-pointer', [pointer])
+        assert any(r[0] == 1 and r[3] == b'interposed' for r in records)
+        assert any(r[0] == 6 and r[3] == b'interposed' for r in records)
+        assert sum(r[0] == 6 and r[3] == b'interposed' for r in records) == 1
+        weak = obj('preempt-weak', '__attribute__((weak)) int interposed(void){return 1;} '
+                   'int answer(void){return interposed();}')
+        link('preempt-weak', [weak])
+        weak_own = obj('weak-own', '__attribute__((weak)) int own_value=42; int answer(void){return own_value;}')
+        link('weak-own', [weak_own])
+        common = obj('preempt-common', 'int preempt_state; int answer(void){return preempt_state;}',
+                     flags=['-fPIC', '-fcommon', '-O0'])
+        link('preempt-common', [common])
+        direct = obj('direct', '.text\n.globl answer\nanswer:\nmov preempt_state(%rip),%eax\nret\n'
+                     '.data\n.globl preempt_state\npreempt_state:\n.long 1\n', True)
+        link('bad-direct-data', [direct], error='ELF import requires a GOT, PLT or writable 64-bit relocation')
         nonpic = obj('nonpic', 'static int state; void *address(void){return &state;}', flags=['-fno-pic', '-O0'])
         link('bad-nonpic', [nonpic], error='ELF relative relocation requires writable storage')
         narrow = obj('narrow', '.text\n.globl answer\nanswer:\nmov $hidden_state,%eax\nret\n'

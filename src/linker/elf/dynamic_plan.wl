@@ -5,13 +5,13 @@ import * from "import_model.wl"
 import * from "shared_model.wl"
 import ElfDynamicPlan, ElfDynamicFixup from "dynamic_model.wl"
 import elf_select_groups from "groups.wl"
-import elf_define_symbols, elf_common_key, elf_symbol_slot from "symbols.wl"
+import elf_define_symbols, elf_common_key from "symbols.wl"
 import elf_bind_imports from "imports.wl"
 import elf_image_layout from "layout.wl"
 import elf_got_reloc from "got.wl"
 import elf_lifecycle from "lifecycle.wl"
 import elf_collect_frames from "frames.wl"
-import elf_dynamic_visibility from "dynamic_visibility.wl"
+import elf_dynamic_exports from "dynamic_exports.wl"
 import elf_name_matches from "reader.wl"
 
 
@@ -39,13 +39,30 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     plan.imports = elf_bind_imports(objects, libraries, plan.selection, plan.names, 62U);
     if (plan.imports.message.length() != 0) { return ElfDynamicPlan(message=plan.imports.message); }
 
-    let visibility: Dict(Int, Int) = Dict();
-    if movable { visibility = elf_dynamic_visibility(objects, plan.selection, plan.names); }
+    let exported: Dict(UInt64, Int) = Dict();
 
-    let import_plt: Vector(Int) = [];
+    if movable {
+        plan.exports = elf_dynamic_exports(objects, plan.selection, plan.names, true);
+        if (plan.exports.message.length() != 0) { return ElfDynamicPlan(message=plan.exports.message); }
+
+        for (let e = 0; e < plan.exports.items.length(); e++) {
+            if (plan.exports.access[e] == 0) {
+                exported.put(elf_common_key(plan.exports.items[e]), plan.imports.imports.length() + 1 + e);
+            }
+        }
+    }
+
+    // .dynsym IDs are dense, so track GOT reuse in a flat index array.
+    let dynamic_plt: Vector(Int) = [];
+    let dynamic_got: Vector(Int) = [];
+
+    for (let id = 0; id < plan.imports.imports.length() + plan.exports.items.length(); id++) {
+        dynamic_plt.append(-1);
+        dynamic_got.append(-1);
+    }
+
     for (let i = 0; i < plan.imports.imports.length(); i++) {
         plan.import_got.append(-1);
-        import_plt.append(-1);
     }
 
     let defined_got: Dict(UInt64, Int) = Dict();
@@ -85,17 +102,17 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                 }
 
                 let fixup = ElfDynamicFixup(o, s, r, target);
+                if (target.import_id >= 0) { fixup.symbol = target.import_id + 1; }
+
                 let needs_got = elf_got_reloc(reloc.kind);
                 if (movable && target.definition.object >= 0) {
                     let definition = objects[target.definition.object].symbols[target.definition.symbol];
                     if (definition.binding != 0 && !frame) {
-                        let slot = elf_symbol_slot(objects, ref plan.names, target.definition);
-                        let access = visibility.lookup(slot);
-                        if (access is null || access == 0) {
-                            return ElfDynamicPlan(message="Preemptible ELF definitions require shared-symbol relocation binding");
-                        }
+                        let symbol_id = exported.lookup(elf_common_key(target.definition));
+                        if (symbol_id is !null) { fixup.symbol = symbol_id; }
                     }
-                    if (definition.section != -1 && !needs_got) {
+                    // .eh_frame always describes our own code addresses even for interposed globals.
+                    if (fixup.symbol == 0 && definition.section != -1 && !needs_got) {
                         if (reloc.kind == 10U || reloc.kind == 11U) {
                             return ElfDynamicPlan(message="ELF shared output requires position-independent references");
                         }
@@ -106,23 +123,29 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                             fixup.relative = true;
                             plan.runtime.append(plan.fixups.length());
                         }
-                    } else if (definition.section == -1 && (reloc.kind == 2U || reloc.kind == 4U)) {
+                    } else if (fixup.symbol == 0 && definition.section == -1 && (reloc.kind == 2U || reloc.kind == 4U)) {
                         return ElfDynamicPlan(message="ELF shared output cannot bind an absolute PC-relative target");
                     }
                 } else if (movable && target.import_id < 0 && !needs_got && (reloc.kind == 2U || reloc.kind == 4U)) {
                     return ElfDynamicPlan(message="ELF shared output cannot bind an absolute PC-relative target");
                 }
 
-                if (target.import_id >= 0) {
-                    let provider = plan.imports.imports[target.import_id];
-                    let kind = libraries[provider.library].symbols[provider.symbol].symbol.kind;
+                if (fixup.symbol > 0) {
+                    let kind = 0;
+                    if (target.import_id >= 0) {
+                        let provider = plan.imports.imports[target.import_id];
+                        kind = libraries[provider.library].symbols[provider.symbol].symbol.kind;
+                    } else { kind = objects[target.definition.object].symbols[target.definition.symbol].kind; }
+
                     if (reloc.kind == 4U) {
                         if (kind != 0 && kind != 2) { return ElfDynamicPlan(message="ELF PLT relocation requires a function import"); }
-                        if (import_plt[target.import_id] < 0) {
-                            import_plt[target.import_id] = plan.plt.length();
-                            plan.plt.append(target.import_id);
+                        let cached = dynamic_plt[fixup.symbol - 1];
+                        if (cached >= 0) { fixup.plt = cached; }
+                        else {
+                            fixup.plt = plan.plt.length();
+                            dynamic_plt[fixup.symbol - 1] = fixup.plt;
+                            plan.plt.append(fixup.symbol - 1);
                         }
-                        fixup.plt = import_plt[target.import_id];
                         needs_got = true;
                     } else if (reloc.kind == 1U) {
                         if ((section.flags & 1UL) == 0UL) {
@@ -137,8 +160,8 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
 
                 if needs_got {
                     let slot = -1;
-                    if (target.import_id >= 0) {
-                        slot = plan.import_got[target.import_id];
+                    if (fixup.symbol > 0) {
+                        slot = dynamic_got[fixup.symbol - 1];
                     } else if (target.definition.object >= 0) {
                         let found = defined_got.lookup(elf_common_key(target.definition));
                         if (found is !null) { slot = found; }
@@ -149,12 +172,15 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                     if (slot < 0) {
                         slot = plan.got.length();
                         plan.got.append(target);
+                        plan.got_symbols.append(fixup.symbol);
+                        if (fixup.symbol > 0) { dynamic_got[fixup.symbol - 1] = slot; }
                         if (target.import_id >= 0) { plan.import_got[target.import_id] = slot; }
-                        else if (target.definition.object >= 0) { defined_got.put(elf_common_key(target.definition), slot); }
-                        else { zero_got = slot; }
+                        else if (fixup.symbol == 0 && target.definition.object >= 0) { defined_got.put(elf_common_key(target.definition), slot); }
+                        else if (fixup.symbol == 0) { zero_got = slot; }
                     }
 
                     fixup.got = slot;
+                    if (fixup.plt >= 0 && fixup.plt == plan.plt_got.length()) { plan.plt_got.append(slot); }
                 }
 
                 plan.fixups.append(fixup);
@@ -165,7 +191,7 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     let runtime_got = 0;
     for (let g = 0; g < plan.got.length(); g++) {
         let target = plan.got[g];
-        if (target.import_id >= 0 || (movable && target.definition.object >= 0 &&
+        if (plan.got_symbols[g] > 0 || (movable && target.definition.object >= 0 &&
             objects[target.definition.object].symbols[target.definition.symbol].section != -1)) { runtime_got++; }
     }
 

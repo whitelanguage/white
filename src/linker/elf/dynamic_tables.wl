@@ -6,7 +6,7 @@ import ElfDynamicPlan from "dynamic_model.wl"
 import elf_name_hash from "symbols.wl"
 import elf_version_hash from "shared_versions.wl"
 import elf_put from "writer.wl"
-import elf_dynamic_visibility from "dynamic_visibility.wl"
+import elf_dynamic_exports from "dynamic_exports.wl"
 
 
 struct ElfNeededVersion(library: Int, source: Int, name: Int, index: Int, weak: Bool)
@@ -149,33 +149,15 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
         sym_versions.append(version);
     }
 
-    // export all visible defined symbols in .dynsym so external images can
-    // resolve them even without local relocations.
     let names = plan.names;
-    let visibility = elf_dynamic_visibility(objects, plan.selection, names);
+    let exports = plan.exports;
+    if (!plan.movable) { exports = elf_dynamic_exports(objects, plan.selection, names, false); }
+    if (exports.message.length() != 0) { return ElfDynamicTables(message=exports.message); }
 
-    for (let e = 0; e < names.entries.length(); e++) {
-        let target = names.entries[e].definition;
-        if (target.object < 0) { continue; }
+    for (let e = 0; e < exports.items.length(); e++) {
+        let target = exports.items[e];
         let symbol = objects[target.object].symbols[target.symbol];
-        let merged = visibility.lookup(e);
-        if (merged is null) { continue; }
-        let access: Int = merged;
-        if (access == 1 || access == 2) { continue; }
-        if (symbol.section > 0 && (objects[target.object].sections[symbol.section].flags & 2UL) == 0UL) { continue; }
-
-        for (let b = 0; b < symbol.name.size; b++) {
-            if (objects[target.object].bytes[symbol.name.offset + b] == Byte(64)) {
-                if (plan.movable) { return ElfDynamicTables(message="Versioned shared ELF exports are not supported yet"); }
-                return ElfDynamicTables(message="Versioned executable ELF exports are not supported yet");
-            }
-        }
-
-        if (symbol.kind != 0 && symbol.kind != 1 && symbol.kind != 2 && symbol.kind != 5) {
-            if (plan.movable) { return ElfDynamicTables(message="Unsupported shared ELF export type"); }
-            return ElfDynamicTables(message="Unsupported executable ELF export type");
-        }
-
+        let access = exports.access[e];
         let name = elf_dyn_string(result.strings, objects[target.object].bytes, symbol.name);
         if (name < 0 || result.symbols.length() > 2147483647 - 24) {
             return ElfDynamicTables(message="ELF dynamic symbols exceed the image size limit");
@@ -189,7 +171,10 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
 
         if (symbol.section == -2) {
             kind = 1;
-            size = names.entries[e].common_size;
+            let index = names.common_map.lookup((UInt64(target.object) << 32UL) | UInt64(target.symbol));
+            if (index is null) { return ElfDynamicTables(message="ELF COMMON has no allocation"); }
+
+            size = names.commons[index].size;
         }
 
         elf_dyn_symbol(result.symbols, name, symbol.binding, kind, access, section, size);
