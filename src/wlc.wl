@@ -16,6 +16,7 @@ import "compiler/wir/pipeline.wl" as WhitelangWIR
 import "compiler/machine/pipeline.wl" as WhitelangMachine
 import PeImport, PeExport from "linker/pe/model.wl"
 import link_windows, windows_implib_path from "linker/driver.wl"
+import link_linux from "linker/elf/driver.wl"
 import is_archive_name from "linker/inputs.wl"
 
 
@@ -72,9 +73,10 @@ func print_usage() -> Void {
     print("  --shared               Build a shared library (dll, so, dylib)");
     print("                        Windows DLL builds also write the corresponding .lib");
     print("  --backend <name>       Select the compiler backend (llvm, wir, or machine)");
-    print("  --linker <name>        Select clang (default) or white (Windows x64 machine)");
-    print("                        White accepts COFF objects, static archives and AMD64 short-format DLL import libraries");
-    print("                        extern .lib/.a names use -L directories, then the current directory");
+    print("  --linker <name>        Select clang (default) or white (Windows/Linux x64 machine)");
+    print("                        Windows: COFF objects, archives and AMD64 short-format DLL import libraries");
+    print("                        Linux: ELF objects, archives, shared libraries and supported input scripts");
+    print("                        Linux cross links require target libraries via -L or --sysroot (glibc 2.34+)");
     print("  --target <triple>      Build for a supported target triple");
     print("  --target-help          Display supported target triples");
     print("  --sysroot <dir>        Use <dir> as the target system root");
@@ -174,6 +176,16 @@ func get_base_name(path: String) -> String {
         return path.slice(0, len - 3);
     }
     return path;
+}
+
+func shared_output_name(base: String, suffix: String) -> String {
+    for (let at = base.length() - 1; at >= 0; at--) {
+        if (base[at] == '/' || base[at] == '\\') {
+            return base.slice(0, at + 1) + "lib" + base.slice(at + 1, base.length()) + suffix;
+        }
+    }
+
+    return "lib" + base + suffix;
 }
 
 func split_link_flags(value: String) -> Vector(String) {
@@ -452,13 +464,14 @@ func main(argc: Int, ptr argv: String) -> Int {
 
     let native_link = cfg.linker == "white";
     if native_link {
-        if (cfg.backend != "machine" || WhitelangTarget.get_target_triple() != "x86_64-pc-windows-msvc") {
-            print("Error: --linker=white requires the Windows x64 machine backend.");
+        let target = WhitelangTarget.get_target_triple();
+        if (cfg.backend != "machine" || (target != "x86_64-pc-windows-msvc" && target != "x86_64-unknown-linux-gnu")) {
+            print("Error: --linker=white requires the Windows or Linux x64 machine backend.");
             return 1;
         }
 
-        if (cfg.extra_ldflags.length() != 0 || cfg.sysroot.length() != 0) {
-            print("Error: --linker=white does not support --ldflags or --sysroot yet.");
+        if (cfg.extra_ldflags.length() != 0 || (target == "x86_64-pc-windows-msvc" && cfg.sysroot.length() != 0)) {
+            print("Error: --linker=white does not support --ldflags, Windows linking does not support --sysroot.");
             return 1;
         }
 
@@ -469,7 +482,7 @@ func main(argc: Int, ptr argv: String) -> Int {
 
         for (let extra = 0; extra < cfg.extra_files.length(); extra++) {
             let path = cfg.extra_files[extra];
-            if (!path.ends_with(".obj") && !path.ends_with(".o") && !path.ends_with(".OBJ") && !path.ends_with(".O") &&
+            if (target == "x86_64-pc-windows-msvc" && !path.ends_with(".obj") && !path.ends_with(".o") && !path.ends_with(".OBJ") && !path.ends_with(".O") &&
                 !is_archive_name(path)) {
                 print("Error: --linker=white only accepts additional COFF objects or static archives, unsupported input '" + path + "'.");
                 return 1;
@@ -531,9 +544,9 @@ func main(argc: Int, ptr argv: String) -> Int {
             if (WhitelangTarget.get_target_os() == sys.Os.Windows) {
                 cfg.output_file = base_name + ".dll";
             } else if (WhitelangTarget.get_target_os() == sys.Os.MacOS) {
-                cfg.output_file = "lib" + base_name + ".dylib";
+                cfg.output_file = shared_output_name(base_name, ".dylib");
             } else {
-                cfg.output_file = "lib" + base_name + ".so";
+                cfg.output_file = shared_output_name(base_name, ".so");
             }
         }
         else { // EXE
@@ -731,7 +744,14 @@ func main(argc: Int, ptr argv: String) -> Int {
 
     if native_link {
         log_stage(cfg, "Backend/Linker");
-        if (!link_windows(machine_bytes, cfg.extra_files, machine_imports, machine_exports, cfg.output_file, cfg.is_shared, cfg.verbose, cfg.library_paths, compiler.extra_libs, cfg.opt_level == "-Os" || cfg.opt_level == "-Oz")) {
+        let linked = false;
+        if (WhitelangTarget.get_target_os() == sys.Os.Linux) {
+            linked = link_linux(machine_bytes, cfg.extra_files, cfg.output_file, cfg.is_shared, cfg.verbose, cfg.library_paths, compiler.extern_libraries, cfg.sysroot);
+        } else {
+            linked = link_windows(machine_bytes, cfg.extra_files, machine_imports, machine_exports, cfg.output_file, cfg.is_shared, cfg.verbose, cfg.library_paths, compiler.extra_libs, cfg.opt_level == "-Os" || cfg.opt_level == "-Oz");
+        }
+
+        if (!linked) {
             return 1;
         }
 

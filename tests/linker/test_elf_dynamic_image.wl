@@ -64,8 +64,15 @@ func main(argc: Int, ptr argv: String) -> Int {
 
     for (let b = 0; b < image.bytes.length(); b++) { if (image.bytes[b] != second.bytes[b]) { return 1; } }
 
-    if (elf_read_u16(image.bytes, 16) != 2U || elf_read_u64(image.bytes, 40) != 0UL ||
+    let section_table = elf_read_u64(image.bytes, 40);
+    let section_count = elf_read_u16(image.bytes, 60);
+
+    if (elf_read_u16(image.bytes, 16) != 2U || section_table == 0UL || (section_table & 7UL) != 0UL ||
+        elf_read_u16(image.bytes, 58) != 64U || section_count == 0U ||
+        elf_read_u16(image.bytes, 62) >= section_count ||
+        section_table + UInt64(section_count) * 64UL != UInt64(image.bytes.length()) ||
         elf_read_u32(image.bytes, 64) != 6U || elf_read_u32(image.bytes, 120) != 3U) { return 1; }
+
     if (argc == 1) {
         let nul_path = "/lib/" + Char(0) + "ld.so";
         if (write_dynamic_elf(objects, libraries, "relative").image is !null ||

@@ -11,6 +11,7 @@ import elf_put, elf_program_header, ElfAddress from "writer.wl"
 import elf_name_matches from "reader.wl"
 import elf_frame_bytes from "frames.wl"
 import elf_frame_header from "frame_header.wl"
+import elf_dynamic_sections from "image_sections.wl"
 
 
 func elf_image_section(ref object: ElfObject, data: Vector(Byte), flags: UInt64, alignment: UInt64) -> Void {
@@ -305,6 +306,9 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
         elf_program_header(bytes, ph + 168, 0x6474E550U, 4U, UInt64(places[15].file), places[15].address,
             UInt64(frame_header_size), UInt64(frame_header_size), 4UL);
     }
+
+    let section_error = elf_dynamic_sections(bytes, inputs, kept, layout, plan, tables, synthetic);
+    if (section_error.length() != 0) { return ElfImageResult(message=section_error); }
 
     return ElfImageResult(image=ElfImage(bytes, start.value));
 }

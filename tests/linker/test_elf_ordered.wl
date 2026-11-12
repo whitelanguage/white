@@ -22,6 +22,10 @@ func ordered_unit() -> Bool {
     let result = resolve_ordered_elf([ordinary]);
     if (result.message.length() != 0 || result.objects.length() != 1 || result.object_inputs[0] != 0) { return false; }
 
+    let shared = resolve_ordered_elf([ordinary], "");
+    if (shared.message.length() != 0 || shared.objects.length() != 1 || shared.object_inputs[0] != 0 ||
+        resolve_ordered_elf([], "").message.length() != 0) { return false; }
+
     let begin = ElfInput(ElfInputKind.GroupBegin, "memory.ld");
     let end = ElfInput(ElfInputKind.GroupEnd, "memory.ld");
     if (resolve_ordered_elf([begin, ordinary, end]).message.length() != 0 ||

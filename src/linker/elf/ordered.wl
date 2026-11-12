@@ -156,22 +156,28 @@ func resolve_ordered_elf(inputs: Vector(ElfInput), entry: String = "_start", mac
     if (depth != 0) { return ElfOrdered(message="Unclosed ELF input group"); }
 
     let query = ElfObject(machine=machine);
-    for (let b = 0; b < entry.length(); b++) { query.bytes.append(entry[b]); }
-
-    query.symbols.append(ElfSymbol(ElfSpan(0, entry.length()), 0UL, 0UL, 0, 1, 0, 0, 0, 0, 0));
     state.objects.append(query);
     state.selection.kept.append([true]);
-    let source = elf_order_source(ref state, query.bytes);
-    let root = elf_link_slot(ref state.index, ElfLinkName(source, ElfSpan(0, entry.length())));
-    if (root < 0) { return ElfOrdered(message=state.index.message); }
+    let root = -1;
 
-    // keep entry symbol undefined against DSOs so an archive can still supply it
-    state.index.entries[root].local = true;
-    elf_order_demand(ref state, root, true);
+    if (entry.length() != 0) {
+        for (let b = 0; b < entry.length(); b++) { query.bytes.append(entry[b]); }
+
+        query.symbols.append(ElfSymbol(ElfSpan(0, entry.length()), 0UL, 0UL, 0, 1, 0, 0, 0, 0, 0));
+        state.objects[0] = query;
+        let source = elf_order_source(ref state, query.bytes);
+
+        root = elf_link_slot(ref state.index, ElfLinkName(source, ElfSpan(0, entry.length())));
+        if (root < 0) { return ElfOrdered(message=state.index.message); }
+
+        // reject entry points supplied only by a shared library.
+        state.index.entries[root].local = true;
+        elf_order_demand(ref state, root, true);
+    }
 
     elf_order_range(ref state, inputs, 0, inputs.length());
     if (state.message.length() != 0) { return ElfOrdered(message=state.message); }
-    if (state.index.entries[root].definition.object < 0) { return ElfOrdered(message="Undefined ELF entry symbol"); }
+    if (root >= 0 && state.index.entries[root].definition.object < 0) { return ElfOrdered(message="Undefined ELF entry symbol"); }
 
     let result = ElfOrdered();
     for (let object = 1; object < state.objects.length(); object++) { result.objects.append(state.objects[object]); }
