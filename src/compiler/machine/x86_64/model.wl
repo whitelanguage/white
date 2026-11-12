@@ -90,7 +90,8 @@ enum X86RelocationKind {
     Rel32,
     Abs64,
     Call32,
-    Addr32NB
+    Addr32NB,
+    Got32
 }
 
 // these records are encoder input, not another IR. WIR should not know which

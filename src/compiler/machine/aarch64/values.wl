@@ -9,6 +9,7 @@ import A64HFA, a64_hfa_type from "../../abi/aapcs64.wl"
 import * from "fp.wl"
 import * from "stack.wl"
 import * from "types.wl"
+import machine_value_uses_got from "../data.wl"
 
 
 func a64_value_home(homes: A64StackIndex, ref values: A64ValueMap, value: WirValueID, bytes: Int, claim: Bool) -> A64StackSlot {
@@ -220,21 +221,6 @@ func a64_value_symbol(ref program: WirModule, ref value: WirValue) -> String {
     return "";
 }
 
-func a64_value_uses_got(ref program: WirModule, ref value: WirValue) -> Bool {
-    let owner: Int = wir_id_index(value.owner);
-    if (value.kind == WirValueKind.Global && owner >= 0 && owner < program.arena.globals.length()) {
-        let linkage: WirLinkage = program.arena.globals[owner].linkage;
-        return linkage == WirLinkage.Exported || linkage == WirLinkage.External;
-    }
-
-    if (value.kind == WirValueKind.Function && owner >= 0 && owner < program.arena.functions.length()) {
-        let linkage: WirLinkage = program.arena.functions[owner].linkage;
-        return linkage == WirLinkage.Exported || linkage == WirLinkage.External;
-    }
-
-    return false;
-}
-
 func a64_materialize_symbol(
     ref program: WirModule,
     ref value: WirValue,
@@ -247,7 +233,7 @@ func a64_materialize_symbol(
     if (register == A64Register.None) { return A64Register.None; }
 
     let symbol: String = a64_value_symbol(ref program, ref value);
-    if (a64_value_uses_got(ref program, ref value)) {
+    if (machine_value_uses_got(ref program, value)) {
         if (!a64_symbol_got_address(ref output, register, symbol)) { return A64Register.None; }
 
         if (addend > 0L && addend <= 4095L) {

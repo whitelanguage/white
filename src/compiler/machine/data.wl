@@ -38,6 +38,22 @@ func machine_address_symbol(ref program: WirModule, value_id: WirValueID) -> Str
     return "";
 }
 
+func machine_value_uses_got(ref program: WirModule, value: WirValue) -> Bool {
+// visible definitions and imports can resolve outside this image, private addresses stay direct
+    let owner = wir_id_index(value.owner);
+    if (value.kind == WirValueKind.Global && owner >= 0 && owner < program.arena.globals.length()) {
+        let linkage = program.arena.globals[owner].linkage;
+        return linkage == WirLinkage.Exported || linkage == WirLinkage.External;
+    }
+
+    if (value.kind == WirValueKind.Function && owner >= 0 && owner < program.arena.functions.length()) {
+        let linkage = program.arena.functions[owner].linkage;
+        return linkage == WirLinkage.Exported || linkage == WirLinkage.External;
+    }
+
+    return false;
+}
+
 func machine_write_initializer(
     ref program: WirModule,
     layouts: Vector(WirTypeLayout),

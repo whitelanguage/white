@@ -8,6 +8,7 @@ import machine_split_text from "../sections.wl"
 func x86_elf_reloc_type(kind: X86RelocationKind, external_call: Bool) -> UInt32 {
     if (kind == X86RelocationKind.Call32) { return 4U; }
     if (kind == X86RelocationKind.Abs64) { return 1U; }
+    if (kind == X86RelocationKind.Got32) { return 9U; }
     if (kind == X86RelocationKind.Rel32) {
         if external_call { return 4U; }
 
@@ -42,7 +43,8 @@ func x86_elf_relocations(
         // ELF measures PC-relative x86 relocations from the immediate field.
         // Execution resumes four bytes later, therefore the RELA addend is -4.
         let addend: Long = source.addend;
-        if (source.kind == X86RelocationKind.Rel32 || source.kind == X86RelocationKind.Call32) { addend -= 4L; }
+        if (source.kind == X86RelocationKind.Rel32 || source.kind == X86RelocationKind.Call32 ||
+            source.kind == X86RelocationKind.Got32) { addend -= 4L; }
         result.append(MachineRelocation(section=source.section, offset=source.offset, kind=kind, symbol=source.symbol, addend=addend));
         i++;
     }

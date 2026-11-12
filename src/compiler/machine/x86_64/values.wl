@@ -11,6 +11,7 @@ import * from "abi/sysv.wl"
 import x86_address_symbol, x86_emit_globals from "data.wl"
 import * from "stack.wl"
 import * from "types.wl"
+import machine_value_uses_got from "../data.wl"
 
 
 struct X86BlockState(
@@ -391,6 +392,19 @@ func x86_overwrite_operand(ref program: WirModule, ref state: X86BlockState, reg
     return x86_prepare_fixed_register(ref program, ref state, register, ref output);
 }
 
+func x86_materialize_address(ref program: WirModule, ref output: X86CodeBuffer, reg: X86Register, value: WirValueID, addend: Long) -> Bool {
+    let index = wir_id_index(UInt32(value));
+    if (index < 0 || index >= program.arena.values.length()) { return false; }
+
+    let symbol = x86_address_symbol(ref program, value);
+    if (program.target == "x86_64-unknown-linux-gnu" &&
+        machine_value_uses_got(ref program, program.arena.values[index])) {
+        return x86_got_symbol(ref output, reg, symbol, addend);
+    }
+
+    return x86_lea_symbol(ref output, reg, symbol, addend);
+}
+
 func x86_materialize_register_except(
     ref program: WirModule,
     ref function: WirFunction,
@@ -450,7 +464,7 @@ func x86_materialize_register_except(
     } else if (value.kind == WirValueKind.BoolValue || value.kind == WirValueKind.Null) {
         x86_mov_register_imm32(ref output, choice.register, UInt32(value.integer));
     } else if (value.kind == WirValueKind.Global || value.kind == WirValueKind.Function) {
-        if (!x86_lea_symbol(ref output, choice.register, x86_address_symbol(ref program, value_id), 0L)) {
+        if (!x86_materialize_address(ref program, ref output, choice.register, value_id, 0L)) {
             return X86RegisterResult(register=X86Register.None, message="value has no linkable address symbol");
         }
     } else if (value.kind == WirValueKind.Constant) {
@@ -458,7 +472,7 @@ func x86_materialize_register_except(
         if (constant.kind == WirConstKind.Zero) {
             x86_mov_register_imm32(ref output, choice.register, 0U);
         } else if (constant.kind == WirConstKind.Address) {
-            if (!x86_lea_symbol(ref output, choice.register, x86_address_symbol(ref program, constant.target), constant.addend)) {
+            if (!x86_materialize_address(ref program, ref output, choice.register, constant.target, constant.addend)) {
                 return X86RegisterResult(register=X86Register.None, message="address constant exceeds the x86_64 RIP-relative displacement range");
             }
         } else {

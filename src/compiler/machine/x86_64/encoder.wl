@@ -24,6 +24,27 @@ func x86_lea_symbol(ref output: X86CodeBuffer, destination: X86Register, symbol:
     return true;
 }
 
+func x86_got_symbol(ref output: X86CodeBuffer, destination: X86Register, symbol: String, addend: Long) -> Bool {
+// fetch the bound address before applying an offset, offsets must not change the GOT entry
+    if (x86_register_code(destination) < 0 || symbol.length() == 0 ||
+        addend < -2147483648L || addend > 2147483647L) {
+        return false;
+    }
+
+    x86_rex(ref output, true, destination, X86Register.None, X86Register.None);
+    x86_emit_byte(ref output, Byte(139));
+    x86_emit_byte(ref output, Byte(5 | (x86_register_code(destination) << 3)));
+    output.relocations.append(X86Relocation(".text", UInt32(output.bytes.length()), X86RelocationKind.Got32, symbol, 0L));
+    x86_emit_i32(ref output, 0);
+
+    // LEA preserves flags and needs no allocator scratch register.
+    if (addend != 0L) {
+        return x86_lea(ref output, destination, destination, X86Register.None, 1, Int(addend));
+    }
+
+    return true;
+}
+
 func x86_emit_byte(ref output: X86CodeBuffer, value: Byte) -> Void {
     output.bytes.append(value);
 }
