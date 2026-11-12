@@ -43,7 +43,10 @@ func coff_reloc_overlap(relocs: Vector(CoffReloc)) -> Int {
     for (; i < relocs.length(); i++) {
         let width: Int = coff_reloc_width(relocs[i].kind);
         if (width > 0) {
-            if (Long(relocs[i].offset) < end) { ordered = false; break; }
+            if (Long(relocs[i].offset) < end) {
+                ordered = false;
+                break;
+            }
 
             end = Long(relocs[i].offset) + Long(width);
         }
@@ -143,7 +146,9 @@ func coff_apply_section(objects: Vector(CoffObject), symbols: CoffSymbolResult, 
     for (i = 0; i < section.relocs.length(); i++) {
         let reloc: CoffReloc = section.relocs[i];
         let width: Int = coff_reloc_width(reloc.kind);
-        if (reloc.kind == 0U) { continue; }
+        if (reloc.kind == 0U) {
+            continue;
+        }
         if (width < 0 || reloc.kind >= 12U) {
             return coff_patch_error(CoffLinkStatus.Unsupported, object_id, section_id, reloc, "Unsupported AMD64 relocation application");
         }
@@ -157,7 +162,6 @@ func coff_apply_section(objects: Vector(CoffObject), symbols: CoffSymbolResult, 
         }
 
         let definition: CoffSymbol = objects[target.object].symbols[target.symbol];
-
         let absolute: Bool = definition.section == -1;
         let target_place: CoffPlacement = CoffPlacement(0U, 0);
         let target_rva: Int128 = Int128(definition.value) - Int128(UInt128(image_base));

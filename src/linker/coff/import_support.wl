@@ -10,7 +10,9 @@ struct ImportSupportSymbol(name: String, section: Int, storage: Byte)
 
 func import_zeroes(count: Int) -> Vector(Byte) {
     let bytes: Vector(Byte) = [];
-    for (let i = 0; i < count; i++) { bytes.append(Byte(0)); }
+    for (let i = 0; i < count; i++) {
+        bytes.append(Byte(0));
+    }
 
     return bytes;
 }
@@ -18,7 +20,9 @@ func import_zeroes(count: Int) -> Vector(Byte) {
 func import_support_object(sections: Vector(ImportSupportSection), symbols: Vector(ImportSupportSymbol)) -> Vector(Byte) {
 // build a minimal synthetic COFF object for import library descriptor scaffolding
     let symbol_offset = 20 + sections.length() * 40;
-    for (let s = 0; s < sections.length(); s++) { symbol_offset += sections[s].bytes.length() + sections[s].relocs.length() * 10; }
+    for (let s = 0; s < sections.length(); s++) {
+        symbol_offset += sections[s].bytes.length() + sections[s].relocs.length() * 10;
+    }
 
     let bytes: Vector(Byte) = [];
     library_word(ref bytes, 0x8664U, 2);
@@ -48,7 +52,10 @@ func import_support_object(sections: Vector(ImportSupportSection), symbols: Vect
 
     for (let data = 0; data < sections.length(); data++) {
         let section = sections[data];
-        for (let b = 0; b < section.bytes.length(); b++) { bytes.append(section.bytes[b]); }
+        for (let b = 0; b < section.bytes.length(); b++) {
+            bytes.append(section.bytes[b]);
+        }
+
         for (let r = 0; r < section.relocs.length(); r++) {
             let reloc = section.relocs[r];
             library_word(ref bytes, reloc.offset, 4);
@@ -62,7 +69,9 @@ func import_support_object(sections: Vector(ImportSupportSection), symbols: Vect
         let symbol = symbols[sym];
         if (symbol.name.length() <= 8) {
             library_text(ref bytes, symbol.name, false);
-            for (let pad = symbol.name.length(); pad < 8; pad++) { bytes.append(Byte(0)); }
+            for (let pad = symbol.name.length(); pad < 8; pad++) {
+                bytes.append(Byte(0));
+            }
         } else {
             library_word(ref bytes, 0U, 4);
             library_word(ref bytes, UInt32(strings.length() + 4), 4);
@@ -77,7 +86,9 @@ func import_support_object(sections: Vector(ImportSupportSection), symbols: Vect
     }
 
     library_word(ref bytes, UInt32(strings.length() + 4), 4);
-    for (let str = 0; str < strings.length(); str++) { bytes.append(strings[str]); }
+    for (let str = 0; str < strings.length(); str++) {
+        bytes.append(strings[str]);
+    }
 
     return bytes;
 }
@@ -86,7 +97,10 @@ func import_support_members(dll: String) -> Vector(CoffLibraryPart) {
 // emit the three import-library header/null-thunk members pulled by MSVC/LLD
     let stem = dll;
     for (let dot = dll.length() - 1; dot > 0; dot--) {
-        if (dll[dot] == '.') { stem = dll.slice(0, dot); break; }
+        if (dll[dot] == '.') {
+            stem = dll.slice(0, dot);
+            break;
+        }
     }
 
     let descriptor = "__IMPORT_DESCRIPTOR_" + stem;

@@ -10,7 +10,9 @@ struct CoffAllocation(objects: Vector(CoffObject) = [], errors: Vector(CoffLinkE
 func coff_common_align(size: UInt32) -> Int {
 // COFF lacks a common alignment field; round up to a power of two (capped at 32 bytes)
     let align = 1;
-    while (align < 32 && UInt32(align) < size) { align <<= 1; }
+    while (align < 32 && UInt32(align) < size) {
+        align <<= 1;
+    }
 
     return align;
 }
@@ -20,7 +22,10 @@ func coff_allocate_common(inputs: Vector(CoffObject)) -> CoffAllocation {
     let found = false;
     for (let probe = 0; probe < inputs.length(); probe++) {
         for (let sym = 0; sym < inputs[probe].symbols.length(); sym++) {
-            if (coff_is_common(inputs[probe].symbols[sym])) { found = true; break; }
+            if (coff_is_common(inputs[probe].symbols[sym])) {
+                found = true;
+                break;
+            }
         }
 
         if found { break; }
@@ -76,10 +81,11 @@ func coff_allocate_common(inputs: Vector(CoffObject)) -> CoffAllocation {
 
         let name = generated.bytes.length();
         let bytes = inputs[definition.object].bytes;
-        for (let n = 0; n < symbol.name.size; n++) { generated.bytes.append(bytes[symbol.name.offset + n]); }
+        for (let n = 0; n < symbol.name.size; n++) {
+            generated.bytes.append(bytes[symbol.name.offset + n]);
+        }
 
         let id = generated.symbols.length();
-
         generated.symbols.append(CoffSymbol(name=CoffSpan(name, symbol.name.size), value=UInt32(offset), section=1,
             type=symbol.type, storage=Byte(2), table_index=id, aux=CoffSpan()));
         generated.symbol_map.append(id);
@@ -90,12 +96,18 @@ func coff_allocate_common(inputs: Vector(CoffObject)) -> CoffAllocation {
     // .bss has no file payload, so don't resize the byte buffer for virtual size.
     let code = 1U;
     let step = 1;
-    while (step < max_align) { step <<= 1; code++; }
+    while (step < max_align) {
+        step <<= 1;
+        code++;
+    }
 
     generated.sections.append(CoffSection(name=CoffSpan(0, 4), size=UInt32(size), address=0U, data=CoffSpan(),
         flags=0xC0000080U | (code << 20U), alignment=max_align, relocs=[], lines=CoffSpan()));
     let objects: Vector(CoffObject) = [];
-    for (let copy = 0; copy < inputs.length(); copy++) { objects.append(inputs[copy]); }
+
+    for (let copy = 0; copy < inputs.length(); copy++) {
+        objects.append(inputs[copy]);
+    }
 
     objects.append(generated);
 

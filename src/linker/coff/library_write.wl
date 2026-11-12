@@ -11,7 +11,9 @@ func library_word(ref bytes: Vector(Byte), value: UInt32, width: Int, big: Bool 
 }
 
 func library_text(ref bytes: Vector(Byte), text: String, terminated: Bool = true) -> Void {
-    for (let i = 0; i < text.length(); i++) { bytes.append(text[i]); }
+    for (let i = 0; i < text.length(); i++) {
+        bytes.append(text[i]);
+    }
 
     if terminated { bytes.append(Byte(0)); }
 }
@@ -30,7 +32,10 @@ func library_order(entries: Vector(CoffLibraryEntry)) -> Vector(Int) {
 // sort symbol index entries lexically for the second COFF linker member
     let order: Vector(Int) = [];
     let scratch: Vector(Int) = [];
-    for (let i = 0; i < entries.length(); i++) { order.append(i); scratch.append(0); }
+    for (let i = 0; i < entries.length(); i++) {
+        order.append(i);
+        scratch.append(0);
+    }
 
     let run = 1;
     let count = order.length();
@@ -62,7 +67,11 @@ func library_order(entries: Vector(CoffLibraryEntry)) -> Vector(Int) {
         let swap = order;
         order = scratch;
         scratch = swap;
-        if (run > count / 2) { run = count; } else { run *= 2; }
+        if (run > count / 2) {
+            run = count;
+        } else {
+            run *= 2;
+        }
     }
 
     return order;
@@ -71,13 +80,20 @@ func library_order(entries: Vector(CoffLibraryEntry)) -> Vector(Int) {
 func library_member(ref bytes: Vector(Byte), name: String, data: Vector(Byte)) -> Void {
 // format an archive member header with 2-byte alignment padding
     let field = name;
-    while (field.length() < 16) { field += " "; }
+    while (field.length() < 16) {
+        field += " ";
+    }
 
     let size = String(data.length());
-    while (size.length() < 10) { size += " "; }
+    while (size.length() < 10) {
+        size += " ";
+    }
 
     library_text(ref bytes, field + "0           0     0     0       " + size + "`\n", false);
-    for (let i = 0; i < data.length(); i++) { bytes.append(data[i]); }
+
+    for (let i = 0; i < data.length(); i++) {
+        bytes.append(data[i]);
+    }
 
     if ((data.length() & 1) != 0) { bytes.append(Byte(10)); }
 }
@@ -122,7 +138,6 @@ func write_coff_library(parts: Vector(CoffLibraryPart)) -> CoffLibraryResult {
     }
 
     let offsets: Vector(UInt32) = [];
-
     for (let p = 0; p < parts.length(); p++) {
         offsets.append(UInt32(start));
         start += 60L + Long(parts[p].bytes.length()) + Long(parts[p].bytes.length() & 1);
@@ -130,23 +145,38 @@ func write_coff_library(parts: Vector(CoffLibraryPart)) -> CoffLibraryResult {
 
     let first: Vector(Byte) = [];
     library_word(ref first, UInt32(entries.length()), 4, true);
-    for (let e = 0; e < entries.length(); e++) { library_word(ref first, offsets[entries[e].member], 4, true); }
-    for (let text = 0; text < entries.length(); text++) { library_text(ref first, entries[text].name); }
+    for (let e = 0; e < entries.length(); e++) {
+        library_word(ref first, offsets[entries[e].member], 4, true);
+    }
+
+    for (let text = 0; text < entries.length(); text++) {
+        library_text(ref first, entries[text].name);
+    }
 
     let second: Vector(Byte) = [];
     library_word(ref second, UInt32(parts.length()), 4);
-    for (let off = 0; off < offsets.length(); off++) { library_word(ref second, offsets[off], 4); }
+    for (let off = 0; off < offsets.length(); off++) {
+        library_word(ref second, offsets[off], 4);
+    }
 
     library_word(ref second, UInt32(entries.length()), 4);
     let order = library_order(entries);
-    for (let index = 0; index < order.length(); index++) { library_word(ref second, UInt32(entries[order[index]].member + 1), 2); }
-    for (let key = 0; key < order.length(); key++) { library_text(ref second, entries[order[key]].name); }
+    for (let index = 0; index < order.length(); index++) {
+        library_word(ref second, UInt32(entries[order[index]].member + 1), 2);
+    }
+
+    for (let key = 0; key < order.length(); key++) {
+        library_text(ref second, entries[order[key]].name);
+    }
 
     let bytes: Vector(Byte) = [];
     library_text(ref bytes, "!<arch>\n", false);
     library_member(ref bytes, "/", first);
     library_member(ref bytes, "/", second);
-    for (let member = 0; member < parts.length(); member++) { library_member(ref bytes, "imports.obj/", parts[member].bytes); }
+
+    for (let member = 0; member < parts.length(); member++) {
+        library_member(ref bytes, "imports.obj/", parts[member].bytes);
+    }
 
     return CoffLibraryResult(bytes=bytes);
 }

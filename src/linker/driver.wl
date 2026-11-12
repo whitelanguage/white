@@ -105,6 +105,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
                 print("LinkError: '" + path + "': " + decoded.message + " at byte " + decoded.offset);
                 return false;
             }
+
             let archive: CoffArchive = decoded.archive;
             archives.append(archive);
             archive_paths.append(path);
@@ -114,6 +115,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
                 print("LinkError: '" + path + "': " + decoded.message + " at byte " + decoded.offset);
                 return false;
             }
+
             let object: CoffObject = decoded.object;
             objects.append(object);
         }
@@ -136,7 +138,10 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
         if (state.errors.length() != 0) { selected = ArchiveSelection(errors=state.errors); }
         else {
             let discovery = LinkLibraries(archives=archives, paths=archive_paths, supplied=supplied);
-            for (let explicit = 0; explicit < archives.length(); explicit++) { discovery.default_keys.append(""); }
+            for (let explicit = 0; explicit < archives.length(); explicit++) {
+                discovery.default_keys.append("");
+            }
+
             while true {
                 if (!discover_default_libraries(ref discovery, state.directives, library_paths, verbose)) { return false; }
                 let enabled = active_link_libraries(discovery, state.directives);
@@ -162,8 +167,13 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
 
     objects = selected.objects;
     let requests: Vector(PeImport) = [];
-    for (let src = 0; src < imports.length(); src++) { requests.append(imports[src]); }
-    for (let imp = 0; imp < selected.imports.length(); imp++) { requests.append(selected.imports[imp]); }
+    for (let src = 0; src < imports.length(); src++) {
+        requests.append(imports[src]);
+    }
+
+    for (let imp = 0; imp < selected.imports.length(); imp++) {
+        requests.append(selected.imports[imp]);
+    }
 
     let entry = "mainCRTStartup";
     if shared { entry = "DllMainCRTStartup"; }

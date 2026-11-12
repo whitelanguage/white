@@ -38,15 +38,20 @@ func link_linux(bytes: Vector(Byte), extra_files: Vector(String), output: String
 
     let primary: ElfObject = decoded.object;
     let requests: Vector(String) = [];
-    for (let i = 0; i < extra_files.length(); i++) { requests.append(extra_files[i]); }
+    for (let i = 0; i < extra_files.length(); i++) {
+        requests.append(extra_files[i]);
+    }
+
     // declarations from both platform modules are loaded; only emitted undefined symbols need providers.
     let undefined: Dict(String, Bool) = Dict();
-
     for (let s = 0; s < primary.symbols.length(); s++) {
         let symbol = primary.symbols[s];
         if (symbol.section != 0 || symbol.binding == 0 || symbol.name.size == 0) { continue; }
         let name = Builder(symbol.name.size);
-        for (let b = 0; b < symbol.name.size; b++) { name.write_byte(primary.bytes[symbol.name.offset + b])?; }
+
+        for (let b = 0; b < symbol.name.size; b++) {
+            name.write_byte(primary.bytes[symbol.name.offset + b])?;
+        }
         catch(err) {
             print("LinkError: Could not read ELF symbol name.");
             return false;
@@ -85,7 +90,9 @@ func link_linux(bytes: Vector(Byte), extra_files: Vector(String), output: String
     }
 
     let inputs: Vector(ElfInput) = [ElfInput(ElfInputKind.Object, "<generated>", object=primary)];
-    for (let item = 0; item < discovered.items.length(); item++) { inputs.append(discovered.items[item]); }
+    for (let item = 0; item < discovered.items.length(); item++) {
+        inputs.append(discovered.items[item]);
+    }
 
     let entry = "main";
     if shared { entry = ""; }
@@ -104,18 +111,23 @@ func link_linux(bytes: Vector(Byte), extra_files: Vector(String), output: String
             print("LinkError: " + groups.message);
             return false;
         }
+
         let startup = elf64_object(elf_linux_start(elf_start_needs_handle(selected.objects, groups)))?;
         catch(err) {
             print("LinkError: Could not encode Linux startup.");
             return false;
         }
+
         let start = read_elf(startup);
         if (start.object is null) {
             print("LinkError: " + start.message);
             return false;
         }
+
         let objects: Vector(ElfObject) = [start.object];
-        for (let o = 0; o < selected.objects.length(); o++) { objects.append(selected.objects[o]); }
+        for (let o = 0; o < selected.objects.length(); o++) {
+            objects.append(selected.objects[o]);
+        }
         linked = write_dynamic_elf(objects, selected.libraries, "/lib64/ld-linux-x86-64.so.2");
     }
 
@@ -127,10 +139,14 @@ func link_linux(bytes: Vector(Byte), extra_files: Vector(String), output: String
     let image = linked.image;
     if verbose { print("Linking Linux x64 ELF image with White"); }
     if (!write_link_output(output, image.bytes)) { return false; }
+
+    // isolate the POSIX target call behind a compile-time OS guard so Windows builds drop it.
     if (sys.OS == sys.Os.Linux) {
         if (!shared) {
             let name: Vector(Byte) = [];
-            for (let byte = 0; byte < output.length(); byte++) { name.append(output[byte]); }
+            for (let byte = 0; byte < output.length(); byte++) {
+                name.append(output[byte]);
+            }
 
             name.append(Byte(0));
             if (chmod(AnyPtr(ref name[0]), 493U) != 0) {

@@ -5,11 +5,13 @@ import * from "model.wl"
 
 func coff_range(size: Int, offset: Long, count: Long, width: Int) -> Bool {
 // bounds-check `offset + count * width <= size` without overflow
+
     return offset >= 0L && offset <= Long(size) && count >= 0L && width > 0 && count <= (Long(size) - offset) / Long(width);
 }
 
 func coff_u16(bytes: Vector(Byte), offset: Int) -> UInt32 {
 // callers prove the containing record is in bounds before reading its fields
+
     return UInt32(bytes[offset]) | (UInt32(bytes[offset + 1]) << 8U);
 }
 
@@ -27,7 +29,9 @@ func coff_unsupported(offset: Int, message: String) -> CoffResult {
 
 func coff_short_name(bytes: Vector(Byte), offset: Int) -> CoffSpan {
     let size: Int = 0;
-    while (size < 8 && bytes[offset + size] != Byte(0)) { size++; }
+    while (size < 8 && bytes[offset + size] != Byte(0)) {
+        size++;
+    }
 
     return CoffSpan(offset, size);
 }
@@ -101,13 +105,19 @@ func coff_read_comdats(ref object: CoffObject) -> CoffResult {
 // read COMDAT selection and associative section links from section auxiliary records
     let found = false;
     for (let probe = 0; probe < object.sections.length(); probe++) {
-        if ((object.sections[probe].flags & 4096U) != 0U) { found = true; break; }
+        if ((object.sections[probe].flags & 4096U) != 0U) {
+            found = true;
+            break;
+        }
     }
 
     if (!found) { return CoffResult(); }
 
     let defs: Vector(Int) = [];
-    for (let sec = 0; sec < object.sections.length(); sec++) { defs.append(-1); }
+    for (let sec = 0; sec < object.sections.length(); sec++) {
+        defs.append(-1);
+    }
+
     for (let s = 0; s < object.symbols.length(); s++) {
         let symbol = object.symbols[s];
         if (symbol.section <= 0) { continue; }
@@ -119,11 +129,13 @@ func coff_read_comdats(ref object: CoffObject) -> CoffResult {
                 symbol.name.size != section.name.size) {
                 return coff_invalid(symbol.aux.offset, "COMDAT section requires a section definition auxiliary record");
             }
+
             for (let b = 0; b < symbol.name.size; b++) {
                 if (object.bytes[symbol.name.offset + b] != object.bytes[section.name.offset + b]) {
                     return coff_invalid(symbol.name.offset, "COMDAT section definition has the wrong name");
                 }
             }
+
             let mode = UInt32(object.bytes[symbol.aux.offset + 14]);
             if (mode < 1U || mode > 6U) {
                 return coff_unsupported(symbol.aux.offset + 14, "Unsupported COMDAT selection mode");
@@ -195,10 +207,12 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
         if (symbol_offset < Long(header_end) || !coff_range(size, symbol_offset, symbol_count, 18)) {
             return coff_invalid(8, "Invalid COFF symbol table range");
         }
+
         let start: Int = Int(symbol_offset + symbol_count * 18L);
         if (!coff_range(size, Long(start), 1L, 4)) {
             return coff_invalid(start, "Missing COFF string table length");
         }
+
         let length: Long = Long(coff_u32(bytes, start));
         if (length < 4L || !coff_range(size, Long(start), length, 1)) {
             return coff_invalid(start, "Invalid COFF string table range");

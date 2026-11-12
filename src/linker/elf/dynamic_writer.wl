@@ -16,7 +16,9 @@ import elf_dynamic_sections from "image_sections.wl"
 
 func elf_image_section(ref object: ElfObject, data: Vector(Byte), flags: UInt64, alignment: UInt64) -> Void {
     let at = object.bytes.length();
-    for (let i = 0; i < data.length(); i++) { object.bytes.append(data[i]); }
+    for (let i = 0; i < data.length(); i++) {
+        object.bytes.append(data[i]);
+    }
 
     object.sections.append(ElfSection(name=ElfSpan(), kind=1U, flags=flags, size=UInt64(data.length()),
         alignment=alignment, data=ElfSpan(at, data.length()), link=0U, info=0U, entsize=0UL, header=0));
@@ -46,7 +48,6 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     }
 
     let interp: Vector(Byte) = [];
-
     for (let c = 0; c < interpreter.length(); c++) {
         if (interpreter[c] == Byte(0)) { return ElfImageResult(message="ELF interpreter contains a NUL byte"); }
 
@@ -62,7 +63,6 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     if (tables.message.length() != 0) { return ElfImageResult(message=tables.message); }
 
     let soname_at = 0;
-
     if shared_output {
         if (soname.length() == 0 || soname.length() >= 4096 || tables.strings.length() > 2147483647 - 1 - soname.length()) {
             return ElfImageResult(message="ELF shared output requires a nonempty SONAME shorter than 4096 bytes");
@@ -106,7 +106,6 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
 
     let tag_count = tables.needed.length() + 13;
     if (tables.need_count != 0) { tag_count += 3; }
-
     for (let array = 0; array < 3; array++) {
         if (plan.arrays.sizes[array] != 0) { tag_count += 2; }
     }
@@ -128,14 +127,15 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     elf_image_section(ref metadata, tables.versym, 2UL, 2UL);
     elf_image_section(ref metadata, tables.verneed, 2UL, 8UL);
     elf_image_section(ref metadata, elf_zero_bytes(rela_count * 24), 2UL, 8UL);
+
     elf_image_section(ref metadata, elf_zero_bytes(dynamic_size), 3UL, 4096UL);
     elf_image_section(ref metadata, elf_zero_bytes(got_size), 3UL, 8UL);
-
     for (let kind = 0; kind < 3; kind++) {
         elf_image_section(ref metadata, elf_zero_bytes(plan.arrays.sizes[kind]), 3UL, 8UL);
     }
 
     elf_image_section(ref metadata, elf_zero_bytes(Int(protected_size) - dynamic_size - got_size - Int(arrays_size)), 3UL, 1UL);
+
     let frame_header_size = 0;
     if (plan.frames.size != 0) { frame_header_size = 12 + plan.frames.fdes.length() * 8; }
 
@@ -159,9 +159,13 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     let synthetic = inputs.length();
     inputs.append(metadata);
     let live: Vector(Bool) = [];
-    for (let s = 0; s < metadata.sections.length(); s++) { live.append(true); }
+
+    for (let s = 0; s < metadata.sections.length(); s++) {
+        live.append(true);
+    }
 
     kept.kept.append(live);
+
     let layout = elf_image_layout(inputs, kept, plan.names, base);
     if (layout.message.length() != 0) { return ElfImageResult(message=layout.message); }
 
@@ -177,7 +181,9 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
             let place = layout.placements[input][s];
             if (place.file < 0) { continue; }
             let data = inputs[input].sections[s].data;
-            for (let b = 0; b < data.size; b++) { bytes[place.file + b] = inputs[input].bytes[data.offset + b]; }
+            for (let b = 0; b < data.size; b++) {
+                bytes[place.file + b] = inputs[input].bytes[data.offset + b];
+            }
         }
     }
 
@@ -187,7 +193,9 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
         let place = ElfPlacement(array.file + part.offset, array.address + UInt64(part.offset));
         layout.placements[part.object][part.section] = place;
         let data = objects[part.object].sections[part.section].data;
-        for (let b = 0; b < data.size; b++) { bytes[place.file + b] = objects[part.object].bytes[data.offset + b]; }
+        for (let b = 0; b < data.size; b++) {
+            bytes[place.file + b] = objects[part.object].bytes[data.offset + b];
+        }
     }
 
     for (let frame = 0; frame < plan.frames.parts.length(); frame++) {
@@ -195,18 +203,25 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
         layout.placements[part.object][part.section] = ElfPlacement(places[14].file + part.offset, places[14].address + UInt64(part.offset));
     }
 
+    // merged init/fini arrays and .eh_frame now have final addresses; update
+    // placements before applying relocations and building .eh_frame_hdr.
     let relocs = elf_apply_dynamic(objects, plan, layout, places[9], places[0], bytes);
     if (relocs.message.length() != 0) { return ElfImageResult(message=relocs.message); }
     if (frame_header_size != 0) {
         let header = elf_frame_header(plan.frames, layout, places[14], places[15], bytes);
         if (header.message.length() != 0) { return ElfImageResult(message=header.message); }
 
-        for (let h = 0; h < header.bytes.length(); h++) { bytes[places[15].file + h] = header.bytes[h]; }
+        for (let h = 0; h < header.bytes.length(); h++) {
+            bytes[places[15].file + h] = header.bytes[h];
+        }
     }
 
     if (relocs.bytes.length() != rela_count * 24) { return ElfImageResult(message="ELF dynamic relocation count changed after layout"); }
 
-    for (let r = 0; r < relocs.bytes.length(); r++) { bytes[places[7].file + r] = relocs.bytes[r]; }
+    for (let r = 0; r < relocs.bytes.length(); r++) {
+        bytes[places[7].file + r] = relocs.bytes[r];
+    }
+
     for (let e = 0; e < tables.exports.length(); e++) {
         let address = elf_defined_address(objects, layout, plan.names, tables.exports[e]);
         if (address.message.length() != 0) { return ElfImageResult(message=address.message); }
@@ -216,7 +231,9 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     }
 
     let at = places[8].file;
-    for (let n = 0; n < tables.needed.length(); n++) { elf_dynamic_tag(bytes, ref at, 1UL, UInt64(tables.needed[n])); }
+    for (let n = 0; n < tables.needed.length(); n++) {
+        elf_dynamic_tag(bytes, ref at, 1UL, UInt64(tables.needed[n]));
+    }
 
     if shared_output { elf_dynamic_tag(bytes, ref at, 14UL, UInt64(soname_at)); }
 
@@ -270,6 +287,7 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     bytes[4] = Byte(2);
     bytes[5] = Byte(1);
     bytes[6] = Byte(1);
+
     let image_kind = 2UL;
     if shared_output { image_kind = 3UL; }
     elf_put(bytes, 16, 2, image_kind);

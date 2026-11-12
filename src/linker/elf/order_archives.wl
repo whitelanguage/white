@@ -109,7 +109,9 @@ func elf_order_extract(ref state: ElfOrderState, id: Int, input: Int) -> Void {
             let cached = indexed.decoded[member];
             if (cached is null) {
                 let bytes: Vector(Byte) = [];
-                for (let b = 0; b < span.size; b++) { bytes.append(archive.bytes[span.offset + b]); }
+                for (let b = 0; b < span.size; b++) {
+                    bytes.append(archive.bytes[span.offset + b]);
+                }
 
                 let decoded = read_elf(bytes);
                 if (decoded.object is null) {

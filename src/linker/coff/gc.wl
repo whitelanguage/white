@@ -33,7 +33,9 @@ func coff_gc_metadata(object: CoffObject, section: CoffSection) -> Bool {
 
     let name = section.name;
     let size = 0;
-    while (size < name.size && object.bytes[name.offset + size] != Byte(36)) { size++; }
+    while (size < name.size && object.bytes[name.offset + size] != Byte(36)) {
+        size++;
+    }
 
     return coff_name_matches(object, CoffSpan(name.offset, size), ".debug");
 }
@@ -110,7 +112,9 @@ func coff_collect_sections(objects: Vector(CoffObject), symbols: CoffSymbolResul
         let index = state.work[cursor];
         let obj = state.owners[index];
         let section = objects[obj].sections[state.sections[index]];
-        if (coff_gc_metadata(objects[obj], section)) { continue; }
+        if (coff_gc_metadata(objects[obj], section)) {
+            continue;
+        }
 
         for (let rel = 0; rel < section.relocs.length(); rel++) {
             let reloc = section.relocs[rel];

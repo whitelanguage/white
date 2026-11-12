@@ -5,11 +5,13 @@ import * from "model.wl"
 
 func elf_range(size: Int, offset: UInt64, count: UInt64, width: Int) -> Bool {
 // bounds-check `offset + count * width <= size` in unsigned arithmetic
+
     return width > 0 && offset <= UInt64(size) && count <= (UInt64(size) - offset) / UInt64(width);
 }
 
 func elf_read_u16(bytes: Vector(Byte), at: Int) -> UInt32 {
 // caller validates record bounds before calling.
+
     return UInt32(bytes[at]) | (UInt32(bytes[at + 1]) << 8U);
 }
 
@@ -92,7 +94,9 @@ func elf_check_spans(object: ElfObject, headers: Int, header_size: Int) -> ElfRe
 
     if (!ordered) {
         let scratch: Vector(Int) = [];
-        for (let pad = 0; pad < indices.length(); pad++) { scratch.append(0); }
+        for (let pad = 0; pad < indices.length(); pad++) {
+            scratch.append(0);
+        }
 
         let run = 1;
         while (run < indices.length()) {
@@ -151,7 +155,6 @@ func elf_read_symbols(ref object: ElfObject, strings: Vector(Vector(Int))) -> El
         }
 
         let count = Int(section.size / 24UL);
-
         if (section.link == 0U || UInt64(section.link) >= UInt64(object.sections.length()) ||
             object.sections[Int(section.link)].kind != 3U) {
             return elf_invalid(section.header + 40, "ELF symbol table requires a string table");
@@ -162,10 +165,10 @@ func elf_read_symbols(ref object: ElfObject, strings: Vector(Vector(Int))) -> El
         }
 
         let names = object.sections[Int(section.link)].data;
-
         section.symbols = object.symbols.length();
         section.symbol_count = count;
         let extended = ElfSpan();
+
         if (section.extended_indices >= 0) {
             let indices = object.sections[section.extended_indices];
             if (indices.entsize != 4UL || indices.size != UInt64(count) * 4UL) {
@@ -196,7 +199,6 @@ func elf_read_symbols(ref object: ElfObject, strings: Vector(Vector(Int))) -> El
 
             let raw_section = elf_read_u16(object.bytes, at + 6);
             let number = raw_section;
-
             if (raw_section == 65535U) {
                 if (extended.size == 0) { return elf_invalid(at + 6, "Missing ELF extended symbol indices"); }
                 number = elf_read_u32(object.bytes, extended.offset + index * 4);
@@ -258,7 +260,6 @@ func elf_read_relocs(ref object: ElfObject) -> ElfResult {
 
         let table = object.sections[Int(section.link)];
         let target = Int(section.info);
-
         for (let r = 0; r < Int(section.size / 24UL); r++) {
             let at = section.data.offset + r * 24;
             let offset = elf_read_u64(object.bytes, at);
@@ -343,7 +344,6 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
 
     let machine = elf_read_u16(bytes, 18);
     if (machine != 62U && machine != 183U) { return elf_unsupported(18, "Expected an x86-64 or AArch64 ELF object"); }
-
     if (elf_read_u32(bytes, 20) != 1U) { return elf_invalid(20, "Invalid ELF header version"); }
     if (elf_read_u16(bytes, 52) != 64U || elf_read_u16(bytes, 58) != 64U) {
         return elf_unsupported(52, "Unsupported ELF64 header or section entry size");
@@ -391,7 +391,6 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
         }
 
         let data = ElfSpan();
-
         if (kind != 0U && kind != 8U) {
             if (!elf_range(size, start, length, 1)) { return elf_invalid(at + 24, "Invalid ELF section data range"); }
 

@@ -35,7 +35,6 @@ func elf_shared_tail(library: ElfShared, address: UInt64) -> ElfSpan {
     if (head.offset < 0) { return head; }
 
     let size = 0;
-
     for (let i = 0; i < library.loads.length(); i++) {
         let load = library.loads[i];
         if (address < load.address || address - load.address >= UInt64(load.data.size)) { continue; }
@@ -79,7 +78,6 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
     let start = elf_read_u64(bytes, 32);
     let count = elf_read_u16(bytes, 56);
     if (count == 65535U) { return elf_shared_error(56, "Extended ELF program counts are unsupported", true); }
-
     if (count == 0U || elf_read_u16(bytes, 54) != 56U || !elf_range(bytes.length(), start, UInt64(count), 56)) {
         return elf_shared_error(32, "Invalid ELF program header table");
     }
@@ -230,7 +228,10 @@ func elf_shared_sysv_count(library: ElfShared) -> Int {
 
     // walk hash chains once to detect cycles in malformed DSOs.
     let marks: Vector(UInt32) = [];
-    for (let pad = 0; pad < Int(count); pad++) { marks.append(0U); }
+
+    for (let pad = 0; pad < Int(count); pad++) {
+        marks.append(0U);
+    }
 
     for (let root = 1; root < Int(count); root++) {
         let symbol = root;
@@ -267,8 +268,8 @@ func elf_shared_gnu_count(library: ElfShared) -> Int {
 
     let chain_start = Int(bucket_start + buckets * 4UL);
     let last = first;
-
     let nonempty = false;
+
     for (let bucket = 0; bucket < Int(buckets); bucket++) {
         let symbol = UInt64(elf_read_u32(library.bytes, tail.offset + Int(bucket_start) + bucket * 4));
         if (symbol == 0UL) { continue; }
@@ -293,7 +294,10 @@ func elf_shared_gnu_count(library: ElfShared) -> Int {
 
     // ensure GNU hash bucket chains cover contiguous symbol runs without gaps.
     let starts: Vector(Bool) = [];
-    for (let pad = 0; pad < end; pad++) { starts.append(false); }
+
+    for (let pad = 0; pad < end; pad++) {
+        starts.append(false);
+    }
 
     for (let i = 0; i < Int(buckets); i++) {
         let symbol = UInt64(elf_read_u32(library.bytes, tail.offset + Int(bucket_start) + i * 4));

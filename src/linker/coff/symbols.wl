@@ -165,7 +165,9 @@ func coff_register_aliases(objects: Vector(CoffObject), ref names: CoffNameIndex
     let errors: Vector(CoffLinkError) = [];
     for (let obj = 0; obj < objects.length(); obj++) {
         let added = coff_register_object_aliases(objects, obj, ref names);
-        for (let e = 0; e < added.length(); e++) { errors.append(added[e]); }
+        for (let e = 0; e < added.length(); e++) {
+            errors.append(added[e]);
+        }
     }
 
     return errors;
@@ -175,7 +177,10 @@ func coff_bind_aliases(objects: Vector(CoffObject), ref names: CoffNameIndex) ->
 // follow weak/alias chains iteratively with path compression and cycle detection
     let has_alias = false;
     for (let name = 0; name < names.entries.length(); name++) {
-        if (names.entries[name].fallback.object >= 0) { has_alias = true; break; }
+        if (names.entries[name].fallback.object >= 0) {
+            has_alias = true;
+            break;
+        }
     }
 
     if (!has_alias) { return CoffSymbolResult(); }
@@ -192,7 +197,11 @@ func coff_bind_aliases(objects: Vector(CoffObject), ref names: CoffNameIndex) ->
 
     for (let start = 0; start < next.length(); start++) {
         if (state[start] == Byte(2)) { continue; }
-        if (names.entries[start].definition.object >= 0) { state[start] = Byte(2); continue; }
+        if (names.entries[start].definition.object >= 0) {
+            state[start] = Byte(2);
+            continue;
+        }
+
         let path: Vector(Int) = [];
         let current = start;
         let definition = CoffSymbolRef();
@@ -316,25 +325,27 @@ func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector
     for (object_id = 0; object_id < objects.length(); object_id++) {
         let object: CoffObject = objects[object_id];
         let symbol_id: Int = 0;
-        while (symbol_id < object.symbols.length()) {
+        for (; symbol_id < object.symbols.length(); symbol_id++) {
             let symbol: CoffSymbol = object.symbols[symbol_id];
             let discarded = symbol.section > 0 && object.sections[symbol.section - 1].discarded;
             if ((symbol.storage == Byte(2) || symbol.storage == Byte(105)) && (symbol.section == 0 || symbol.section == -1 || discarded)) {
                 let slot: Int = coff_name_slot(objects, ref names, CoffSymbolRef(object_id, symbol_id));
                 result.targets[object_id][symbol_id] = names.entries[slot].definition;
             }
-
-            symbol_id++;
         }
 
         // report each referenced undefined symbol once; unreferenced externs are allowed.
         let reported: Vector(Bool) = [];
-        symbol_id = 0;
-        while (symbol_id < object.symbols.length()) { reported.append(false); symbol_id++; }
+        for (symbol_id = 0; symbol_id < object.symbols.length(); symbol_id++) {
+            reported.append(false);
+        }
 
         for (let section_id: Int = 0; section_id < object.sections.length(); section_id++) {
             let section: CoffSection = object.sections[section_id];
-            if (section.discarded || section.collected) { continue; }
+            if (section.discarded || section.collected) {
+                continue;
+            }
+
             for (let i: Int = 0; i < section.relocs.length(); i++) {
                 let reloc: CoffReloc = section.relocs[i];
                 if (reloc.symbol < 0 || reloc.symbol >= object.symbols.length()) {
@@ -346,6 +357,7 @@ func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector
                         let slot = coff_name_slot(objects, ref names, CoffSymbolRef(object_id, reloc.symbol));
                         missing = names.entries[slot].fallback;
                     }
+
                     let message = "Relocation references an undefined or non-address symbol";
                     if (reference.section > 0 && object.sections[reference.section - 1].discarded && reference.storage != Byte(2)) {
                         message = "Relocation references a discarded local COMDAT symbol";

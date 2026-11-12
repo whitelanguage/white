@@ -16,7 +16,9 @@ func pe_layout_error(status: CoffLinkStatus, object: Int, section: Int, message:
 func pe_prefix(object: CoffObject, name: CoffSpan) -> CoffSpan {
 // strip the '$...' ordering suffix to get the output PE section name
     let size = 0;
-    while (size < name.size && object.bytes[name.offset + size] != Byte(36)) { size++; }
+    while (size < name.size && object.bytes[name.offset + size] != Byte(36)) {
+        size++;
+    }
 
     return CoffSpan(name.offset, size);
 }
@@ -135,6 +137,7 @@ func pe_sort_parts(objects: Vector(CoffObject), parts: Vector(PeInput)) -> Vecto
 
 func pe_special_section(object: CoffObject, prefix: CoffSpan) -> Bool {
 // report whether a section name requires special PE loader directory handling
+
     return coff_name_matches(object, prefix, ".idata") || coff_name_matches(object, prefix, ".edata") ||
         coff_name_matches(object, prefix, ".tls") ||
         coff_name_matches(object, prefix, ".rsrc") || coff_name_matches(object, prefix, ".reloc") ||
@@ -150,14 +153,15 @@ func plan_pe(objects: Vector(CoffObject), import_object: Int = -1, spare_section
     }
 
     let layout = PeLayout();
-
     for (let object_id = 0; object_id < objects.length(); object_id++) {
         let object = objects[object_id];
         let row: Vector(CoffPlacement) = [];
         for (let section_id = 0; section_id < object.sections.length(); section_id++) {
             row.append(CoffPlacement(0U, 0));
             let input = object.sections[section_id];
-            if (input.discarded) { continue; }
+            if (input.discarded) {
+                continue;
+            }
             if (!coff_range(object.bytes.length(), Long(input.name.offset), Long(input.name.size), 1) ||
                 !coff_range(object.bytes.length(), Long(input.data.offset), Long(input.data.size), 1) ||
                 (input.data.size != 0 && Long(input.data.size) != Long(input.size)) || input.alignment < 1 ||
@@ -189,14 +193,22 @@ func plan_pe(objects: Vector(CoffObject), import_object: Int = -1, spare_section
             if (input.size != 0U && pe_special_section(object, prefix) && !generated) {
                 return pe_layout_error(CoffLinkStatus.Unsupported, object_id, section_id, "Input section needs unsupported PE loader metadata");
             }
-            if (input.size == 0U) { continue; }
+            if (input.size == 0U) {
+                continue;
+            }
             if ((input.flags & 0xC0000000U) == 0U || (input.flags & 0x000E0000U) != 0U) {
                 return pe_layout_error(CoffLinkStatus.Unsupported, object_id, section_id, "Unsupported image section characteristics");
             }
-            if (input.collected) { continue; }
+
+            if (input.collected) {
+                continue;
+            }
 
             let group = 0;
-            while (group < layout.sections.length() && !pe_name_equal(object, prefix, layout.sections[group].name)) { group++; }
+            while (group < layout.sections.length() && !pe_name_equal(object, prefix, layout.sections[group].name)) {
+                group++;
+            }
+
             // reserve section header slots for generated tables before assigning RVAs.
             if (group == layout.sections.length()) {
                 if (group >= 96 - spare_sections) {
@@ -204,7 +216,6 @@ func plan_pe(objects: Vector(CoffObject), import_object: Int = -1, spare_section
                 }
 
                 let name: Vector(Byte) = [];
-
                 for (let i = 0; i < prefix.size; i++) {
                     if (object.bytes[prefix.offset + i] == Byte(0)) {
                         return pe_layout_error(CoffLinkStatus.InvalidObject, object_id, section_id, "Image section name contains a zero byte");

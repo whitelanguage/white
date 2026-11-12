@@ -125,7 +125,6 @@ func elf_bind_imports(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     if (message.length() != 0) { return ElfImports(message=message); }
 
     let ordinary_count = index.entries.length();
-
     message = elf_index_exports(libraries, objects.length(), ref index);
     if (message.length() != 0) { return ElfImports(message=message); }
 

@@ -80,7 +80,9 @@ func coff_directive_tokens(object: CoffObject, span: CoffSpan) -> CoffDirectiveT
     }
 
     while (pos < end) {
-        while (pos < end && coff_directive_space(object.bytes[pos])) { pos++; }
+        while (pos < end && coff_directive_space(object.bytes[pos])) {
+            pos++;
+        }
 
         if (pos == end) { break; }
 
@@ -99,11 +101,13 @@ func coff_directive_tokens(object: CoffObject, span: CoffSpan) -> CoffDirectiveT
             }
             if (byte == Byte(92)) {
                 let slashes = 0;
-                while (pos < end && object.bytes[pos] == Byte(92)) { slashes++; pos++; }
+                while (pos < end && object.bytes[pos] == Byte(92)) {
+                    slashes++;
+                    pos++;
+                }
 
                 let count = slashes;
                 if (pos < end && object.bytes[pos] == Byte(34)) { count /= 2; }
-
                 for (let slash = 0; slash < count; slash++) {
                     text.write_byte(Byte(92))?;
                     catch(err) { return CoffDirectiveTokens(message="Could not allocate COFF directive token", offset=start); }
@@ -201,11 +205,15 @@ func coff_directive_export(ref state: CoffDirectives, item: PeExport) -> Bool {
 
 func coff_parse_export(ref state: CoffDirectives, argument: String) -> String {
     let split = 0;
-    while (split < argument.length() && argument[split] != ',') { split++; }
+    while (split < argument.length() && argument[split] != ',') {
+        split++;
+    }
 
     let head = argument.slice(0, split);
     let equal = 0;
-    while (equal < head.length() && head[equal] != '=') { equal++; }
+    while (equal < head.length() && head[equal] != '=') {
+        equal++;
+    }
 
     let item = PeExport(name=head, symbol=head);
     if (equal < head.length()) {
@@ -224,11 +232,12 @@ func coff_parse_export(ref state: CoffDirectives, argument: String) -> String {
     if (item.forwarder.length() != 0 && !pe_forwarder_valid(item.forwarder)) { return "Invalid COFF export forwarder"; }
 
     let noname = false;
-
     while (split < argument.length()) {
         let start = split + 1;
         split = start;
-        while (split < argument.length() && argument[split] != ',') { split++; }
+        while (split < argument.length() && argument[split] != ',') {
+            split++;
+        }
 
         let part = argument.slice(start, split);
         if (coff_directive_is(part, "noname") && !noname) { noname = true; }
@@ -283,11 +292,12 @@ func coff_add_directives(ref state: CoffDirectives, object: CoffObject, id: Int)
         for (let t = 0; t < parsed.tokens.length(); t++) {
             let token = parsed.tokens[t];
             let colon = 0;
-            while (colon < token.text.length() && token.text[colon] != ':') { colon++; }
+            while (colon < token.text.length() && token.text[colon] != ':') {
+                colon++;
+            }
 
             let message = "";
             let status = CoffLinkStatus.InvalidObject;
-
             if ((coff_directive_is(token.text, "/nodefaultlib") || coff_directive_is(token.text, "-nodefaultlib"))) {
                 if (!state.no_libraries) { state.library_epoch++; }
                 state.no_libraries = true;
@@ -302,7 +312,9 @@ func coff_add_directives(ref state: CoffDirectives, object: CoffObject, id: Int)
                 else if (coff_directive_is(option, "export")) { message = coff_parse_export(ref state, argument); }
                 else if (coff_directive_is(option, "alternatename")) {
                     let equal = 0;
-                    while (equal < argument.length() && argument[equal] != '=') { equal++; }
+                    while (equal < argument.length() && argument[equal] != '=') {
+                        equal++;
+                    }
                     if (equal == 0 || equal + 1 >= argument.length()) { message = "Invalid COFF alternate name"; }
                     else {
                         let source = argument.slice(0, equal);
@@ -338,7 +350,9 @@ func coff_add_directives(ref state: CoffDirectives, object: CoffObject, id: Int)
                 }
                 else if (coff_directive_is(option, "failifmismatch")) {
                     let equal = 0;
-                    while (equal < argument.length() && argument[equal] != '=') { equal++; }
+                    while (equal < argument.length() && argument[equal] != '=') {
+                        equal++;
+                    }
                     if (equal == 0 || equal + 1 >= argument.length()) { message = "Invalid COFF mismatch requirement"; }
                     else {
                         let key = argument.slice(0, equal);

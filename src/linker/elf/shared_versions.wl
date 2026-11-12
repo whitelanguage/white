@@ -20,6 +20,8 @@ func elf_version_hash(bytes: Vector(Byte), name: ElfSpan) -> UInt32 {
 }
 
 func elf_read_versions(ref library: ElfShared, definitions: Bool, ref scan: ElfVersionScan) -> ElfSharedResult {
+// parse ELF .gnu.version_d / .gnu.version_r tables
+
     // require monotonically increasing offsets to prevent malformed table cycles.
     let tag = 1879048190L;
     let count_tag = 1879048191L;
@@ -45,7 +47,6 @@ func elf_read_versions(ref library: ElfShared, definitions: Bool, ref scan: ElfV
     }
 
     let offset = 0UL;
-
     for (let i = 0; i < Int(count); i++) {
         if (!elf_range(tail.size, offset, 1UL, width)) { return elf_shared_error(tail.offset, "Truncated ELF version record"); }
 
@@ -78,7 +79,9 @@ func elf_read_versions(ref library: ElfShared, definitions: Bool, ref scan: ElfV
                 return elf_shared_error(at, "Invalid ELF version record link");
             }
             limit = offset + next;
-        } else if (next != 0UL) { return elf_shared_error(at, "ELF final version record must terminate"); }
+        } else if (next != 0UL) {
+            return elf_shared_error(at, "ELF final version record must terminate");
+        }
 
         let aux = UInt64(elf_read_u32(library.bytes, at + width - 8));
         if (aux < UInt64(width) || aux > limit - offset || aux_count == 0U ||
@@ -87,6 +90,7 @@ func elf_read_versions(ref library: ElfShared, definitions: Bool, ref scan: ElfV
         }
 
         aux += offset;
+
         for (let j = 0; j < Int(aux_count); j++) {
             if (!elf_range(Int(limit), aux, 1UL, aux_width)) { return elf_shared_error(at, "Truncated ELF version auxiliary record"); }
 
@@ -131,7 +135,9 @@ func elf_read_versions(ref library: ElfShared, definitions: Bool, ref scan: ElfV
             if (j + 1 < Int(aux_count)) {
                 if (step < UInt64(aux_width) || step > limit - aux) { return elf_shared_error(record, "Invalid ELF version auxiliary link"); }
                 aux += step;
-            } else if (step != 0UL) { return elf_shared_error(record, "ELF final version auxiliary record must terminate"); }
+            } else if (step != 0UL) {
+                return elf_shared_error(record, "ELF final version auxiliary record must terminate");
+            }
         }
 
         offset += next;

@@ -36,7 +36,6 @@ func elf_collect_got(objects: Vector(ElfObject), selection: ElfSelection, ref na
                 }
 
                 let source = ElfSymbolRef(o, reloc.symbol);
-
                 if (symbol.binding != 0 && symbol.binding != 2) {
                     let slot = elf_symbol_slot(objects, ref names, source);
                     if (names.entries[slot].definition.object < 0) { return ElfGot(message="Undefined ELF symbol"); }

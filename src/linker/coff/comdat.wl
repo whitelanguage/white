@@ -22,7 +22,6 @@ func coff_prepare_selection(object: CoffObject) -> CoffObject {
 
     let result = object;
     let sections: Vector(CoffSection) = [];
-
     for (let i = 0; i < object.sections.length(); i++) {
         let section = object.sections[i];
         section.selected = false;
@@ -33,6 +32,7 @@ func coff_prepare_selection(object: CoffObject) -> CoffObject {
     }
 
     result.sections = sections;
+
     return result;
 }
 
@@ -58,11 +58,14 @@ func coff_select_object(objects: Vector(CoffObject), id: Int, ref leaders: CoffN
 
     let result = CoffSelectionStep();
     let state: Vector(Byte) = [];
-
     for (let sec = 0; sec < object.sections.length(); sec++) {
         let section = object.sections[sec];
         state.append(Byte(0));
-        if ((section.flags & 4096U) == 0U) { state[sec] = Byte(2); continue; }
+        if ((section.flags & 4096U) == 0U) {
+            state[sec] = Byte(2);
+            continue;
+        }
+
         let mode = section.selection;
         if (mode < 1U || mode > 6U) {
             return CoffSelectionStep(errors=[CoffLinkError(status=CoffLinkStatus.Unsupported, object=id, section=sec, message="Unsupported COMDAT selection mode")]);
@@ -79,6 +82,7 @@ func coff_select_object(objects: Vector(CoffObject), id: Int, ref leaders: CoffN
         if (section.leader < 0 || section.leader >= object.symbols.length() || object.symbols[section.leader].section != sec + 1) {
             return CoffSelectionStep(errors=[CoffLinkError(status=CoffLinkStatus.InvalidObject, object=id, section=sec, message="Invalid COMDAT leader symbol")]);
         }
+
         let leader = object.symbols[section.leader];
         if (!coff_range(object.bytes.length(), Long(leader.name.offset), Long(leader.name.size), 1)) {
             return CoffSelectionStep(errors=[CoffLinkError(status=CoffLinkStatus.InvalidObject, object=id, section=sec, message="Invalid COMDAT leader name")]);
@@ -148,15 +152,22 @@ func coff_select_object(objects: Vector(CoffObject), id: Int, ref leaders: CoffN
     }
 
     objects[id] = object;
+
     return result;
 }
 
 func coff_select_objects(inputs: Vector(CoffObject)) -> CoffSelection {
     let result = CoffSelection();
-    for (let i = 0; i < inputs.length(); i++) { result.objects.append(coff_prepare_selection(inputs[i])); }
+    for (let i = 0; i < inputs.length(); i++) {
+        result.objects.append(coff_prepare_selection(inputs[i]));
+    }
+
     for (let obj = 0; obj < result.objects.length(); obj++) {
         let step = coff_select_object(result.objects, obj, ref result.leaders);
-        if (step.errors.length() != 0) { result.errors = step.errors; return result; }
+        if (step.errors.length() != 0) {
+            result.errors = step.errors;
+            return result;
+        }
     }
 
     return result;

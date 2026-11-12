@@ -55,6 +55,7 @@ func archive_index(ref archive: CoffArchive, table: CoffSpan, second: Bool, coll
         if (!coff_range(table.size, 4L, member_count, 4) || !coff_range(table.size, 4L + member_count * 4L, 1L, 4)) {
             return "Truncated second archive directory";
         }
+
         let previous: Long = -1L;
         for (let i = 0; Long(i) < member_count; i++) {
             let offset = Long(coff_u32(bytes, table.offset + 4 + i * 4));
@@ -89,7 +90,9 @@ func archive_index(ref archive: CoffArchive, table: CoffSpan, second: Bool, coll
         }
 
         let begin = cursor;
-        while (cursor < table.size && bytes[table.offset + cursor] != Byte(0)) { cursor++; }
+        while (cursor < table.size && bytes[table.offset + cursor] != Byte(0)) {
+            cursor++;
+        }
 
         if (cursor == table.size || cursor == begin) { return "Unterminated or empty archive symbol name"; }
         if collect {
@@ -139,11 +142,14 @@ func read_archive(bytes: Vector(Byte)) -> ArchiveResult {
         }
 
         let name_size = 16;
-        while (name_size > 0 && bytes[cursor + name_size - 1] == Byte(32)) { name_size--; }
+        while (name_size > 0 && bytes[cursor + name_size - 1] == Byte(32)) {
+            name_size--;
+        }
 
         if (name_size == 0) { return archive_error(cursor, "Empty archive member name"); }
 
         let data = CoffSpan(cursor + 60, length);
+
         if (name_size == 1 && bytes[cursor] == Byte(47)) {
             if (linker_count == 0) { first = data; }
             else if (linker_count == 1) { second = data; }
@@ -223,7 +229,6 @@ func archive_find(archive: CoffArchive, object: CoffObject, name: CoffSpan) -> I
 
     let current: Int = found;
     let result = -1;
-
     while (current >= 0) {
         let entry = archive.symbols[current];
         let equal = entry.name.size == name.size;

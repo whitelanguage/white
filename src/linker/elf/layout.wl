@@ -25,14 +25,12 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
     }
 
     let layout = ElfLayout();
-
     for (let o = 0; o < objects.length(); o++) {
         if (objects[o].machine != 62U || (objects[o].osabi != 0 && objects[o].osabi != 3) || objects[o].abi_version != 0) {
             return ElfLayout(message="This ELF image writer requires Linux x86-64 objects");
         }
 
         let placements: Vector(ElfPlacement) = [];
-
         for (let s = 0; s < objects[o].sections.length(); s++) {
             let section = objects[o].sections[s];
             placements.append(ElfPlacement());

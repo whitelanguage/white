@@ -31,7 +31,9 @@ func read_link_input(path: String) -> LinkInput {
 
     // read raw bytes directly without UTF-8 decoding.
     let bytes: Vector(Byte) = [];
-    for (let i = 0; i < content.length(); i++) { bytes.append(content[i]); }
+    for (let i = 0; i < content.length(); i++) {
+        bytes.append(content[i]);
+    }
 
     return LinkInput(path=path, bytes=bytes);
 }
@@ -39,6 +41,7 @@ func read_link_input(path: String) -> LinkInput {
 func find_link_library(name: String, paths: Vector(String)) -> LinkInput {
 // search explicit -L paths in order before falling back to cwd
     if (!is_archive_name(name)) { return LinkInput(path=name, message="Expected an archive library name: '" + name + "'."); }
+
     for (let ch = 0; ch < name.length(); ch++) {
         let byte = name[ch];
         if (byte == Byte(0) || byte == '/' || byte == '\\' || byte == ':') {

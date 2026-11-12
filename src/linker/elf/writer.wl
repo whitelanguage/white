@@ -24,7 +24,9 @@ func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names
     if (symbol.binding != 0) {
         target = names.entries[elf_symbol_slot(objects, ref names, ref_id)].definition;
         if (target.object < 0 && symbol.binding == 2) { return ElfAddress(); }
-    } else if (symbol.index == 0) { return ElfAddress(); }
+    } else if (symbol.index == 0) {
+        return ElfAddress();
+    }
 
     if (target.object < 0) { return ElfAddress(message="Undefined ELF symbol"); }
 
@@ -76,7 +78,6 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
 
                 let source = ElfSymbolRef(o, relocation.symbol);
                 let address = ElfAddress();
-
                 if (elf_got_reloc(relocation.kind)) {
                     let slot = got.index.lookup(elf_got_key(objects, ref names, source));
                     if (slot is null || layout.got.file < 0) { return "ELF GOT relocation has no allocated slot"; }
@@ -171,13 +172,18 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     if (start.message.length() != 0) { return ElfImageResult(message=start.message); }
 
     let bytes: Vector(Byte) = [];
-    for (let pad = 0; pad < layout.file_size; pad++) { bytes.append(Byte(0)); }
+    for (let pad = 0; pad < layout.file_size; pad++) {
+        bytes.append(Byte(0));
+    }
+
     for (let o = 0; o < objects.length(); o++) {
         for (let s = 0; s < objects[o].sections.length(); s++) {
             let place = layout.placements[o][s];
             if (place.file < 0) { continue; }
             let data = objects[o].sections[s].data;
-            for (let b = 0; b < data.size; b++) { bytes[place.file + b] = objects[o].bytes[data.offset + b]; }
+            for (let b = 0; b < data.size; b++) {
+                bytes[place.file + b] = objects[o].bytes[data.offset + b];
+            }
         }
     }
 
@@ -214,5 +220,6 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     }
 
     elf_program_header(bytes, 64 + layout.segments.length() * 56, 0x6474E551U, 6U, 0UL, 0UL, 0UL, 0UL, 16UL);
+
     return ElfImageResult(image=ElfImage(bytes, start.value));
 }

@@ -37,23 +37,25 @@ func pe_export_order(requests: Vector(PeExport)) -> Vector(Int) {
 // sort export names by index so ordinal-only entries keep original slots
     let order: Vector(Int) = [];
     let i = 0;
-    while (i < requests.length()) { order.append(i); i++; }
+    for (; i < requests.length(); i++) {
+        order.append(i);
+    }
 
     let count = order.length();
     let ordered = true;
-
-    i = 1;
-    while (i < count) {
-        if (pe_export_before(requests[order[i]].name, requests[order[i - 1]].name)) { ordered = false; break; }
-
-        i++;
+    for (i = 1; i < count; i++) {
+        if (pe_export_before(requests[order[i]].name, requests[order[i - 1]].name)) {
+            ordered = false;
+            break;
+        }
     }
 
     if ordered { return order; }
 
     let scratch: Vector(Int) = [];
-    i = 0;
-    while (i < count) { scratch.append(0); i++; }
+    for (i = 0; i < count; i++) {
+        scratch.append(0);
+    }
 
     let run = 1;
     while (run < count) {
@@ -93,8 +95,9 @@ func pe_export_order(requests: Vector(PeExport)) -> Vector(Int) {
 
 func pe_export_string(ref bytes: Vector(Byte), text: String) -> Int {
     let offset = bytes.length();
-    let i = 0;
-    while (i < text.length()) { bytes.append(text[i]); i++; }
+    for (let i = 0; i < text.length(); i++) {
+        bytes.append(text[i]);
+    }
 
     bytes.append(Byte(0));
 
@@ -109,12 +112,10 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
     }
 
     let i = 0;
-    while (i < image_name.length()) {
+    for (; i < image_name.length(); i++) {
         if (image_name[i] == Byte(47) || image_name[i] == Byte(92) || image_name[i] == Byte(58)) {
             return pe_export_error("Export image name must not contain a path");
         }
-
-        i++;
     }
 
     // ordinal table entries are 16-bit indices biased from ordinal_base.
@@ -127,8 +128,7 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
     let query_size = 0L;
     let named = 0;
 
-    i = 0;
-    while (i < requests.length()) {
+    for (i = 0; i < requests.length(); i++) {
         let item = requests[i];
         if (item.symbol.length() == 0) { item.symbol = item.name; }
         if (!pe_export_text(item.symbol, false) || (item.name.length() != 0 && !pe_export_text(item.name, true))) {
@@ -159,8 +159,6 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
         normalized.append(item);
         if (item.forwarder.length() == 0) { query_size += Long(item.symbol.length()) + 1L; }
         else { name_size += Long(item.forwarder.length()) + 1L; }
-
-        i++;
     }
 
     let order = pe_export_order(normalized);
@@ -168,15 +166,16 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
     let base = 65535U;
     let last = 0U;
 
-    i = 0;
-    while (i < order.length()) {
+    for (i = 0; i < order.length(); i++) {
         let item = normalized[order[i]];
         let supplied = item.ordinal;
         let ordinal = 0U;
         if (supplied is !null) {
             ordinal = supplied;
         } else {
-            while (next <= 65535U && ordinals.contains_key(next)) { next++; }
+            while (next <= 65535U && ordinals.contains_key(next)) {
+                next++;
+            }
             if (next > 65535U) { return pe_export_error("No free PE export ordinal"); }
             ordinal = next;
             ordinals.put(next, true);
@@ -188,7 +187,6 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
         if (ordinal > last) { last = ordinal; }
 
         normalized[order[i]] = item;
-        i++;
     }
 
     let slots = Int(last - base + 1U);
@@ -201,12 +199,12 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
 
     // resolve exported symbols via the shared COFF name index.
     let inputs: Vector(CoffObject) = [];
-    i = 0;
-    while (i < objects.length()) { inputs.append(objects[i]); i++; }
+    for (i = 0; i < objects.length(); i++) {
+        inputs.append(objects[i]);
+    }
 
     let query = CoffObject();
     let query_symbols: Vector(Int) = [];
-
     for (i = 0; i < normalized.length(); i++) {
         if (normalized[i].forwarder.length() != 0) {
             query_symbols.append(-1);
@@ -229,7 +227,9 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
         let object = objects[object_id];
         for (i = 0; i < object.symbols.length(); i++) {
             let symbol = object.symbols[i];
-            if (symbol.section > 0 && object.sections[symbol.section - 1].discarded) { continue; }
+            if (symbol.section > 0 && object.sections[symbol.section - 1].discarded) {
+                continue;
+            }
             if (symbol.storage == Byte(2) && (symbol.section > 0 || symbol.section == -1)) {
                 let slot = coff_name_slot(inputs, ref index, CoffSymbolRef(object_id, i));
                 let entry = index.entries[slot];
@@ -250,7 +250,9 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
     if (bound.errors.length() != 0) { return PeExportTable(errors=bound.errors); }
 
     let bytes: Vector(Byte) = [];
-    while (bytes.length() < strings) { bytes.append(Byte(0)); }
+    while (bytes.length() < strings) {
+        bytes.append(Byte(0));
+    }
 
     let image_offset = pe_export_string(ref bytes, image_name);
     coff_put_word(bytes, 12, 4, UInt64(rva) + UInt64(image_offset));

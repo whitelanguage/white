@@ -25,6 +25,7 @@ func elf_start_needs_handle(objects: Vector(ElfObject), selection: ElfSelection)
 
 func elf_linux_start(with_handle: Bool = true) -> MachineObject {
 // build the x86-64 _start stub passing argc/argv/rtld_fini to __libc_start_main
+
     // the kernel stack has argc followed by argv; this entry has no return address.
     // RDX belongs to the loader until it reaches __libc_start_main as argument six.
     let code: Vector(Byte) = [
@@ -43,7 +44,7 @@ func elf_linux_start(with_handle: Bool = true) -> MachineObject {
         Byte(0x0f), Byte(0x0b)                                        // ud2, libc must not return
     ];
 
-    // reference main via RIP-relative LEA and __libc_start_main via GOT.
+    // keep main as a direct RIP-relative address and libc behind an eager GOT slot.
     // the stack slot holds argument seven, with RSP aligned before the call.
     // zero init uses glibc's dynamic-table startup since 2.34. Older entry versions
     // expect an init callback, bind the matching version rather than letting an

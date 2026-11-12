@@ -29,7 +29,6 @@ func read_coff_import(bytes: Vector(Byte)) -> CoffImportResult {
     }
 
     let flags = coff_u16(bytes, 18);
-
     let kind = flags & 3U;
     let naming = (flags >> 2U) & 7U;
     if ((flags & 65504U) != 0U || kind == 3U || naming > 4U) {
@@ -79,7 +78,6 @@ func read_coff_import(bytes: Vector(Byte)) -> CoffImportResult {
 
     let entry = PeImport(dll=dll, symbol=symbol, is_data=kind != 0U, is_const=kind == 2U);
     let ordinal = coff_u16(bytes, 16);
-
     if (naming == 0U) {
         entry.ordinal = ordinal;
     } else {
@@ -88,10 +86,15 @@ func read_coff_import(bytes: Vector(Byte)) -> CoffImportResult {
             if (name[0] == '?' || name[0] == '@' || name[0] == '_') { name = name.slice(1, name.length()); }
             if (naming == 3U) {
                 for (let pos = 0; pos < name.length(); pos++) {
-                    if (name[pos] == '@') { name = name.slice(0, pos); break; }
+                    if (name[pos] == '@') {
+                        name = name.slice(0, pos);
+                        break;
+                    }
                 }
             }
-        } else if (naming == 4U) { name = texts[2]; }
+        } else if (naming == 4U) {
+            name = texts[2];
+        }
         if (name.length() == 0) {
             return CoffImportResult(offset=20, message="COFF import decoration leaves an empty export name");
         }

@@ -24,7 +24,6 @@ func elf_lifecycle_priority(object: ElfObject, name: ElfSpan, kind: Int) -> Int 
     if (name.size == prefix.length()) { return -1; }
 
     let priority = 0;
-
     for (let b = prefix.length(); b < name.size; b++) {
         let digit = Int(object.bytes[name.offset + b]) - 48;
         if (digit < 0 || digit > 9 || priority > (65535 - digit) / 10) { return -1; }
@@ -38,7 +37,9 @@ func elf_lifecycle_priority(object: ElfObject, name: ElfSpan, kind: Int) -> Int 
 func elf_sort_lifecycle(parts: Vector(ElfLifecyclePart)) -> Void {
 // sort lifecycle array contributions stably by priority
     let scratch: Vector(ElfLifecyclePart) = [];
-    for (let i = 0; i < parts.length(); i++) { scratch.append(parts[i]); }
+    for (let i = 0; i < parts.length(); i++) {
+        scratch.append(parts[i]);
+    }
 
     let width = 1;
     while (width < parts.length()) {
@@ -72,7 +73,9 @@ func elf_sort_lifecycle(parts: Vector(ElfLifecyclePart)) -> Void {
             first = last;
         }
 
-        for (let copy = 0; copy < parts.length(); copy++) { parts[copy] = scratch[copy]; }
+        for (let copy = 0; copy < parts.length(); copy++) {
+            parts[copy] = scratch[copy];
+        }
 
         if (width > parts.length() / 2) { break; }
 

@@ -9,7 +9,9 @@ import elf_put from "writer.wl"
 func elf_sort_frames(entries: Vector(ElfFrameEntry)) -> Void {
 // build .eh_frame_hdr binary-search table for unwinder PC lookup
     let scratch: Vector(ElfFrameEntry) = [];
-    for (let i = 0; i < entries.length(); i++) { scratch.append(entries[i]); }
+    for (let i = 0; i < entries.length(); i++) {
+        scratch.append(entries[i]);
+    }
 
     let width = 1;
     while (width < entries.length()) {
@@ -39,7 +41,9 @@ func elf_sort_frames(entries: Vector(ElfFrameEntry)) -> Void {
             first = last;
         }
 
-        for (let copy = 0; copy < entries.length(); copy++) { entries[copy] = scratch[copy]; }
+        for (let copy = 0; copy < entries.length(); copy++) {
+            entries[copy] = scratch[copy];
+        }
 
         if (width > entries.length() / 2) { break; }
 
@@ -94,7 +98,9 @@ func elf_frame_header(frames: ElfFrames, layout: ElfLayout, storage: ElfPlacemen
     }
 
     let result = ElfFrameHeader();
-    for (let zero = 0; zero < 12 + entries.length() * 8; zero++) { result.bytes.append(Byte(0)); }
+    for (let zero = 0; zero < 12 + entries.length() * 8; zero++) {
+        result.bytes.append(Byte(0));
+    }
 
     result.bytes[0] = Byte(1);
     result.bytes[1] = Byte(27);    // pcrel sdata4, relative to the pointer field

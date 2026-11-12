@@ -20,6 +20,7 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     let plan = ElfDynamicPlan(movable=movable);
     plan.selection = elf_select_groups(objects);
     if (plan.selection.message.length() != 0) { return ElfDynamicPlan(message=plan.selection.message); }
+
     let message = elf_define_symbols(objects, plan.selection, ref plan.names);
     if (message.length() != 0) { return ElfDynamicPlan(message=message); }
 
@@ -40,7 +41,6 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     if (plan.imports.message.length() != 0) { return ElfDynamicPlan(message=plan.imports.message); }
 
     let exported: Dict(UInt64, Int) = Dict();
-
     if movable {
         plan.exports = elf_dynamic_exports(objects, plan.selection, plan.names, true);
         if (plan.exports.message.length() != 0) { return ElfDynamicPlan(message=plan.exports.message); }
@@ -135,7 +135,9 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                     if (target.import_id >= 0) {
                         let provider = plan.imports.imports[target.import_id];
                         kind = libraries[provider.library].symbols[provider.symbol].symbol.kind;
-                    } else { kind = objects[target.definition.object].symbols[target.definition.symbol].kind; }
+                    } else {
+                        kind = objects[target.definition.object].symbols[target.definition.symbol].kind;
+                    }
 
                     if (reloc.kind == 4U) {
                         if (kind != 0 && kind != 2) { return ElfDynamicPlan(message="ELF PLT relocation requires a function import"); }

@@ -83,7 +83,9 @@ func archive_add_symbols(objects: Vector(CoffObject), id: Int, ref names: CoffNa
 
 func archive_add_roots(roots: Vector(CoffSymbolRef), work: Vector(ArchiveDemand)) -> Void {
 // seed work queue from explicit roots and /INCLUDE directives
-    for (let s = 0; s < roots.length(); s++) { work.append(ArchiveDemand(roots[s])); }
+    for (let s = 0; s < roots.length(); s++) {
+        work.append(ArchiveDemand(roots[s]));
+    }
 }
 
 func archive_import_bindings(ref state: ArchiveWork, id: Int) -> CoffObject {
@@ -97,7 +99,9 @@ func archive_import_bindings(ref state: ArchiveWork, id: Int) -> CoffObject {
 
         // copy only the modified symbol vector so decoded inputs stay reusable.
         if (symbols.length() == 0) {
-            for (let copy = 0; copy < object.symbols.length(); copy++) { symbols.append(object.symbols[copy]); }
+            for (let copy = 0; copy < object.symbols.length(); copy++) {
+                symbols.append(object.symbols[copy]);
+            }
         }
 
         symbols[s].storage = Byte(2);
@@ -129,8 +133,13 @@ func begin_archive_work(inputs: Vector(CoffObject)) -> ArchiveWork {
     let names = CoffNameIndex();
     let work: Vector(ArchiveDemand) = [];
 
-    for (let i = 0; i < chosen.objects.length(); i++) { objects.append(chosen.objects[i]); }
-    for (let obj = 0; obj < objects.length(); obj++) { archive_add_symbols(objects, obj, ref names, work); }
+    for (let i = 0; i < chosen.objects.length(); i++) {
+        objects.append(chosen.objects[i]);
+    }
+
+    for (let obj = 0; obj < objects.length(); obj++) {
+        archive_add_symbols(objects, obj, ref names, work);
+    }
 
     let aliases = coff_register_aliases(objects, ref names);
     if (aliases.length() != 0) { return ArchiveWork(errors=aliases); }
@@ -174,7 +183,9 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
     let first_library = state.loaded.length();
     for (let lib = first_library; lib < archives.length(); lib++) {
         let flags: Vector(Int) = [];
-        for (let m = 0; m < archives[lib].members.length(); m++) { flags.append(-1); }
+        for (let m = 0; m < archives[lib].members.length(); m++) {
+            flags.append(-1);
+        }
 
         state.loaded.append(flags);
     }
@@ -255,7 +266,9 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
 
             let span = archive.members[member_id].data;
             let bytes: Vector(Byte) = [];
-            for (let b = 0; b < span.size; b++) { bytes.append(archive.bytes[span.offset + b]); }
+            for (let b = 0; b < span.size; b++) {
+                bytes.append(archive.bytes[span.offset + b]);
+            }
 
             if (coff_is_import(bytes)) {
                 let decoded_import = read_coff_import(bytes);
@@ -265,6 +278,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                     return ArchiveSelection(library=lib, errors=[CoffLinkError(status=status, object=lib,
                         offset=UInt32(span.offset + decoded_import.offset), message="Selected archive member: " + decoded_import.message)]);
                 }
+
                 let entry: PeImport = decoded_import.entry;
                 state.loaded[lib][member_id] = state.import_id;
                 let first = state.import_names.symbols.length();
@@ -286,6 +300,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                     return ArchiveSelection(library=lib, errors=[CoffLinkError(status=status, object=lib,
                         offset=UInt32(span.offset + decoded.offset), message="Selected archive member: " + decoded.message)]);
                 }
+
                 let member: CoffObject = decoded.object;
                 let id = state.objects.length();
                 let first_root = state.directives.roots.length();
@@ -297,14 +312,18 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                     }
                     return ArchiveSelection(library=lib, errors=state.directives.errors);
                 }
+
                 for (let new_root = first_root; new_root < state.directives.roots.length(); new_root++) {
                     let root_symbol = pe_import_symbol(ref state.import_names, state.directives.roots[new_root], 0, 0U, true);
                     let root = CoffSymbolRef(state.import_id, root_symbol);
                     state.roots.append(root);
                     state.work.append(ArchiveDemand(root));
                 }
+
                 let new_aliases = coff_alternate_queries(ref state.import_names, state.directives, first_alias, state.import_id);
-                for (let a = 0; a < new_aliases.length(); a++) { state.alternates.append(new_aliases[a]); }
+                for (let a = 0; a < new_aliases.length(); a++) {
+                    state.alternates.append(new_aliases[a]);
+                }
                 state.objects[state.import_id] = state.import_names;
                 state.objects.append(coff_prepare_selection(member));
                 state.loaded[lib][member_id] = id;
@@ -342,6 +361,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                             state.followed.remove(name);
                         }
                     }
+
                     let added_alternates = coff_register_alternates(state.objects, new_aliases, ref state.names);
                     if (added_alternates.length() != 0) { return ArchiveSelection(library=lib, errors=added_alternates); }
                     for (let a = 0; a < new_aliases.length(); a++) {

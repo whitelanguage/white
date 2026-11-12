@@ -128,7 +128,6 @@ func pe_check_unwind(bytes: Vector(Byte), offset: Int, available: Int) -> PeUnwi
     }
 
     let result = PeUnwindInfo(prologue=prologue, frame=Int(bytes[offset + 3]), flags=flags);
-
     // CountOfCodes omits the alignment pad; the exception handler RVA always
     // starts on a DWORD boundary, followed by opaque handler data.
     if ((flags & 4) != 0) {
@@ -211,6 +210,7 @@ func pe_check_runtime(entry: PeRuntimeFunction, layout: PeLayout, data: Vector(V
     }
 
     first.complete = true;
+
     return first;
 }
 
@@ -221,7 +221,10 @@ func pe_sort_runtime(entries: Vector(PeRuntimeFunction)) -> Vector(PeRuntimeFunc
     let ordered = true;
 
     while (i < count) {
-        if (entries[i].begin < entries[i - 1].begin) { ordered = false; break; }
+        if (entries[i].begin < entries[i - 1].begin) {
+            ordered = false;
+            break;
+        }
 
         i++;
     }
@@ -230,8 +233,10 @@ func pe_sort_runtime(entries: Vector(PeRuntimeFunction)) -> Vector(PeRuntimeFunc
 
     let result: Vector(PeRuntimeFunction) = [];
     let scratch: Vector(PeRuntimeFunction) = [];
-    i = 0;
-    while (i < count) { result.append(entries[i]); scratch.append(entries[i]); i++; }
+    for (i = 0; i < count; i++) {
+        result.append(entries[i]);
+        scratch.append(entries[i]);
+    }
 
     let run = 1;
     while (run < count) {
@@ -270,7 +275,9 @@ func pe_sort_runtime(entries: Vector(PeRuntimeFunction)) -> Vector(PeRuntimeFunc
 func pe_exception_table(objects: Vector(CoffObject), layout: PeLayout, data: Vector(Vector(Byte))) -> PeExceptionTable {
 // validate and sort final .pdata / .xdata unwind records
     let section_id = 0;
-    while (section_id < layout.sections.length() && !pe_name_is(layout.sections[section_id].name, ".pdata")) { section_id++; }
+    while (section_id < layout.sections.length() && !pe_name_is(layout.sections[section_id].name, ".pdata")) {
+        section_id++;
+    }
 
     if (section_id == layout.sections.length()) { return PeExceptionTable(); }
 

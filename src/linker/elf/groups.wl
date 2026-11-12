@@ -8,7 +8,9 @@ import elf_symbol_slot from "symbols.wl"
 func elf_select_object(objects: Vector(ElfObject), o: Int, ref selection: ElfSelection, ref signatures: ElfNameIndex) -> String {
 // select COMDAT SHT_GROUP sections (first-seen signature wins)
     let kept: Vector(Bool) = [];
-    for (let s = 0; s < objects[o].sections.length(); s++) { kept.append(true); }
+    for (let s = 0; s < objects[o].sections.length(); s++) {
+        kept.append(true);
+    }
 
     selection.kept.append(kept);
 

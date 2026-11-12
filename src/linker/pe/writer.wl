@@ -24,7 +24,9 @@ func pe_image_error(status: CoffLinkStatus, object: Int, section: Int, message: 
 }
 
 func pe_zeros(ref bytes: Vector(Byte), size: Int) -> Void {
-    while (bytes.length() < size) { bytes.append(Byte(0)); }
+    while (bytes.length() < size) {
+        bytes.append(Byte(0));
+    }
 }
 
 func pe_entry(objects: Vector(CoffObject), symbols: CoffSymbolResult, name: String) -> CoffSymbolRef {
@@ -52,13 +54,13 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
     coff_put_word(bytes, 8, 2, 4UL);
     coff_put_word(bytes, 24, 2, 64UL);
     coff_put_word(bytes, 60, 4, 64UL);
+
     coff_put_word(bytes, 64, 4, 17744UL);
     coff_put_word(bytes, 68, 2, 34404UL);
     coff_put_word(bytes, 70, 2, UInt64(layout.sections.length()));
     coff_put_word(bytes, 84, 2, 240UL);
     let flags = 34UL; // executable and large-address aware
     if fixed { flags |= 1UL; }
-
     if (options.is_dll) { flags |= 8192UL; }
     coff_put_word(bytes, 86, 2, flags);
 
@@ -73,7 +75,9 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
         if ((section.flags & 32U) != 0U) {
             code += UInt64(section.raw_size);
             if (first_code == 0U) { first_code = section.rva; }
-        } else if (section.raw_size != 0U) { initialized += UInt64(section.raw_size); }
+        } else if (section.raw_size != 0U) {
+            initialized += UInt64(section.raw_size);
+        }
         else { uninitialized += UInt64(section.size); }
     }
 
@@ -91,8 +95,8 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
     coff_put_word(bytes, header + 48, 2, 6UL);
     coff_put_word(bytes, header + 56, 4, UInt64(layout.image_size));
     coff_put_word(bytes, header + 60, 4, UInt64(layout.headers_size));
-    coff_put_word(bytes, header + 68, 2, 3UL); // console subsystem
 
+    coff_put_word(bytes, header + 68, 2, 3UL); // console subsystem
     let dll_flags = 33024UL; // NX and terminal-server aware
     if (!fixed) { dll_flags |= 96UL; } // ASLR and high-entropy VA, only DIR64 fields reach this case
     coff_put_word(bytes, header + 70, 2, dll_flags);
@@ -101,6 +105,7 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
     coff_put_word(bytes, header + 88, 8, options.heap_reserve);
     coff_put_word(bytes, header + 96, 8, options.heap_commit);
     coff_put_word(bytes, header + 108, 4, 16UL);
+
     coff_put_word(bytes, header + 112, 4, UInt64(export_rva));
     coff_put_word(bytes, header + 116, 4, UInt64(export_size));
     coff_put_word(bytes, header + 112 + 8, 4, UInt64(import_rva));
@@ -186,13 +191,13 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     }
 
     let inputs: Vector(CoffObject) = [];
-    let n = 0;
-    while (n < objects.length()) { inputs.append(objects[n]); n++; }
+    for (let n = 0; n < objects.length(); n++) {
+        inputs.append(objects[n]);
+    }
 
     let query = CoffObject();
     let required: Vector(CoffSymbolRef) = [];
     let query_id = inputs.length();
-
     if (collect && options.entry.length() != 0) {
         let entry_symbol = pe_import_symbol(ref query, options.entry, 0, 0U, true);
         required.append(CoffSymbolRef(query_id, entry_symbol));
@@ -249,7 +254,6 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     }
 
     let entry_rva = 0U;
-
     if (options.entry.length() != 0) {
         let entry = pe_entry(inputs, symbols, options.entry);
         if (entry.object < 0) {

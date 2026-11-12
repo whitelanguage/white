@@ -24,7 +24,9 @@ struct ElfDynamicTables(
 
 func elf_zero_bytes(count: Int) -> Vector(Byte) {
     let bytes: Vector(Byte) = [];
-    for (let i = 0; i < count; i++) { bytes.append(Byte(0)); }
+    for (let i = 0; i < count; i++) {
+        bytes.append(Byte(0));
+    }
 
     return bytes;
 }
@@ -33,7 +35,9 @@ func elf_dyn_string(strings: Vector(Byte), bytes: Vector(Byte), span: ElfSpan) -
     if (span.size < 0 || strings.length() > 2147483647 - 1 - span.size) { return -1; }
 
     let at = strings.length();
-    for (let i = 0; i < span.size; i++) { strings.append(bytes[span.offset + i]); }
+    for (let i = 0; i < span.size; i++) {
+        strings.append(bytes[span.offset + i]);
+    }
 
     strings.append(Byte(0));
 
@@ -42,7 +46,9 @@ func elf_dyn_string(strings: Vector(Byte), bytes: Vector(Byte), span: ElfSpan) -
 
 func elf_dyn_symbol(bytes: Vector(Byte), name: Int, binding: Int, kind: Int, visibility: Int, section: Int, size: UInt64) -> Void {
     let at = bytes.length();
-    for (let i = 0; i < 24; i++) { bytes.append(Byte(0)); }
+    for (let i = 0; i < 24; i++) {
+        bytes.append(Byte(0));
+    }
 
     elf_put(bytes, at, 4, UInt64(name));
     bytes[at + 4] = Byte((binding << 4) | kind);
@@ -191,7 +197,10 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
     elf_put(result.hashes, 0, 4, UInt64(count));
     elf_put(result.hashes, 4, 4, UInt64(count));
     let heads: Vector(Int) = [];
-    for (let bucket = 0; bucket < count; bucket++) { heads.append(0); }
+
+    for (let bucket = 0; bucket < count; bucket++) {
+        heads.append(0);
+    }
 
     for (let sym = 1; sym < count; sym++) {
         let bucket = Int(UInt64(elf_version_hash(result.strings, sym_names[sym])) % UInt64(count));
@@ -199,24 +208,34 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
         heads[bucket] = sym;
     }
 
-    for (let h = 0; h < count; h++) { elf_put(result.hashes, 8 + h * 4, 4, UInt64(heads[h])); }
+    for (let h = 0; h < count; h++) {
+        elf_put(result.hashes, 8 + h * 4, 4, UInt64(heads[h]));
+    }
 
     result.versym = elf_zero_bytes(count * 2);
-    for (let v = 0; v < count; v++) { elf_put(result.versym, v * 2, 2, UInt64(sym_versions[v])); }
+    for (let v = 0; v < count; v++) {
+        elf_put(result.versym, v * 2, 2, UInt64(sym_versions[v]));
+    }
 
     let groups: Vector(Vector(Int)) = [];
-    for (let group_pad = 0; group_pad < libraries.length(); group_pad++) { groups.append([]); }
-    for (let item = 0; item < versions.length(); item++) { groups[versions[item].library].append(item); }
+    for (let group_pad = 0; group_pad < libraries.length(); group_pad++) {
+        groups.append([]);
+    }
+
+    for (let item = 0; item < versions.length(); item++) {
+        groups[versions[item].library].append(item);
+    }
 
     let last_header = -1;
-
     for (let owner = 0; owner < groups.length(); owner++) {
         let group = groups[owner];
         if (group.length() == 0) { continue; }
         let at = result.verneed.length();
         last_header = at;
         let size = 16 + group.length() * 16;
-        for (let pad = 0; pad < size; pad++) { result.verneed.append(Byte(0)); }
+        for (let pad = 0; pad < size; pad++) {
+            result.verneed.append(Byte(0));
+        }
 
         elf_put(result.verneed, at, 2, 1UL);
         elf_put(result.verneed, at + 2, 2, UInt64(group.length()));

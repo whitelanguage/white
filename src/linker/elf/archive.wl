@@ -54,7 +54,9 @@ func elf_archive_decimal(bytes: Vector(Byte), span: ElfSpan) -> Int {
 
 func elf_archive_be(bytes: Vector(Byte), at: Int, width: Int) -> UInt64 {
     let value = 0UL;
-    for (let i = 0; i < width; i++) { value = (value << 8UL) | UInt64(bytes[at + i]); }
+    for (let i = 0; i < width; i++) {
+        value = (value << 8UL) | UInt64(bytes[at + i]);
+    }
 
     return value;
 }
@@ -67,7 +69,6 @@ func elf_archive_directory(ref archive: ElfArchive, table: ElfSpan, width: Int) 
     if (!elf_range(table.size, UInt64(width), count, width)) { return "Truncated ELF archive symbol offsets"; }
 
     let cursor = width + Int(count) * width;
-
     for (let s = 0; s < Int(count); s++) {
         let offset = elf_archive_be(archive.bytes, table.offset + width + s * width, width);
         if (offset > 2147483647UL) { return "ELF archive member offset exceeds the file size limit"; }
@@ -78,7 +79,9 @@ func elf_archive_directory(ref archive: ElfArchive, table: ElfSpan, width: Int) 
         let member_id: Int = member;
         let start = cursor;
 
-        while (cursor < table.size && archive.bytes[table.offset + cursor] != Byte(0)) { cursor++; }
+        while (cursor < table.size && archive.bytes[table.offset + cursor] != Byte(0)) {
+            cursor++;
+        }
 
         if (start == cursor || cursor == table.size) { return "Empty or unterminated ELF archive symbol name"; }
 
@@ -120,11 +123,14 @@ func read_elf_archive(bytes: Vector(Byte)) -> ElfArchiveResult {
         }
 
         let name = ElfSpan(cursor, 16);
-        while (name.size > 0 && bytes[cursor + name.size - 1] == Byte(32)) { name.size--; }
+        while (name.size > 0 && bytes[cursor + name.size - 1] == Byte(32)) {
+            name.size--;
+        }
 
         if (name.size == 0) { return elf_archive_error(cursor, "Empty ELF archive member name"); }
 
         let data = ElfSpan(cursor + 60, length);
+
         if (elf_archive_name(bytes, name, "/") || elf_archive_name(bytes, name, "/SYM64/")) {
             if has_directory { return elf_archive_error(cursor, "Duplicate ELF archive symbol directory"); }
             if (name.size != 1) { width = 8; }
@@ -175,7 +181,9 @@ func read_elf_archive(bytes: Vector(Byte)) -> ElfArchiveResult {
             if (offset < 0 || size is null) { return elf_archive_error(member.name.offset, "Invalid ELF archive long-name offset or special member"); }
             let name_size: Int = size;
             member.name = ElfSpan(longnames.offset + offset, name_size);
-        } else if (bytes[member.name.offset + member.name.size - 1] == Byte(47)) { member.name.size--; }
+        } else if (bytes[member.name.offset + member.name.size - 1] == Byte(47)) {
+            member.name.size--;
+        }
 
         if (member.name.size == 0) { return elf_archive_error(member.name.offset, "Empty ELF archive object name"); }
 

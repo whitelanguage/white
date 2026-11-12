@@ -124,7 +124,6 @@ func pe_select_imports(objects: Vector(CoffObject), requests: Vector(PeImport), 
     }
 
     let query_id = inputs.length();
-
     inputs.append(query);
     let names = CoffNameIndex();
     let slots: Dict(Int, Int) = Dict();
@@ -181,13 +180,16 @@ func pe_select_imports(objects: Vector(CoffObject), requests: Vector(PeImport), 
 }
 
 func pe_import_zeros(ref bytes: Vector(Byte), size: Int) -> Void {
-    while (bytes.length() < size) { bytes.append(Byte(0)); }
+    while (bytes.length() < size) {
+        bytes.append(Byte(0));
+    }
 }
 
 func pe_import_text(ref bytes: Vector(Byte), text: String) -> Int {
     let offset = bytes.length();
-    let i = 0;
-    while (i < text.length()) { bytes.append(text[i]); i++; }
+    for (let i = 0; i < text.length(); i++) {
+        bytes.append(text[i]);
+    }
 
     bytes.append(Byte(0));
 
@@ -333,7 +335,6 @@ func pe_make_imports(entries: Vector(PeImport), direct: Vector(Bool)) -> PeImpor
     }
 
     let code_start = object.bytes.length();
-
     for (i = 0; i < code.length(); i++) {
         object.bytes.append(code[i]);
     }

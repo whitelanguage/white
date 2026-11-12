@@ -12,7 +12,6 @@ func write_import_library(dll: String, exports: Vector(PeExportBinding)) -> Coff
     if (exports.length() > 65532) { return CoffLibraryResult(message="Too many exports for COFF import library member indices"); }
 
     let parts = import_support_members(dll);
-
     for (let e = 0; e < exports.length(); e++) {
         let binding = exports[e];
         let symbol = binding.name;
@@ -34,7 +33,11 @@ func write_import_library(dll: String, exports: Vector(PeExportBinding)) -> Coff
         library_word(ref bytes, UInt32(payload_size), 4);
         let flags = 4U;
         let hint = binding.hint;
-        if (binding.name.length() == 0) { flags = 0U; hint = binding.ordinal; }
+
+        if (binding.name.length() == 0) {
+            flags = 0U;
+            hint = binding.ordinal;
+        }
 
         if (binding.is_data) { flags |= 1U; }
 

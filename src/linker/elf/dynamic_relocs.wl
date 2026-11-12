@@ -59,7 +59,9 @@ func elf_relocation_bits(value: Int128, kind: UInt32) -> ElfAddress {
 
 func elf_dynamic_rela(bytes: Vector(Byte), address: UInt64, symbol: Int, kind: UInt32, addend: Long) -> Void {
     let at = bytes.length();
-    for (let i = 0; i < 24; i++) { bytes.append(Byte(0)); }
+    for (let i = 0; i < 24; i++) {
+        bytes.append(Byte(0));
+    }
 
     elf_put(bytes, at, 8, address);
     elf_put(bytes, at + 8, 8, (UInt64(symbol) << 32UL) | UInt64(kind));
@@ -69,7 +71,9 @@ func elf_dynamic_rela(bytes: Vector(Byte), address: UInt64, symbol: Int, kind: U
 func elf_relative_rela(bytes: Vector(Byte), address: UInt64, value: UInt64) -> Void {
 // append an Elf64_Rela entry preserving the full 64-bit addend bit pattern
     let at = bytes.length();
-    for (let i = 0; i < 24; i++) { bytes.append(Byte(0)); }
+    for (let i = 0; i < 24; i++) {
+        bytes.append(Byte(0));
+    }
 
     elf_put(bytes, at, 8, address);
     elf_put(bytes, at + 8, 8, 8UL);
@@ -134,7 +138,9 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
             elf_put(bytes, place.file + Int(reloc.offset), 8, 0UL);
             elf_dynamic_rela(result.bytes, place.address + reloc.offset, fixup.symbol, 1U, reloc.addend);
             continue;
-        } else { address = elf_defined_address(objects, layout, plan.names, fixup.target.definition); }
+        } else {
+            address = elf_defined_address(objects, layout, plan.names, fixup.target.definition);
+        }
 
         if (address.message.length() != 0) { return ElfDynamicRelocs(message=address.message); }
 

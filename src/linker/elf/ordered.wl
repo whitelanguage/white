@@ -11,6 +11,7 @@ import resolve_elf_imports from "imports.wl"
 
 
 func elf_order_shared(ref state: ElfOrderState, input: ElfInput, position: Int) -> Void {
+// resolve ordered ELF inputs (objects, archives, DSOs, and GROUPs)
     if (state.done[position]) { return; }
     if (input.library is null) {
         state.message = "Missing ELF shared input";
@@ -83,6 +84,7 @@ func elf_order_shared(ref state: ElfOrderState, input: ElfInput, position: Int) 
 }
 
 func elf_order_range(ref state: ElfOrderState, inputs: Vector(ElfInput), first: Int, end: Int) -> Void {
+// loop over GROUP inputs until fixed point; linear inputs run once
     let position = first;
     while (position < end && state.message.length() == 0) {
         let input = inputs[position];
@@ -102,6 +104,7 @@ func elf_order_range(ref state: ElfOrderState, inputs: Vector(ElfInput), first: 
                 state.message = "Missing ELF ordinary input";
                 return;
             }
+
             let object = input.object;
             elf_order_object(ref state, object, position);
             state.done[position] = true;
@@ -112,6 +115,7 @@ func elf_order_range(ref state: ElfOrderState, inputs: Vector(ElfInput), first: 
                     state.message = "Missing ELF archive input";
                     return;
                 }
+
                 let archive = input.archive;
                 id = elf_order_archive(ref state, archive);
                 if (id < 0) { return; }
@@ -161,7 +165,9 @@ func resolve_ordered_elf(inputs: Vector(ElfInput), entry: String = "_start", mac
     let root = -1;
 
     if (entry.length() != 0) {
-        for (let b = 0; b < entry.length(); b++) { query.bytes.append(entry[b]); }
+        for (let b = 0; b < entry.length(); b++) {
+            query.bytes.append(entry[b]);
+        }
 
         query.symbols.append(ElfSymbol(ElfSpan(0, entry.length()), 0UL, 0UL, 0, 1, 0, 0, 0, 0, 0));
         state.objects[0] = query;
@@ -180,10 +186,13 @@ func resolve_ordered_elf(inputs: Vector(ElfInput), entry: String = "_start", mac
     if (root >= 0 && state.index.entries[root].definition.object < 0) { return ElfOrdered(message="Undefined ELF entry symbol"); }
 
     let result = ElfOrdered();
-    for (let object = 1; object < state.objects.length(); object++) { result.objects.append(state.objects[object]); }
+    for (let object = 1; object < state.objects.length(); object++) {
+        result.objects.append(state.objects[object]);
+    }
 
     result.object_inputs = state.object_inputs;
     result.object_members = state.object_members;
+
     // preserve original input order for final DT_NEEDED and import binding
     for (let event = 0; event < inputs.length(); event++) {
         let library = state.library_ids[event];

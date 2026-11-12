@@ -68,7 +68,9 @@ func elf_path_under(path: String, root: String) -> Bool {
 
 func elf_target_path(root: String, path: String) -> String {
     let at = 0;
-    while (at < path.length() && path[at] == '/') { at++; }
+    while (at < path.length() && path[at] == '/') {
+        at++;
+    }
 
     return elf_path_join(root, path.slice(at, path.length()));
 }
@@ -102,7 +104,9 @@ func elf_find_library(name: String, paths: Vector(String)) -> LinkInput {
 
 func elf_script_text(bytes: Vector(Byte)) -> String? {
     let buffer = Builder(bytes.length());
-    for (let i = 0; i < bytes.length(); i++) { buffer.write_byte(bytes[i])?; }
+    for (let i = 0; i < bytes.length(); i++) {
+        buffer.write_byte(bytes[i])?;
+    }
 
     return buffer.build()?;
 }
@@ -130,6 +134,7 @@ func elf_discover_file(ref search: ElfSearch, ref result: ElfInputs, request: St
                 result.message = "ELF input requires a sysroot";
                 return;
             }
+
             let skip = 1;
             if (path.starts_with("$SYSROOT")) { skip = 8; }
             path = elf_target_path(search.sysroot, path.slice(skip, path.length()));
@@ -170,6 +175,7 @@ func elf_discover_file(ref search: ElfSearch, ref result: ElfInputs, request: St
                 result.message = "'" + path + "': " + decoded.message;
                 return;
             }
+
             let library = decoded.library;
             if (library.machine != search.machine) {
                 result.message = "ELF shared input has a different target machine: '" + path + "'";
@@ -182,6 +188,7 @@ func elf_discover_file(ref search: ElfSearch, ref result: ElfInputs, request: St
                 result.message = "'" + path + "': " + decoded.message;
                 return;
             }
+
             let object = decoded.object;
             if (object.machine != search.machine) {
                 result.message = "ELF object input has a different target machine: '" + path + "'";
@@ -276,7 +283,9 @@ func discover_elf_inputs(requests: Vector(String), paths: Vector(String), sysroo
         let arch = "x86_64-linux-gnu";
         if (machine == 183U) { arch = "aarch64-linux-gnu"; }
         let defaults = ["/lib/" + arch, "/usr/lib/" + arch, "/lib64", "/usr/lib64", "/lib", "/usr/lib"];
-        for (let d = 0; d < defaults.length(); d++) { search.paths.append(elf_target_path(search.sysroot, defaults[d])); }
+        for (let d = 0; d < defaults.length(); d++) {
+            search.paths.append(elf_target_path(search.sysroot, defaults[d]));
+        }
     }
 
     let result = ElfInputs();

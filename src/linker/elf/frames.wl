@@ -41,7 +41,6 @@ func elf_frame_cie(bytes: Vector(Byte), at: Int, end: Int) -> ElfCie {
     if (version != 1 && version != 3) { return ElfCie(message="Unsupported ELF CIE version"); }
 
     let result = ElfCie();
-
     if (at < end && bytes[at] == Byte(0)) {
         at++;
     } else if (end - at >= 3 && bytes[at] == Byte('z') && bytes[at + 1] == Byte('R') && bytes[at + 2] == Byte(0)) {
@@ -192,12 +191,18 @@ func elf_collect_frames(objects: Vector(ElfObject), selection: ElfSelection) -> 
 func elf_frame_bytes(objects: Vector(ElfObject), frames: ElfFrames) -> Vector(Byte) {
 // strip per-object zero terminators and emit one trailing terminator at the end
     let bytes: Vector(Byte) = [];
-    for (let zero = 0; zero < frames.size; zero++) { bytes.append(Byte(0)); }
+    for (let zero = 0; zero < frames.size; zero++) {
+        bytes.append(Byte(0));
+    }
+
     for (let p = 0; p < frames.parts.length(); p++) {
         let part = frames.parts[p];
         let object = objects[part.object];
         let source = object.sections[part.section].data.offset;
-        for (let b = 0; b < part.size; b++) { bytes[part.offset + b] = object.bytes[source + b]; }
+
+        for (let b = 0; b < part.size; b++) {
+            bytes[part.offset + b] = object.bytes[source + b];
+        }
 
         let padding = (8 - (part.size & 7)) & 7;
         if (padding != 0) {

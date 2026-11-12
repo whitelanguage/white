@@ -22,7 +22,10 @@ func write_shared_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     // .fini_array executes in reverse order, so placing CRT first makes user
     // destructors run before __wl_dso_fini—matching standard crtbegin/crtend order.
     let inputs: Vector(ElfObject) = [start.object];
-    for (let i = 0; i < objects.length(); i++) { inputs.append(objects[i]); }
+
+    for (let i = 0; i < objects.length(); i++) {
+        inputs.append(objects[i]);
+    }
 
     return elf_dynamic_image(inputs, libraries, "", "", 0UL, true, soname);
 }

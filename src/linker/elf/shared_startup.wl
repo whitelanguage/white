@@ -7,6 +7,7 @@ import read_elf, elf_name_matches from "reader.wl"
 
 func elf_shared_start() -> ElfResult {
 // emit the ELF64 shared-library startup/cleanup object
+
     // the callback tail-calls libc, so it needs neither a stack frame nor an FDE.
     // set completed before entering foreign code, recursive finalization must not
     // enter this callback again. libc owns the registration list and its locking.
@@ -50,8 +51,9 @@ func elf_shared_start() -> ElfResult {
 
     let object = read.object;
 
-    // patch local bindings and SHT_FINI_ARRAY into the serialized ELF bytes
-    // before handing the object to the linker.
+    // machineObject describes backend globals, CRT helpers need local binding.
+    // patch the serialized records too; callers can write this object and read it
+    // back without losing the array type or the optional runtime reference.
     for (let s = 0; s < object.symbols.length(); s++) {
         let symbol = object.symbols[s];
         if (elf_name_matches(object, symbol.name, "__cxa_finalize")) {

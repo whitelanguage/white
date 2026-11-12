@@ -9,6 +9,7 @@ func elf_script_space(byte: Byte) -> Bool {
 func elf_script_tokens(text: String) -> ElfScriptTokens {
 // parse GNU ld linker script tokens (INPUT, GROUP, AS_NEEDED)
     if (text.length() > 1048576) { return ElfScriptTokens(message="ELF input script exceeds 1 MiB"); }
+
     for (let i = 0; i < text.length(); i++) {
         if (text[i] == Byte(0)) { return ElfScriptTokens(message="NUL byte in ELF input script"); }
     }
@@ -24,7 +25,9 @@ func elf_script_tokens(text: String) -> ElfScriptTokens {
 
         if (at + 1 < text.length() && byte == '/' && text[at + 1] == '*') {
             at += 2;
-            while (at + 1 < text.length() && !(text[at] == '*' && text[at + 1] == '/')) { at++; }
+            while (at + 1 < text.length() && !(text[at] == '*' && text[at + 1] == '/')) {
+                at++;
+            }
 
             if (at + 1 >= text.length()) { return ElfScriptTokens(message="Unterminated ELF script comment"); }
 

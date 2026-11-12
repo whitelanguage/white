@@ -15,7 +15,10 @@ func elf_archive_providers(archives: Vector(ElfArchive)) -> ElfProviders {
     let providers = ElfProviders();
     for (let lib = archives.length() - 1; lib >= 0; lib--) {
         let members: Vector(Int) = [];
-        for (let m = 0; m < archives[lib].members.length(); m++) { members.append(-1); }
+        for (let m = 0; m < archives[lib].members.length(); m++) {
+            members.append(-1);
+        }
+
         for (let s = 0; s < archives[lib].symbols.length(); s++) {
             let member = archives[lib].symbols[s].member;
             let id = providers.entries.length();
@@ -98,7 +101,10 @@ func extract_elf_archives(inputs: Vector(ElfObject), archives: Vector(ElfArchive
     // seed the worklist with the entry symbol before scanning relocations.
     let root = objects.length();
     let query = ElfObject();
-    for (let b = 0; b < entry.length(); b++) { query.bytes.append(entry[b]); }
+
+    for (let b = 0; b < entry.length(); b++) {
+        query.bytes.append(entry[b]);
+    }
 
     query.symbols.append(ElfSymbol(ElfSpan(0, entry.length()), 0UL, 0UL, 0, 1, 0, 0, 0, 0, 0));
     objects.append(query);
@@ -109,7 +115,9 @@ func extract_elf_archives(inputs: Vector(ElfObject), archives: Vector(ElfArchive
 
     for (let lib = 0; lib < archives.length(); lib++) {
         let members: Vector(Int) = [];
-        for (let m = 0; m < archives[lib].members.length(); m++) { members.append(-1); }
+        for (let m = 0; m < archives[lib].members.length(); m++) {
+            members.append(-1);
+        }
 
         loaded.append(members);
     }
@@ -137,7 +145,9 @@ func extract_elf_archives(inputs: Vector(ElfObject), archives: Vector(ElfArchive
 
             if (id < 0) {
                 let bytes: Vector(Byte) = [];
-                for (let copy = 0; copy < span.size; copy++) { bytes.append(archive.bytes[span.offset + copy]); }
+                for (let copy = 0; copy < span.size; copy++) {
+                    bytes.append(archive.bytes[span.offset + copy]);
+                }
 
                 let decoded = read_elf(bytes);
                 if (decoded.object is null) {
