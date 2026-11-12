@@ -5,8 +5,10 @@
 ![Status](https://img.shields.io/badge/status-bootstrapped-success.svg)
 
 White is a statically typed language and a self-hosting compiler project.
-Source files use the `.wl` extension. `wlc` lowers them to LLVM IR and uses
-Clang for machine-code generation and linking.
+Source files use the `.wl` extension. The default backend lowers them to LLVM IR
+and uses Clang for machine-code generation and linking. The machine backend
+emits object code directly, with White's own linker available on Windows x64
+and Linux x64.
 
 The design target is fairly simple to state: native performance, a language
 which stays pleasant to read, and safety checks which fail clearly instead of
@@ -14,12 +16,12 @@ turning mistakes into silent memory corruption. Those are design goals, not a
 claim that a young compiler has already caught up with C++, Go, or Rust.
 
 The compiler is written in White and bootstraps from the previous release. For
-compiler changes I normally build two generations and compare normalized LLVM
-IR. A compiler which can build itself once is useful; one which reaches a fixed
-point is much easier to trust.
+compiler changes I normally build two generations and compare their lowered
+output or native images. A compiler which can build itself once is useful,
+one which reaches a fixed point is much easier to trust.
 
-It is not a production-ready replacement for an established systems language.
-The limitations near the end of this file are part of the project, not fine print.
+White is an active personal compiler project. It is not production-ready,
+and the [known limitations](#known-limitations) are worth reading before using it.
 
 ## A small program
 
@@ -62,9 +64,9 @@ func main() -> Int {
 }
 ```
 
-There is no special demonstration machinery in that example. Interfaces use
-dynamic dispatch, methods can be stored as values, class instances are managed
-by ARC, and `deinit` runs when the last owning reference is released.
+Interfaces use dynamic dispatch. A bound method keeps its receiver and can be
+stored in a variable, as `get_name` does here. Class instances are managed by
+ARC, and `deinit` runs when the last owning reference is released.
 
 White 0.3.4 was the source transition release. White 0.3.5 uses `:` for
 parameter, field and variable types, and uses `func` for functions and class
@@ -81,28 +83,28 @@ leave a field unset.
 
 The language currently has:
 
-- signed and unsigned integers from 8 through 128 bits;
-- UTF-8 strings, Unicode scalar `Char`, arrays, vectors and slices;
-- structs, classes, inheritance, interfaces, enums and destructors;
-- first-class functions, bound methods and closures;
-- atomic reference counting for managed values;
-- checked indexing, null checks and runtime arithmetic checks;
-- fallible functions and user-defined error domains;
-- modules, packages, private symbols and controlled wildcard imports;
-- C and system ABI declarations, shared-library exports and linker search paths;
-- a standard library covering strings, files, processes, environment access,
-  standard I/O, dictionaries and JSON.
+- Types: signed and unsigned integers from 8 through 128 bits, floating-point
+  types, UTF-8 strings, Unicode scalar `Char`, enums and union types.
+- Data structures: value structs, ARC-managed classes, inheritance, interfaces,
+  fixed-size arrays, vectors, slices and dictionaries.
+- Functions: first-class functions, bound methods, closures and native variadic
+  parameters.
+- Generics: monomorphized functions, methods, structs, classes and interfaces,
+  with constraints checked before an instance is emitted.
+- Safety and errors: definite initialization, checked indexing, null and
+  arithmetic checks, fallible functions and user-defined error domains.
+- Modules and native code: packages, private symbols, controlled wildcard
+  imports, C and system ABIs, shared-library exports and linker search paths.
+- Standard library: strings, files, processes, environment access, standard I/O,
+  dictionaries, JSON and generic protocols.
 
-This list says what the compiler accepts, not that every subsystem is finished.
-Generic functions, methods, structs, classes and interfaces are monomorphized,
-and interface constraints are checked before an instance is emitted. `Dict(K,
-V)` is fully typed and requires `K: Hash`; `Hash` inherits the `Equal` contract.
+`Dict(K, V)` is fully typed and requires `K: Hash`; `Hash` inherits the `Equal` contract.
 The `protocol` package also defines comparison, display, cloning and iteration
 contracts used by generic code. The standard library is still small.
 
 Both dictionary forms use `get(key)?` or `dict[key]?` for reads. A missing key
-throws `dict.Error.KeyNotFound`. A stored `null` is a successful read. Handle
-the error in `catch` when a caller needs a default.
+throws `dict.Error.KeyNotFound`. A stored `null`, where the value type permits
+it, is a successful read. Handle the error in `catch` when a caller needs a default.
 
 ## Errors
 
@@ -313,6 +315,8 @@ The options used most often are:
 -S              emit assembly
 --emit-llvm     emit LLVM IR
 --shared        build a DLL, shared object, or dynamic library
+--backend <name> select llvm, wir, or machine
+--linker <name> select clang or white
 --target <name> build for a target triple
 --target-help   list supported target triples
 --sysroot <dir> use a target system root when compiling and linking
@@ -321,6 +325,20 @@ The options used most often are:
 ```
 
 Run `wlc --help` for the complete driver help.
+
+For native Linux x64 builds, use:
+
+```sh
+wlc hello.wl --backend=machine --linker=white
+wlc library.wl --backend=machine --linker=white --shared
+```
+
+This path does not run Clang or LLD. It still uses the target's libc and libm,
+and executable startup requires glibc 2.34 or newer. Native builds search the
+system's usual x64 library directories. Cross builds need target libraries
+through `-L` or `--sysroot`, they do not search the host's libraries.
+Unsupported linker flags and input formats are errors, there is no fallback
+to another linker. AArch64 machine output still needs an external linker.
 
 The driver currently accepts these target triples:
 
@@ -363,13 +381,16 @@ the new source. Syntax and ABI changes which need their own implementation must
 therefore be staged. This is why some compiler changes land as explicit
 bootstrap steps instead of one large commit.
 
-For a fixed-point check, use `wlc_new` to compile the same source again and
-compare normalized LLVM IR from the two new generations. Machine binaries are
-not a useful byte-for-byte comparison because object metadata may differ.
+For a fixed-point check, use `wlc_new` to compile the same source again, then
+repeat with the resulting compiler. Keep the source, target, backend and flags
+the same. Compare normalized LLVM IR for the LLVM path, or deterministic
+objects and native images for the machine path. External tools may add
+timestamps or other metadata, so a binary difference needs inspection before
+it is treated as a compiler difference.
 
-Release compilers are built with `-Oz`. The compiler spends most of its time in
-the frontend and emits a large LLVM module, so `-Oz` has produced a smaller
-binary without a meaningful loss in compiler throughput.
+Release compilers are built with `-Oz`. Optimization levels apply to the
+selected backend, the native optimizer does not yet provide all the size and
+speed optimizations available through LLVM.
 
 ## Platform runtime
 
@@ -405,11 +426,11 @@ the compiler frontend rather than maintaining a second grammar. The current VS
 Code extension uses it for diagnostics, symbols, definitions and semantic
 highlighting. Both are still under active development.
 
-An official website and binary download portal also exist. Work there has been
-slower while the compiler and standard library settle down, but the site has not been abandoned.
+The website has language documentation and binary downloads. Compiler changes
+may reach this repository before the website documentation is updated.
 
-A package manager named `wlp` is planned(Maybe?). Today, dependencies are resolved from
-the standard library, source-relative paths and `WL_PATH`.
+There is no package manager yet. Imports resolve from the standard library,
+source-relative paths and `WL_PATH`.
 
 ## Known limitations
 
@@ -429,10 +450,9 @@ The important ones are:
 - The internal White ABI may change between compiler releases.
 - Native ARM hardware coverage is still smaller than the x86 test matrix.
 
-White is a good place to experiment with language design, work
-on a self-hosted compiler, and write small native tools. Production deployment
-still needs more time, more users and a wider platform test matrix.
-But I don't have any users yet.
+Small native tools and compiler experiments are the most useful workloads for
+White at this stage. Bug reports are especially helpful when they include a
+small reproducer, the compiler version, target and build command.
 
 ## License
 
