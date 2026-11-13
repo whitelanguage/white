@@ -42,11 +42,13 @@ func main(argc: Int, ptr argv: String) -> Int {
         }
     }
 
-    let result = write_elf(objects, archives=archives);
+    let machine = 62U;
+    if (objects.length() != 0) { machine = objects[0].machine; }
+    let result = write_elf(objects, archives=archives, machine=machine);
     if (result.image is null) { print("LinkError:", result.message); return 1; }
 
     let image: ElfImage = result.image;
-    let again = write_elf(objects, archives=archives);
+    let again = write_elf(objects, archives=archives, machine=machine);
     if (again.image is null) { return 1; }
 
     let second: ElfImage = again.image;
@@ -56,7 +58,7 @@ func main(argc: Int, ptr argv: String) -> Int {
         if (second.bytes[byte] != image.bytes[byte]) { return 1; }
     }
 
-    if (elf_read_u16(image.bytes, 16) != 2U || elf_read_u16(image.bytes, 18) != 62U ||
+    if (elf_read_u16(image.bytes, 16) != 2U || elf_read_u16(image.bytes, 18) != machine ||
         elf_read_u64(image.bytes, 24) != image.entry || image.entry < 4198400UL ||
         elf_read_u64(image.bytes, 40) != 0UL) { return 1; }
     if (argc > 1) {

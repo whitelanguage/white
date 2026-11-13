@@ -2,11 +2,13 @@
 import * from "model.wl"
 import * from "image_model.wl"
 import * from "symbols.wl"
-import elf_image_layout from "layout.wl"
+import elf_image_layout, elf_load_alignment from "layout.wl"
 import elf_select_groups from "groups.wl"
 import ElfArchive from "archive_model.wl"
 import extract_elf_archives from "extract.wl"
 import elf_collect_got, elf_got_reloc, elf_got_key from "got.wl"
+import elf_read_u32 from "reader.wl"
+import elf_a64_reloc_width, elf_a64_reloc_bits from "aarch64_relocs.wl"
 
 
 func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
@@ -50,7 +52,7 @@ func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names
     return ElfAddress(layout.placements[target.object][symbol.section].address + symbol.value);
 }
 
-func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: ElfLayout, ref names: ElfNameIndex, got: ElfGot, bytes: Vector(Byte)) -> String {
+func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: ElfLayout, ref names: ElfNameIndex, got: ElfGot, bytes: Vector(Byte), machine: UInt32 = 62U) -> String {
 // apply an ELF64 relocation using 64-bit wrapping arithmetic before width checks
     for (let o = 0; o < objects.length(); o++) {
         for (let s = 0; s < objects[o].sections.length(); s++) {
@@ -64,9 +66,13 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
                 if (!selection.kept[o][objects[o].symbols[relocation.symbol].table]) {
                     return "ELF relocation references a discarded symbol table";
                 }
-                if (relocation.kind == 0U) { continue; }
+                if (relocation.kind == 0U || (machine == 183U && relocation.kind == 256U)) { continue; }
                 let width = 4;
-                if (relocation.kind == 1U) { width = 8; }
+
+                if (machine == 183U) {
+                    width = elf_a64_reloc_width(relocation.kind);
+                    if (width == 0) { return "Unsupported AArch64 ELF relocation"; }
+                } else if (relocation.kind == 1U) { width = 8; }
                 else if (relocation.kind != 2U && relocation.kind != 4U && relocation.kind != 10U && relocation.kind != 11U &&
                     !elf_got_reloc(relocation.kind)) {
                     return "Unsupported x86-64 ELF relocation";
@@ -78,7 +84,7 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
 
                 let source = ElfSymbolRef(o, relocation.symbol);
                 let address = ElfAddress();
-                if (elf_got_reloc(relocation.kind)) {
+                if (elf_got_reloc(relocation.kind, machine)) {
                     let slot = got.index.lookup(elf_got_key(objects, ref names, source));
                     if (slot is null || layout.got.file < 0) { return "ELF GOT relocation has no allocated slot"; }
                     address.value = layout.got.address + UInt64(slot) * 8UL;
@@ -87,6 +93,18 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
                 }
 
                 if (address.message.length() != 0) { return address.message; }
+                if (machine == 183U) {
+                    let at = place.file + Int(relocation.offset);
+                    let word = 0U;
+                    if (width == 4) { word = elf_read_u32(bytes, at); }
+                    let patched = elf_a64_reloc_bits(relocation.kind, word, address.value,
+                        place.address + relocation.offset, relocation.addend);
+                    if (patched.message.length() != 0) { return patched.message; }
+
+                    elf_put(bytes, at, width, patched.bits);
+
+                    continue;
+                }
 
                 let value = Int128(address.value) + Int128(relocation.addend);
                 if (relocation.kind == 2U || relocation.kind == 4U || elf_got_reloc(relocation.kind)) {
@@ -127,17 +145,19 @@ func elf_program_header(bytes: Vector(Byte), at: Int, kind: UInt32, flags: UInt3
     elf_put(bytes, at + 48, 8, alignment);
 }
 
-func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt64 = 4194304UL, archives: Optional(Vector(ElfArchive)) = null) -> ElfImageResult {
+func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt64 = 4194304UL, archives: Optional(Vector(ElfArchive)) = null, machine: UInt32 = 62U) -> ElfImageResult {
 // write a static non-dynamic ELF64 executable
     let libraries: Vector(ElfArchive) = [];
     if (archives is !null) { libraries = archives; }
-    if ((objects.length() == 0 && libraries.length() == 0) || entry.length() == 0 || (base & 4095UL) != 0UL || base < 4096UL ||
+
+    let page = elf_load_alignment(machine);
+    if ((objects.length() == 0 && libraries.length() == 0) || entry.length() == 0 || (base & (page - 1UL)) != 0UL || base < page ||
         base > 140737488355328UL - 2147483647UL) {
         return ElfImageResult(message="Invalid ELF entry or image base");
     }
 
     if (libraries.length() != 0) {
-        let extracted = extract_elf_archives(objects, libraries, entry);
+        let extracted = extract_elf_archives(objects, libraries, entry, machine);
         if (extracted.message.length() != 0) { return ElfImageResult(message=extracted.message); }
 
         // copy only the local vector handle; never mutate the caller's slice.
@@ -151,10 +171,10 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     let message = elf_define_symbols(objects, selection, ref names);
     if (message.length() != 0) { return ElfImageResult(message=message); }
 
-    let got = elf_collect_got(objects, selection, ref names);
+    let got = elf_collect_got(objects, selection, ref names, machine);
     if (got.message.length() != 0) { return ElfImageResult(message=got.message); }
 
-    let layout = elf_image_layout(objects, selection, names, base, got.slots.length());
+    let layout = elf_image_layout(objects, selection, names, base, got.slots.length(), machine=machine);
     if (layout.message.length() != 0) { return ElfImageResult(message=layout.message); }
 
     let entry_ref = elf_entry_symbol(objects, names, entry);
@@ -170,6 +190,9 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
 
     let start = elf_symbol_address(objects, layout, ref names, entry_ref);
     if (start.message.length() != 0) { return ElfImageResult(message=start.message); }
+    if (machine == 183U && (start.value & 3UL) != 0UL) {
+        return ElfImageResult(message="Unaligned AArch64 ELF entry");
+    }
 
     let bytes: Vector(Byte) = [];
     for (let pad = 0; pad < layout.file_size; pad++) {
@@ -194,7 +217,7 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
         elf_put(bytes, layout.got.file + g * 8, 8, address.value);
     }
 
-    message = elf_relocate(objects, selection, layout, ref names, got, bytes);
+    message = elf_relocate(objects, selection, layout, ref names, got, bytes, machine);
     if (message.length() != 0) { return ElfImageResult(message=message); }
 
     bytes[0] = Byte(127);
@@ -205,7 +228,7 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     bytes[5] = Byte(1);
     bytes[6] = Byte(1);
     elf_put(bytes, 16, 2, 2UL);
-    elf_put(bytes, 18, 2, 62UL);
+    elf_put(bytes, 18, 2, UInt64(machine));
     elf_put(bytes, 20, 4, 1UL);
     elf_put(bytes, 24, 8, start.value);
     elf_put(bytes, 32, 8, 64UL);
@@ -216,7 +239,7 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     for (let p = 0; p < layout.segments.length(); p++) {
         let segment = layout.segments[p];
         elf_program_header(bytes, 64 + p * 56, 1U, segment.flags, UInt64(segment.offset), segment.address,
-            UInt64(segment.filesz), segment.memsz, 4096UL);
+            UInt64(segment.filesz), segment.memsz, page);
     }
 
     elf_program_header(bytes, 64 + layout.segments.length() * 56, 0x6474E551U, 6U, 0UL, 0UL, 0UL, 0UL, 16UL);

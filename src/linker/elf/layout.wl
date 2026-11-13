@@ -18,16 +18,29 @@ func elf_load_group(section: ElfSection) -> Int {
     return 1;
 }
 
-func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64, got_count: Int = 0, allow_arrays: Bool = false, allow_frames: Bool = false) -> ElfLayout {
+func elf_load_alignment(machine: UInt32) -> UInt64 {
+    // AArch64 Linux uses up to 64 KiB pages, so keep segment alignment >= 64 KiB.
+    if (machine == 183U) { return 65536UL; }
+
+    return 4096UL;
+}
+
+func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64, got_count: Int = 0, allow_arrays: Bool = false, allow_frames: Bool = false, machine: UInt32 = 62U) -> ElfLayout {
 // partition kept sections into R/RX/RW PT_LOAD segments with page separation
     if (got_count < 0 || UInt64(got_count) > 2147483647UL / 8UL) {
         return ElfLayout(message="ELF GOT exceeds the current image size limit");
     }
 
     let layout = ElfLayout();
+    if (machine != 62U && machine != 183U) {
+        return ElfLayout(message="Unsupported ELF image target machine");
+    }
+
+    let page = elf_load_alignment(machine);
+
     for (let o = 0; o < objects.length(); o++) {
-        if (objects[o].machine != 62U || (objects[o].osabi != 0 && objects[o].osabi != 3) || objects[o].abi_version != 0) {
-            return ElfLayout(message="This ELF image writer requires Linux x86-64 objects");
+        if (objects[o].machine != machine || (objects[o].osabi != 0 && objects[o].osabi != 3) || objects[o].abi_version != 0) {
+            return ElfLayout(message="ELF image inputs do not match the Linux target machine or ABI");
         }
 
         let placements: Vector(ElfPlacement) = [];
@@ -60,7 +73,7 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
     let cursor = 0UL;
     let file_end = 0UL;
     for (let group = 0; group < 3; group++) {
-        let start = elf_image_align(cursor, 4096UL);
+        let start = elf_image_align(cursor, page);
         let position = start;
         if (group == 0) { position = 4096UL; }
 
