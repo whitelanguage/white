@@ -24,6 +24,7 @@ import parse_const_uint128, parse_decimal_float_literal, eval_const_long, check_
 import class_has_interface, is_unsuffix_int_literal, bind_call_args, bind_native_args, bind_callable_args, callable_types_compatible, is_ref_binding_init, expr_root_name from "../../validation.wl"
 import return_value_type, check_null_return, check_unary_operand, check_postfix_operand from "../../validation.wl"
 import c_vararg_type from "../../validation.wl"
+import check_equality_operands, check_equality_fallback, check_identity_operand from "../../validation.wl"
 import check_struct_init, struct_arg_supplied from "../../initialization.wl"
 import is_typed_dict, is_dict_key_type, validate_explicit_literal_cast from "../../validation.wl"
 import target_intrinsic_symbol, target_value, fold_target_cond from "../../target_eval.wl"
@@ -7130,9 +7131,14 @@ func wir_apply_flow_guard(ref state: WirFunctionLowering, ref source: Compiler, 
     for (let i = 0; i < guards.length(); i++) {
         let guard = guards[i];
         if (has_node(guard.check_call)) {
-            if (wir_type_test_kind(ref state, ref source, guard.check_call) == 0) { continue; }
+            if (wir_type_test_kind(ref state, ref source, guard.check_call) == 0) {
+                continue;
+            }
+
             guard.member = type_test_target(ref source, get_call_node(ref source.arena, guard.check_call));
-            if (guard.member == TYPE_POISON) { continue; }
+            if (guard.member == TYPE_POISON) {
+                continue;
+            }
         }
 
         let old_skip = source.flow_skip;
@@ -7222,6 +7228,12 @@ func wir_lower_binary_expr(ref state: WirFunctionLowering, ref types: WirTypeMap
 
     let left_repr: Int = get_repr_type(ref source, left.source_type);
     let right_repr: Int = get_repr_type(ref source, right.source_type);
+
+    if ((binary.op_tok.type == TOK_EE || binary.op_tok.type == TOK_NE) &&
+        !check_equality_operands(ref source, left_repr, right_repr, binary.pos)) {
+        return wir_no_expr();
+    }
+
     if (is_union_type(ref source, left_repr) || is_union_type(ref source, right_repr)) {
         throw_type_error(binary.pos, "Invalid types for binary operator.");
         return wir_no_expr();
@@ -7303,6 +7315,11 @@ func wir_lower_binary_expr(ref state: WirFunctionLowering, ref types: WirTypeMap
     if (protocol_comparison.handled) {
         wir_cleanup_temporaries(ref state, ref types, ref source, ref program, owned_start);
         return protocol_comparison.value;
+    }
+
+    if ((binary.op_tok.type == TOK_EE || binary.op_tok.type == TOK_NE) &&
+        !check_equality_fallback(ref source, left_repr, right_repr, binary.pos)) {
+        return wir_no_expr();
     }
 
     if (binary.op_tok.type == TOK_POW) {
@@ -7583,6 +7600,10 @@ func wir_lower_raw_expr(ref state: WirFunctionLowering, ref types: WirTypeMap, r
         let right: WirExpr = wir_lower_expr(ref state, ref types, ref source, ref program, identity.right);
         source.flow_skip = old_skip;
         if (left.value == NO_WIR_VALUE || right.value == NO_WIR_VALUE) {
+            return wir_no_expr();
+        }
+        if (!check_identity_operand(ref source, left.source_type, identity.pos) ||
+            !check_identity_operand(ref source, right.source_type, identity.pos)) {
             return wir_no_expr();
         }
 
@@ -8346,7 +8367,9 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
         }
 
         let existing_index: Int = state.bindings.length() - 1;
-        while (existing_index >= 0 && (state.bindings[existing_index].name != node.name_tok.value || !state.bindings[existing_index].pending_init)) { existing_index--; }
+        while (existing_index >= 0 && (state.bindings[existing_index].name != node.name_tok.value || !state.bindings[existing_index].pending_init)) {
+            existing_index--;
+        }
 
         if (existing_index >= 0) {
             let existing: WirBinding = state.bindings[existing_index];
@@ -8413,7 +8436,9 @@ func wir_lower_var(ref state: WirFunctionLowering, ref types: WirTypeMap, ref so
     }
 
     let existing_index: Int = state.bindings.length() - 1;
-    while (existing_index >= 0 && (state.bindings[existing_index].name != node.name_tok.value || !state.bindings[existing_index].pending_init)) { existing_index--; }
+    while (existing_index >= 0 && (state.bindings[existing_index].name != node.name_tok.value || !state.bindings[existing_index].pending_init)) {
+        existing_index--;
+    }
 
     if (existing_index >= 0) {
         let existing: WirBinding = state.bindings[existing_index];
