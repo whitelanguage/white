@@ -56,6 +56,15 @@ func main() -> Int {
         return 1;
     }
 
+    // PREL32 is data, its place need not have instruction alignment.
+    if (!encodes(261U, 0U, 2147483648UL, 1UL, 0L, 2147483647UL) ||
+        !encodes(261U, 0U, 0UL, 2147483648UL, 0L, 2147483648UL) ||
+        !encodes(261U, 0U, 1UL, 3UL, 0L, 4294967294UL) ||
+        !rejects(261U, 0U, 2147483648UL, 0UL, 0L, "AArch64 PREL32 relocation overflow") ||
+        !rejects(261U, 0U, 0UL, 2147483649UL, 0L, "AArch64 PREL32 relocation overflow")) {
+        return 1;
+    }
+
     if (!rejects(275U, 0x90000000U, 4294967296UL, 0UL, 0L, "AArch64 ADRP relocation overflow") ||
         !rejects(275U, 0x90000000U, 0UL, 4294971392UL, 0L, "AArch64 ADRP relocation overflow") ||
         !rejects(283U, 0x94000000U, 134217728UL, 0UL, 0L, "AArch64 branch relocation overflow") ||

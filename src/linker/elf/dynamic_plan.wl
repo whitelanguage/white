@@ -3,7 +3,7 @@ import * from "model.wl"
 import * from "image_model.wl"
 import * from "import_model.wl"
 import * from "shared_model.wl"
-import ElfDynamicPlan, ElfDynamicFixup from "dynamic_model.wl"
+import ElfDynamicPlan, ElfDynamicFixup, elf_plt_entry_size from "dynamic_model.wl"
 import elf_select_groups from "groups.wl"
 import elf_define_symbols, elf_common_key from "symbols.wl"
 import elf_bind_imports from "imports.wl"
@@ -13,11 +13,20 @@ import elf_lifecycle from "lifecycle.wl"
 import elf_collect_frames from "frames.wl"
 import elf_dynamic_exports from "dynamic_exports.wl"
 import elf_name_matches from "reader.wl"
+import elf_a64_reloc_width from "aarch64_relocs.wl"
 
 
-func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), movable: Bool = false) -> ElfDynamicPlan {
+func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), movable: Bool = false, machine: UInt32 = 62U) -> ElfDynamicPlan {
 // collect dynamic imports, GOT/PLT slots, init/fini arrays, and .eh_frame before layout
-    let plan = ElfDynamicPlan(movable=movable);
+    if (machine != 62U && machine != 183U) {
+        return ElfDynamicPlan(message="Unsupported ELF dynamic target machine");
+    }
+    if (machine == 183U && movable) {
+        return ElfDynamicPlan(message="AArch64 shared ELF output is not supported yet");
+    }
+
+    let plan = ElfDynamicPlan(movable=movable, machine=machine);
+
     plan.selection = elf_select_groups(objects);
     if (plan.selection.message.length() != 0) { return ElfDynamicPlan(message=plan.selection.message); }
 
@@ -34,10 +43,10 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     }
 
     // verify section permissions and bounds before scheduling runtime relocations.
-    let layout = elf_image_layout(objects, plan.selection, plan.names, 4194304UL, allow_arrays=true, allow_frames=true);
+    let layout = elf_image_layout(objects, plan.selection, plan.names, 4194304UL, allow_arrays=true, allow_frames=true, machine=machine);
     if (layout.message.length() != 0) { return ElfDynamicPlan(message=layout.message); }
 
-    plan.imports = elf_bind_imports(objects, libraries, plan.selection, plan.names, 62U);
+    plan.imports = elf_bind_imports(objects, libraries, plan.selection, plan.names, machine);
     if (plan.imports.message.length() != 0) { return ElfDynamicPlan(message=plan.imports.message); }
 
     let exported: Dict(UInt64, Int) = Dict();
@@ -76,14 +85,19 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
 
             for (let r = 0; r < section.relocs.length(); r++) {
                 let reloc = section.relocs[r];
-                if (reloc.kind == 0U || (reloc.source >= 0 && !plan.selection.kept[o][reloc.source])) { continue; }
+                if (reloc.kind == 0U || (machine == 183U && reloc.kind == 256U) ||
+                    (reloc.source >= 0 && !plan.selection.kept[o][reloc.source])) { continue; }
+
                 let symbol = objects[o].symbols[reloc.symbol];
                 if (!plan.selection.kept[o][symbol.table]) {
                     return ElfDynamicPlan(message="ELF relocation references a discarded symbol table");
                 }
 
                 let width = 4;
-                if (reloc.kind == 1U) { width = 8; }
+                if (machine == 183U) {
+                    width = elf_a64_reloc_width(reloc.kind);
+                    if (width == 0) { return ElfDynamicPlan(message="Unsupported AArch64 ELF relocation"); }
+                } else if (reloc.kind == 1U) { width = 8; }
                 else if (reloc.kind != 2U && reloc.kind != 4U && reloc.kind != 10U && reloc.kind != 11U && !elf_got_reloc(reloc.kind)) {
                     return ElfDynamicPlan(message="Unsupported x86-64 ELF relocation");
                 }
@@ -104,7 +118,18 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                 let fixup = ElfDynamicFixup(o, s, r, target);
                 if (target.import_id >= 0) { fixup.symbol = target.import_id + 1; }
 
-                let needs_got = elf_got_reloc(reloc.kind);
+                let needs_got = elf_got_reloc(reloc.kind, machine);
+                let call = reloc.kind == 4U;
+                let absolute = reloc.kind == 1U;
+
+                if (machine == 183U) {
+                    call = reloc.kind == 282U || reloc.kind == 283U;
+                    absolute = reloc.kind == 257U;
+                    if (needs_got && reloc.addend != 0L) {
+                        return ElfDynamicPlan(message="AArch64 GOT relocation requires a zero addend");
+                    }
+                }
+
                 if (movable && target.definition.object >= 0) {
                     let definition = objects[target.definition.object].symbols[target.definition.symbol];
                     if (definition.binding != 0 && !frame) {
@@ -139,8 +164,11 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                         kind = objects[target.definition.object].symbols[target.definition.symbol].kind;
                     }
 
-                    if (reloc.kind == 4U) {
+                    if call {
                         if (kind != 0 && kind != 2) { return ElfDynamicPlan(message="ELF PLT relocation requires a function import"); }
+                        if (machine == 183U && reloc.addend != 0L) {
+                            return ElfDynamicPlan(message="AArch64 imported branch requires a zero addend");
+                        }
                         let cached = dynamic_plt[fixup.symbol - 1];
                         if (cached >= 0) { fixup.plt = cached; }
                         else {
@@ -149,7 +177,7 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                             plan.plt.append(fixup.symbol - 1);
                         }
                         needs_got = true;
-                    } else if (reloc.kind == 1U) {
+                    } else if absolute {
                         if ((section.flags & 1UL) == 0UL) {
                             return ElfDynamicPlan(message="ELF dynamic relocation requires writable storage, text relocations are not supported");
                         }
@@ -197,7 +225,7 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
             objects[target.definition.object].symbols[target.definition.symbol].section != -1)) { runtime_got++; }
     }
 
-    if (UInt64(plan.got.length()) * 8UL > 2147483647UL || UInt64(plan.plt.length()) * 8UL > 2147483647UL ||
+    if (UInt64(plan.got.length()) * 8UL > 2147483647UL || UInt64(plan.plt.length()) * UInt64(elf_plt_entry_size(machine)) > 2147483647UL ||
         (UInt64(runtime_got) + UInt64(plan.runtime.length())) * 24UL > 2147483647UL) {
         return ElfDynamicPlan(message="ELF dynamic relocation tables exceed the current image size limit");
     }

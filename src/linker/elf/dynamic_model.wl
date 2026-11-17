@@ -34,6 +34,13 @@ struct ElfDynamicPlan(
     arrays: ElfLifecycle = ElfLifecycle(),
     frames: ElfFrames = ElfFrames(),
     movable: Bool = false,
-    message: String = ""
+    message: String = "",
+    machine: UInt32 = 62U
 )
 struct ElfDynamicRelocs(bytes: Vector(Byte) = [], message: String = "")
+
+func elf_plt_entry_size(machine: UInt32) -> Int {
+    if (machine == 183U) { return 16; }
+
+    return 8;
+}

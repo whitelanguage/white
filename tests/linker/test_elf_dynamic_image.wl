@@ -52,11 +52,13 @@ func main(argc: Int, ptr argv: String) -> Int {
         }
     }
 
-    let result = write_dynamic_elf(objects, libraries, interpreter);
+    let machine = 62U;
+    if (objects.length() != 0) { machine = objects[0].machine; }
+    let result = write_dynamic_elf(objects, libraries, interpreter, machine=machine);
     if (result.image is null) { print("LinkError:", result.message); return 1; }
 
     let image: ElfImage = result.image;
-    let again = write_dynamic_elf(objects, libraries, interpreter);
+    let again = write_dynamic_elf(objects, libraries, interpreter, machine=machine);
     if (again.image is null) { return 1; }
 
     let second: ElfImage = again.image;
@@ -67,7 +69,7 @@ func main(argc: Int, ptr argv: String) -> Int {
     let section_table = elf_read_u64(image.bytes, 40);
     let section_count = elf_read_u16(image.bytes, 60);
 
-    if (elf_read_u16(image.bytes, 16) != 2U || section_table == 0UL || (section_table & 7UL) != 0UL ||
+    if (elf_read_u16(image.bytes, 16) != 2U || elf_read_u16(image.bytes, 18) != machine || section_table == 0UL || (section_table & 7UL) != 0UL ||
         elf_read_u16(image.bytes, 58) != 64U || section_count == 0U ||
         elf_read_u16(image.bytes, 62) >= section_count ||
         section_table + UInt64(section_count) * 64UL != UInt64(image.bytes.length()) ||

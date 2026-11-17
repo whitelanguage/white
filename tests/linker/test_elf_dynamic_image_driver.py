@@ -18,23 +18,29 @@ def elf_hash(name):
     return value
 
 
-def inspect_image(data):
+def inspect_image(data, machine=62):
     assert data[:7] == b'\x7fELF\x02\x01\x01'
-    assert struct.unpack_from('<HH', data, 16) == (2, 62)
+    assert struct.unpack_from('<HH', data, 16) == (2, machine)
     phoff = struct.unpack_from('<Q', data, 32)[0]
     phnum = struct.unpack_from('<H', data, 56)[0]
     headers = [struct.unpack_from('<IIQQQQQQ', data, phoff + p * 56) for p in range(phnum)]
     loads = [p for p in headers if p[0] == 1]
     assert headers[0][0] == 6 and headers[0][5] == phnum * 56
     assert headers[1][0] == 3, 'interpreter must precede LOAD headers'
-    assert data[headers[1][2]:headers[1][2] + headers[1][5]] == b'/lib64/ld-linux-x86-64.so.2\0'
+    interpreter = b'/lib64/ld-linux-x86-64.so.2\0'
+    page, abs64, glob_dat = 4096, 1, 6
+    if machine == 183:
+        interpreter = b'/lib/ld-linux-aarch64.so.1\0'
+        page, abs64, glob_dat = 65536, 257, 1025
+    assert data[headers[1][2]:headers[1][2] + headers[1][5]] == interpreter
     assert not any(p[1] & 3 == 3 for p in loads), 'writable executable segment'
     for p in loads:
         assert p[5] <= p[6] and p[2] + p[5] <= len(data)
         assert p[2] % p[7] == p[3] % p[7]
+        assert p[7] == page
     assert next(p for p in headers if p[0] == 0x6474e551)[1] == 6
     relro = next(p for p in headers if p[0] == 0x6474e552)
-    assert relro[3] % 4096 == 0 and relro[6] % 4096 == 0
+    assert relro[3] % page == 0 and relro[6] % page == 0
 
     def offset(address, size=1):
         spans = [p for p in loads if p[3] <= address and address + size <= p[3] + p[5]]
@@ -105,9 +111,9 @@ def inspect_image(data):
     assert tags[8] % 24 == 0
     for r in range(0, tags[8], 24):
         address, info, addend = struct.unpack_from('<QQq', data, at + r)
-        assert info & 0xffffffff in (1, 6) and 0 < info >> 32 < count
+        assert info & 0xffffffff in (abs64, glob_dat) and 0 < info >> 32 < count
         assert any(p[1] & 2 and p[3] <= address and address + 8 <= p[3] + p[6] for p in loads)
-        if info & 0xffffffff == 6:
+        if info & 0xffffffff == glob_dat:
             assert addend == 0 and relro[3] <= address and address + 8 <= relro[3] + relro[6]
         relas.append((address, info >> 32, info & 0xffffffff, addend))
     return needed, result, relas

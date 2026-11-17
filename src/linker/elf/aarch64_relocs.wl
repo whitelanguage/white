@@ -4,7 +4,7 @@ struct ElfA64Reloc(bits: UInt64 = 0UL, message: String = "")
 
 func elf_a64_reloc_width(kind: UInt32) -> Int {
     if (kind == 257U) { return 8; }
-    if (kind == 275U || kind == 277U || kind == 282U || kind == 283U || kind == 311U || kind == 312U) {
+    if (kind == 261U || kind == 275U || kind == 277U || kind == 282U || kind == 283U || kind == 311U || kind == 312U) {
         return 4;
     }
 
@@ -30,6 +30,16 @@ func elf_a64_reloc_bits(kind: UInt32, word: UInt32, address: UInt64, place: UInt
     let bits = UInt64(target);
 
     if (kind == 257U) { return ElfA64Reloc(bits); }
+    if (kind == 261U) {
+        let delta = elf_a64_delta(bits, place);
+        if (delta < Int128(-2147483647L - 1L) || delta > Int128(2147483647L)) {
+            return ElfA64Reloc(message="AArch64 PREL32 relocation overflow");
+        }
+        if (delta < Int128(0)) { delta += Int128(4294967296UL); }
+
+        return ElfA64Reloc(UInt64(delta));
+    }
+
     if (elf_a64_reloc_width(kind) == 0) {
         return ElfA64Reloc(message="Unsupported AArch64 ELF relocation");
     }

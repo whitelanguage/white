@@ -4,8 +4,9 @@ import * from "image_model.wl"
 import * from "dynamic_model.wl"
 import elf_common_key from "symbols.wl"
 import elf_got_reloc from "got.wl"
-import elf_range from "reader.wl"
+import elf_range, elf_read_u32 from "reader.wl"
 import elf_put, ElfAddress from "writer.wl"
+import elf_a64_reloc_width, elf_a64_reloc_bits from "aarch64_relocs.wl"
 
 
 func elf_defined_address(objects: Vector(ElfObject), layout: ElfLayout, names: ElfNameIndex, target: ElfSymbolRef) -> ElfAddress {
@@ -83,9 +84,25 @@ func elf_relative_rela(bytes: Vector(Byte), address: UInt64, value: UInt64) -> V
 func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout: ElfLayout, got: ElfPlacement, plt: ElfPlacement, bytes: Vector(Byte)) -> ElfDynamicRelocs {
 // apply static link-time relocations, emit GOT/PLT stubs, and collect dynamic .rela.dyn entries
     if (plan.message.length() != 0) { return ElfDynamicRelocs(message=plan.message); }
-    if (plan.got.length() > 2147483647 / 8 || plan.plt.length() > 2147483647 / 8 ||
+    if (plan.machine != 62U && plan.machine != 183U) {
+        return ElfDynamicRelocs(message="Unsupported ELF dynamic target machine");
+    }
+    if (plan.machine == 183U && plan.movable) {
+        return ElfDynamicRelocs(message="AArch64 shared ELF output is not supported yet");
+    }
+
+    let plt_size = elf_plt_entry_size(plan.machine);
+    let glob_dat = 6U;
+    let abs64 = 1U;
+
+    if (plan.machine == 183U) {
+        glob_dat = 1025U;
+        abs64 = 257U;
+    }
+
+    if (plan.got.length() > 2147483647 / 8 || plan.plt.length() > 2147483647 / plt_size ||
         (plan.got.length() != 0 && (got.file < 0 || !elf_range(bytes.length(), UInt64(got.file), UInt64(plan.got.length()), 8))) ||
-        (plan.plt.length() != 0 && (plt.file < 0 || !elf_range(bytes.length(), UInt64(plt.file), UInt64(plan.plt.length()), 8)))) {
+        (plan.plt.length() != 0 && (plt.file < 0 || !elf_range(bytes.length(), UInt64(plt.file), UInt64(plan.plt.length()), plt_size)))) {
         return ElfDynamicRelocs(message="ELF dynamic GOT or PLT is outside image storage");
     }
 
@@ -98,7 +115,7 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         elf_put(bytes, got.file + g * 8, 8, address.value);
         if (plan.got_symbols[g] > 0) {
             // populate eager GOT slots via R_*_GLOB_DAT; no lazy PLT resolver needed.
-            elf_dynamic_rela(result.bytes, got.address + UInt64(g) * 8UL, plan.got_symbols[g], 6U, 0L);
+            elf_dynamic_rela(result.bytes, got.address + UInt64(g) * 8UL, plan.got_symbols[g], glob_dat, 0L);
         } else if (plan.movable && target.definition.object >= 0 &&
             objects[target.definition.object].symbols[target.definition.symbol].section != -1) {
             elf_relative_rela(result.bytes, got.address + UInt64(g) * 8UL, address.value);
@@ -109,7 +126,25 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         let slot = plan.plt_got[p];
         if (slot < 0) { return ElfDynamicRelocs(message="ELF PLT entry has no GOT slot"); }
 
-        let at = plt.file + p * 8;
+        let at = plt.file + p * plt_size;
+        if (plan.machine == 183U) {
+            let pc = plt.address + UInt64(p) * UInt64(plt_size);
+            let target = got.address + UInt64(slot) * 8UL;
+            // jump via IP0 (X16), which AAPCS64 reserves for veneers so args stay intact.
+            let page = elf_a64_reloc_bits(311U, 0x90000010U, target, pc, 0L);
+            let low = elf_a64_reloc_bits(312U, 0xF9400210U, target, pc + 4UL, 0L);
+
+            if (page.message.length() != 0) { return ElfDynamicRelocs(message=page.message); }
+            if (low.message.length() != 0) { return ElfDynamicRelocs(message=low.message); }
+
+            elf_put(bytes, at, 4, page.bits);
+            elf_put(bytes, at + 4, 4, low.bits);
+            elf_put(bytes, at + 8, 4, 0xD61F0200UL);
+            elf_put(bytes, at + 12, 4, 0xD503201FUL);
+
+            continue;
+        }
+
         let displacement = elf_relocation_bits(Int128(got.address + UInt64(slot) * 8UL) - Int128(plt.address + UInt64(p) * 8UL + 6UL), 2U);
         if (displacement.message.length() != 0) { return ElfDynamicRelocs(message=displacement.message); }
 
@@ -127,22 +162,38 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         let place = layout.placements[fixup.object][fixup.section];
         let width = 4;
         if (reloc.kind == 1U) { width = 8; }
+        if (plan.machine == 183U) {
+            width = elf_a64_reloc_width(reloc.kind);
+            if (width == 0) { return ElfDynamicRelocs(message="Unsupported AArch64 ELF relocation"); }
+        }
+
         if (place.file < 0 || !elf_range(bytes.length(), UInt64(place.file) + reloc.offset, 1UL, width)) {
             return ElfDynamicRelocs(message="ELF relocation field is outside image storage");
         }
 
         let address = ElfAddress();
-        if (fixup.plt >= 0) { address.value = plt.address + UInt64(fixup.plt) * 8UL; }
+        if (fixup.plt >= 0) { address.value = plt.address + UInt64(fixup.plt) * UInt64(plt_size); }
         else if (fixup.got >= 0) { address.value = got.address + UInt64(fixup.got) * 8UL; }
         else if (fixup.symbol > 0) {
             elf_put(bytes, place.file + Int(reloc.offset), 8, 0UL);
-            elf_dynamic_rela(result.bytes, place.address + reloc.offset, fixup.symbol, 1U, reloc.addend);
+            elf_dynamic_rela(result.bytes, place.address + reloc.offset, fixup.symbol, abs64, reloc.addend);
             continue;
         } else {
             address = elf_defined_address(objects, layout, plan.names, fixup.target.definition);
         }
 
         if (address.message.length() != 0) { return ElfDynamicRelocs(message=address.message); }
+        if (plan.machine == 183U) {
+            let at = place.file + Int(reloc.offset);
+            let word = 0U;
+            if (width == 4) { word = elf_read_u32(bytes, at); }
+            let patched = elf_a64_reloc_bits(reloc.kind, word, address.value, place.address + reloc.offset, reloc.addend);
+            if (patched.message.length() != 0) { return ElfDynamicRelocs(message=patched.message); }
+
+            elf_put(bytes, at, width, patched.bits);
+
+            continue;
+        }
 
         let value = Int128(address.value) + Int128(reloc.addend);
         if (reloc.kind == 2U || reloc.kind == 4U || elf_got_reloc(reloc.kind)) { value -= Int128(place.address + reloc.offset); }

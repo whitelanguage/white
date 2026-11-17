@@ -5,7 +5,8 @@ import ElfShared from "shared_model.wl"
 import elf_plan_dynamic from "dynamic_plan.wl"
 import elf_dynamic_tables, elf_zero_bytes from "dynamic_tables.wl"
 import elf_apply_dynamic, elf_defined_address from "dynamic_relocs.wl"
-import elf_image_layout, elf_image_align from "layout.wl"
+import elf_image_layout, elf_image_align, elf_load_alignment from "layout.wl"
+import elf_plt_entry_size from "dynamic_model.wl"
 import elf_entry_symbol from "symbols.wl"
 import elf_put, elf_program_header, ElfAddress from "writer.wl"
 import elf_name_matches from "reader.wl"
@@ -30,15 +31,16 @@ func elf_dynamic_tag(bytes: Vector(Byte), ref at: Int, tag: UInt64, value: UInt6
     at += 16;
 }
 
-func write_dynamic_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared), interpreter: String, entry: String = "_start", base: UInt64 = 4194304UL) -> ElfImageResult {
+func write_dynamic_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared), interpreter: String, entry: String = "_start", base: UInt64 = 4194304UL, machine: UInt32 = 62U) -> ElfImageResult {
 // write a dynamically linked ELF64 executable
-    return elf_dynamic_image(objects, libraries, interpreter, entry, base, false, "");
+    return elf_dynamic_image(objects, libraries, interpreter, entry, base, false, "", machine);
 }
 
-func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared), interpreter: String, entry: String, base: UInt64, shared_output: Bool, soname: String) -> ElfImageResult {
+func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared), interpreter: String, entry: String, base: UInt64, shared_output: Bool, soname: String, machine: UInt32 = 62U) -> ElfImageResult {
 // emit a dynamic ELF64 executable or shared library sharing one layout pass
-    if (objects.length() == 0 || (base & 4095UL) != 0UL ||
-        (!shared_output && (entry.length() == 0 || base < 4096UL || base > 140737488355328UL - 2147483647UL)) ||
+    let page = elf_load_alignment(machine);
+    if (objects.length() == 0 || (base & (page - 1UL)) != 0UL ||
+        (!shared_output && (entry.length() == 0 || base < page || base > 140737488355328UL - 2147483647UL)) ||
         (shared_output && base != 0UL)) {
         return ElfImageResult(message="Invalid ELF entry or image base");
     }
@@ -56,7 +58,7 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
 
     if (!shared_output) { interp.append(Byte(0)); }
 
-    let plan = elf_plan_dynamic(objects, libraries, shared_output);
+    let plan = elf_plan_dynamic(objects, libraries, shared_output, machine);
     if (plan.message.length() != 0) { return ElfImageResult(message=plan.message); }
 
     let tables = elf_dynamic_tables(objects, libraries, plan);
@@ -113,13 +115,13 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     let dynamic_size = tag_count * 16;
     let got_size = plan.got.length() * 8;
     let arrays_size = UInt64(plan.arrays.sizes[0]) + UInt64(plan.arrays.sizes[1]) + UInt64(plan.arrays.sizes[2]);
-    let protected_size = elf_image_align(UInt64(dynamic_size) + UInt64(got_size) + arrays_size, 4096UL);
+    let protected_size = elf_image_align(UInt64(dynamic_size) + UInt64(got_size) + arrays_size, page);
     if (protected_size > 2147483647UL) { return ElfImageResult(message="ELF GOT exceeds the image size limit"); }
 
     // lay out synthetic sections with normal segment rules; the trailing writable
     // section pads RELRO to a page boundary so original BSS stays outside PT_GNU_RELRO.
-    let metadata = ElfObject(machine=62U);
-    elf_image_section(ref metadata, elf_zero_bytes(plan.plt.length() * 8), 6UL, 16UL);
+    let metadata = ElfObject(machine=machine);
+    elf_image_section(ref metadata, elf_zero_bytes(plan.plt.length() * elf_plt_entry_size(machine)), 6UL, 16UL);
     elf_image_section(ref metadata, interp, 2UL, 1UL);
     elf_image_section(ref metadata, tables.strings, 2UL, 1UL);
     elf_image_section(ref metadata, tables.symbols, 2UL, 8UL);
@@ -128,7 +130,7 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     elf_image_section(ref metadata, tables.verneed, 2UL, 8UL);
     elf_image_section(ref metadata, elf_zero_bytes(rela_count * 24), 2UL, 8UL);
 
-    elf_image_section(ref metadata, elf_zero_bytes(dynamic_size), 3UL, 4096UL);
+    elf_image_section(ref metadata, elf_zero_bytes(dynamic_size), 3UL, page);
     elf_image_section(ref metadata, elf_zero_bytes(got_size), 3UL, 8UL);
     for (let kind = 0; kind < 3; kind++) {
         elf_image_section(ref metadata, elf_zero_bytes(plan.arrays.sizes[kind]), 3UL, 8UL);
@@ -166,13 +168,16 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
 
     kept.kept.append(live);
 
-    let layout = elf_image_layout(inputs, kept, plan.names, base);
+    let layout = elf_image_layout(inputs, kept, plan.names, base, machine=machine);
     if (layout.message.length() != 0) { return ElfImageResult(message=layout.message); }
 
     let places = layout.placements[synthetic];
     let start = ElfAddress();
     if (!shared_output) { start = elf_defined_address(objects, layout, plan.names, entry_ref); }
     if (start.message.length() != 0) { return ElfImageResult(message=start.message); }
+    if (machine == 183U && (start.value & 3UL) != 0UL) {
+        return ElfImageResult(message="Unaligned AArch64 ELF entry");
+    }
 
     let bytes = elf_zero_bytes(layout.file_size);
 
@@ -291,7 +296,7 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     let image_kind = 2UL;
     if shared_output { image_kind = 3UL; }
     elf_put(bytes, 16, 2, image_kind);
-    elf_put(bytes, 18, 2, 62UL);
+    elf_put(bytes, 18, 2, UInt64(machine));
     elf_put(bytes, 20, 4, 1UL);
     elf_put(bytes, 24, 8, start.value);
     elf_put(bytes, 32, 8, 64UL);
@@ -313,7 +318,7 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     for (let p = 0; p < layout.segments.length(); p++) {
         let segment = layout.segments[p];
         elf_program_header(bytes, load_headers + p * 56, 1U, segment.flags, UInt64(segment.offset), segment.address,
-            UInt64(segment.filesz), segment.memsz, 4096UL);
+            UInt64(segment.filesz), segment.memsz, page);
     }
 
     let ph = load_headers + layout.segments.length() * 56;

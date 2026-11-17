@@ -152,20 +152,26 @@ func elf_collect_frames(objects: Vector(ElfObject), selection: ElfSelection) -> 
 
             for (let r = 0; r < section.relocs.length(); r++) {
                 let reloc = section.relocs[r];
-                if (reloc.kind == 0U || (reloc.source >= 0 && !selection.kept[o][reloc.source])) { continue; }
+                if (reloc.kind == 0U || (object.machine == 183U && reloc.kind == 256U) ||
+                    (reloc.source >= 0 && !selection.kept[o][reloc.source])) { continue; }
+
                 let field = pc_fields.lookup(reloc.offset);
                 if (field is null) { return ElfFrames(message="Unsupported ELF unwind relocation field"); }
 
                 let fde = result.fdes[field];
                 let expected = 1U;
                 if (fde.encoding == 27) { expected = 2U; }
+                if (object.machine == 183U) {
+                    expected = 257U;
+                    if (fde.encoding == 27) { expected = 261U; }
+                }
+
                 if (reloc.kind != expected) { return ElfFrames(message="ELF unwind relocation does not match its pointer encoding"); }
 
                 let symbol = object.symbols[reloc.symbol];
                 if (symbol.section <= 0 || (object.sections[symbol.section].flags & 4UL) == 0UL) {
                     return ElfFrames(message="ELF FDE requires an ordinary executable definition");
                 }
-
                 if (!selection.kept[o][symbol.section]) {
                     return ElfFrames(message="ELF FDE references discarded code, record collection is not supported yet");
                 }
