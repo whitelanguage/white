@@ -9,6 +9,7 @@ import * from "../storage.wl"
 import * from "llvm_windows.wl"
 import wir_lower_wide_conversions from "../numeric.wl"
 import * from "llvm_native.wl"
+import llvm_target_data_layout from "../../backend/llvm.wl"
 
 
 struct WirLLVMResult(text: String, errors: Vector(String))
@@ -1194,7 +1195,10 @@ func llvm_write_function(output: strings.Builder, program: WirModule, function: 
 }
 
 func llvm_write_data_type(output: strings.Builder, program: WirModule, type_id: WirTypeID, legacy: Bool) -> Void? {
-    if (!legacy) { llvm_write_type(output, program, type_id)?; return; }
+    if (!legacy) {
+        llvm_write_type(output, program, type_id)?;
+        return;
+    }
 
     let type = program.arena.types[wir_id_index(UInt32(type_id))];
     if (type.kind == WirTypeKind.Pointer) {
@@ -1219,10 +1223,16 @@ func llvm_write_data_type(output: strings.Builder, program: WirModule, type_id: 
 }
 
 func llvm_write_data_value(output: strings.Builder, program: WirModule, value_id: WirValueID, legacy: Bool) -> Void? {
-    if (!legacy) { llvm_write_value(output, program, value_id)?; return; }
+    if (!legacy) {
+        llvm_write_value(output, program, value_id)?;
+        return;
+    }
 
     let value = program.arena.values[wir_id_index(UInt32(value_id))];
-    if (value.kind != WirValueKind.Constant) { llvm_write_value(output, program, value_id)?; return; }
+    if (value.kind != WirValueKind.Constant) {
+        llvm_write_value(output, program, value_id)?;
+        return;
+    }
 
     let constant = program.arena.constants[wir_id_index(value.owner)];
     if (constant.kind == WirConstKind.Address) {
@@ -1409,6 +1419,11 @@ func emit_wir_llvm(program: WirModule) -> WirLLVMResult? {
     }
 
     let output: strings.Builder = strings.Builder(4096);
+
+    let layout: String = llvm_target_data_layout(program.target);
+    if (layout.length() != 0) {
+        output.write("target datalayout = \"" + layout + "\"\n")?;
+    }
 
     output.write("target triple = \"")?;
     output.write(program.target)?;

@@ -22,6 +22,7 @@ func main() -> Int {
     wir_append(ref program, true_block, WirOpcode.Jump, program.void_type, [], [wir_edge(exit, [true_value])], no_wir_location());
     wir_append(ref program, false_block, WirOpcode.Jump, program.void_type, [], [wir_edge(exit, [false_value])], no_wir_location());
     let exit_block: WirBlock = program.arena.blocks[wir_id_index(UInt32(exit))];
+
     wir_return(ref program, exit, exit_block.parameters[0], no_wir_location());
 
     let emitted: WirLLVMResult = emit_wir_llvm(program)?;
@@ -29,16 +30,21 @@ func main() -> Int {
         print("FAIL: WIR control flow could not be emitted as LLVM IR");
         return 1;
     }
+
     if (emitted.errors.length() != 0) {
         print("FAIL: valid WIR control flow was rejected: ", emitted.errors[0]);
         return 1;
     }
+
     let expected: String = "target triple = \"x86_64-pc-windows-msvc\"\n\ndefine i32 @main() {\nb1:\n  br i1 true, label %b2, label %b3\nb2:\n  br label %b4\nb3:\n  br label %b4\nb4:\n  %v2 = phi i32 [ 42, %b2 ], [ 1, %b3 ]\n  ret i32 %v2\n}\n";
-    if (emitted.text != expected) {
+    let layout: String = "target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n";
+    if (emitted.text != layout + expected) {
         print("FAIL: WIR LLVM control-flow output is not stable");
         print(emitted.text);
+
         return 1;
     }
+
     print("PASS: WIR LLVM control flow");
     return 0;
 }
