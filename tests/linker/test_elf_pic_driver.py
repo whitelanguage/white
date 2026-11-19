@@ -119,10 +119,9 @@ int main(int argc,char **argv) {
             for kind, path in [('wir',obj),('white',source)]:
                 stem = kind+'-'+label
                 candidates = []
-                if label=='x64':
-                    output = root/(stem+'.so')
-                    assert 'PASS:' in run([writer,output,output.name,path,'--shared',*libs])
-                    candidates.append(output.name)
+                output = root/(stem+'.so')
+                assert 'PASS:' in run([writer,output,output.name,path,'--shared',*libs])
+                candidates.append(output.name)
                 for linker in ['bfd','lld']:
                     output = stem+'-'+linker+'.so'
                     docker(f'clang -shared -fuse-ld={linker} /inputs/{path.name} '

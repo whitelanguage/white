@@ -3,10 +3,11 @@ import MachineObject, MachineSection, MachineSymbol, MachineRelocation from "../
 import elf64_object from "../../compiler/machine/elf.wl"
 import ElfResult from "model.wl"
 import read_elf, elf_name_matches from "reader.wl"
+import elf_a64_shared_start from "aarch64_startup.wl"
 
 
-func elf_shared_start() -> ElfResult {
-// emit the ELF64 shared-library startup/cleanup object
+func elf_shared_start_object(machine: UInt32) -> MachineObject {
+    if (machine == 183U) { return elf_a64_shared_start(); }
 
     // the callback tail-calls libc, so it needs neither a stack frame nor an FDE.
     // set completed before entering foreign code, recursive finalization must not
@@ -24,7 +25,7 @@ func elf_shared_start() -> ElfResult {
     ];
 
     let zero: Vector(Byte) = [Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)];
-    let start = MachineObject(62U, [
+    return MachineObject(62U, [
         MachineSection(".text", code, 16, true, false),
         MachineSection(".data.__dso_handle", zero, 8, false, true),
         MachineSection(".data.__wl_dso_done", [Byte(0)], 1, false, true),
@@ -42,8 +43,13 @@ func elf_shared_start() -> ElfResult {
         MachineRelocation(".data.__dso_handle", 0U, 1U, "__dso_handle", 0L),
         MachineRelocation(".fini_array", 0U, 1U, "__wl_dso_fini", 0L)
     ]);
+}
 
-    let bytes = elf64_object(start)?;
+func elf_shared_start(machine: UInt32 = 62U) -> ElfResult {
+// emit the ELF64 shared-library startup/cleanup object
+    if (machine != 62U && machine != 183U) { return ElfResult(message="Unsupported ELF shared startup machine"); }
+
+    let bytes = elf64_object(elf_shared_start_object(machine))?;
     catch(err) { return ElfResult(message="Cannot encode ELF shared startup"); }
 
     let read = read_elf(bytes);

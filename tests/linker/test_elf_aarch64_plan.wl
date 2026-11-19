@@ -93,7 +93,7 @@ func check() -> Bool? {
     if (elf_apply_dynamic(objects, plan, layout, distant, plt, image).message != "AArch64 ADRP relocation overflow") {
         return false;
     }
-    if (elf_plan_dynamic(objects, [library], movable=true, machine=183U).message != "AArch64 shared ELF output is not supported yet") {
+    if (elf_plan_dynamic(objects, [library], movable=true, machine=183U).message.length() != 0) {
         return false;
     }
 

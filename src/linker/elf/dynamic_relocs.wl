@@ -69,7 +69,7 @@ func elf_dynamic_rela(bytes: Vector(Byte), address: UInt64, symbol: Int, kind: U
     elf_put(bytes, at + 16, 8, elf_signed_bits(addend));
 }
 
-func elf_relative_rela(bytes: Vector(Byte), address: UInt64, value: UInt64) -> Void {
+func elf_relative_rela(bytes: Vector(Byte), address: UInt64, value: UInt64, machine: UInt32 = 62U) -> Void {
 // append an Elf64_Rela entry preserving the full 64-bit addend bit pattern
     let at = bytes.length();
     for (let i = 0; i < 24; i++) {
@@ -77,7 +77,9 @@ func elf_relative_rela(bytes: Vector(Byte), address: UInt64, value: UInt64) -> V
     }
 
     elf_put(bytes, at, 8, address);
-    elf_put(bytes, at + 8, 8, 8UL);
+    let kind = 8UL;
+    if (machine == 183U) { kind = 1027UL; }
+    elf_put(bytes, at + 8, 8, kind);
     elf_put(bytes, at + 16, 8, value);
 }
 
@@ -86,9 +88,6 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
     if (plan.message.length() != 0) { return ElfDynamicRelocs(message=plan.message); }
     if (plan.machine != 62U && plan.machine != 183U) {
         return ElfDynamicRelocs(message="Unsupported ELF dynamic target machine");
-    }
-    if (plan.machine == 183U && plan.movable) {
-        return ElfDynamicRelocs(message="AArch64 shared ELF output is not supported yet");
     }
 
     let plt_size = elf_plt_entry_size(plan.machine);
@@ -118,7 +117,7 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
             elf_dynamic_rela(result.bytes, got.address + UInt64(g) * 8UL, plan.got_symbols[g], glob_dat, 0L);
         } else if (plan.movable && target.definition.object >= 0 &&
             objects[target.definition.object].symbols[target.definition.symbol].section != -1) {
-            elf_relative_rela(result.bytes, got.address + UInt64(g) * 8UL, address.value);
+            elf_relative_rela(result.bytes, got.address + UInt64(g) * 8UL, address.value, plan.machine);
         }
     }
 
@@ -175,6 +174,9 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         if (fixup.plt >= 0) { address.value = plt.address + UInt64(fixup.plt) * UInt64(plt_size); }
         else if (fixup.got >= 0) { address.value = got.address + UInt64(fixup.got) * 8UL; }
         else if (fixup.symbol > 0) {
+            if (plan.machine == 183U && ((place.address + reloc.offset) & 7UL) != 0UL) {
+                return ElfDynamicRelocs(message="Unaligned AArch64 dynamic relocation");
+            }
             elf_put(bytes, place.file + Int(reloc.offset), 8, 0UL);
             elf_dynamic_rela(result.bytes, place.address + reloc.offset, fixup.symbol, abs64, reloc.addend);
             continue;
@@ -191,6 +193,13 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
             if (patched.message.length() != 0) { return ElfDynamicRelocs(message=patched.message); }
 
             elf_put(bytes, at, width, patched.bits);
+            if (fixup.relative) {
+                if (((place.address + reloc.offset) & 7UL) != 0UL) {
+                    return ElfDynamicRelocs(message="Unaligned AArch64 dynamic relocation");
+                }
+
+                elf_relative_rela(result.bytes, place.address + reloc.offset, patched.bits, plan.machine);
+            }
 
             continue;
         }

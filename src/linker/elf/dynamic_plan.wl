@@ -21,9 +21,6 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
     if (machine != 62U && machine != 183U) {
         return ElfDynamicPlan(message="Unsupported ELF dynamic target machine");
     }
-    if (machine == 183U && movable) {
-        return ElfDynamicPlan(message="AArch64 shared ELF output is not supported yet");
-    }
 
     let plan = ElfDynamicPlan(movable=movable, machine=machine);
 
@@ -121,10 +118,12 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                 let needs_got = elf_got_reloc(reloc.kind, machine);
                 let call = reloc.kind == 4U;
                 let absolute = reloc.kind == 1U;
+                let pc_relative = reloc.kind == 2U || call;
 
                 if (machine == 183U) {
                     call = reloc.kind == 282U || reloc.kind == 283U;
                     absolute = reloc.kind == 257U;
+                    pc_relative = reloc.kind == 261U || reloc.kind == 275U || call;
                     if (needs_got && reloc.addend != 0L) {
                         return ElfDynamicPlan(message="AArch64 GOT relocation requires a zero addend");
                     }
@@ -141,17 +140,17 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                         if (reloc.kind == 10U || reloc.kind == 11U) {
                             return ElfDynamicPlan(message="ELF shared output requires position-independent references");
                         }
-                        if (reloc.kind == 1U) {
+                        if absolute {
                             if ((section.flags & 1UL) == 0UL) {
                                 return ElfDynamicPlan(message="ELF relative relocation requires writable storage, text relocations are not supported");
                             }
                             fixup.relative = true;
                             plan.runtime.append(plan.fixups.length());
                         }
-                    } else if (fixup.symbol == 0 && definition.section == -1 && (reloc.kind == 2U || reloc.kind == 4U)) {
+                    } else if (fixup.symbol == 0 && definition.section == -1 && pc_relative) {
                         return ElfDynamicPlan(message="ELF shared output cannot bind an absolute PC-relative target");
                     }
-                } else if (movable && target.import_id < 0 && !needs_got && (reloc.kind == 2U || reloc.kind == 4U)) {
+                } else if (movable && target.import_id < 0 && !needs_got && pc_relative) {
                     return ElfDynamicPlan(message="ELF shared output cannot bind an absolute PC-relative target");
                 }
 

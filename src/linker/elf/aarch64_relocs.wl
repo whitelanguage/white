@@ -2,9 +2,20 @@
 
 struct ElfA64Reloc(bits: UInt64 = 0UL, message: String = "")
 
+func elf_a64_ldst_scale(kind: UInt32) -> Int {
+    if (kind == 278U) { return 0; }
+    if (kind == 284U) { return 1; }
+    if (kind == 285U) { return 2; }
+    if (kind == 286U) { return 3; }
+    if (kind == 299U) { return 4; }
+
+    return -1;
+}
+
 func elf_a64_reloc_width(kind: UInt32) -> Int {
     if (kind == 257U) { return 8; }
-    if (kind == 261U || kind == 275U || kind == 277U || kind == 282U || kind == 283U || kind == 311U || kind == 312U) {
+    if (kind == 261U || kind == 275U || kind == 277U || kind == 282U || kind == 283U || kind == 311U || kind == 312U ||
+        elf_a64_ldst_scale(kind) >= 0) {
         return 4;
     }
 
@@ -50,6 +61,30 @@ func elf_a64_reloc_bits(kind: UInt32, word: UInt32, address: UInt64, place: UInt
     // GOT entries store S; ABI requires addend == 0.
     if ((kind == 311U || kind == 312U) && addend != 0L) {
         return ElfA64Reloc(message="AArch64 GOT relocation requires a zero addend");
+    }
+
+    let scale = elf_a64_ldst_scale(kind);
+    if (scale >= 0) {
+        if ((word & 0x3B000000U) != 0x39000000U) {
+            return ElfA64Reloc(message="AArch64 load/store relocation requires an unsigned-offset instruction");
+        }
+
+        let size = Int(word >> 30U);
+
+        if ((word & 0x04000000U) != 0U && (word & 0x00800000U) != 0U) {
+            if (size != 0) { return ElfA64Reloc(message="Invalid AArch64 SIMD load/store encoding"); }
+
+            size = 4;
+        }
+
+        if (size != scale) { return ElfA64Reloc(message="AArch64 load/store relocation has the wrong access width"); }
+
+        let low = UInt32(bits & 4095UL);
+        if ((low & ((1U << UInt32(scale)) - 1U)) != 0U) {
+            return ElfA64Reloc(message="Unaligned AArch64 load/store relocation");
+        }
+
+        return ElfA64Reloc(UInt64((word & ~0x003FFC00U) | ((low >> UInt32(scale)) << 10U)));
     }
 
     if (kind == 275U || kind == 311U) {

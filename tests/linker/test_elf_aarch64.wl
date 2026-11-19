@@ -47,6 +47,23 @@ func main() -> Int {
         return 1;
     }
 
+    if (!encodes(278U, 0x39400049U, 4095UL, 0UL, 0L, 0x397FFC49UL) ||
+        !encodes(284U, 0x79400049U, 4094UL, 0UL, 0L, 0x795FFC49UL) ||
+        !encodes(285U, 0xB9400049U, 4092UL, 0UL, 0L, 0xB94FFC49UL) ||
+        !encodes(286U, 0xF9400049U, 4088UL, 0UL, 0L, 0xF947FC49UL) ||
+        !encodes(299U, 0x3DC00049U, 4080UL, 0UL, 0L, 0x3DC3FC49UL) ||
+        !encodes(278U, 0x39800049U, 4095UL, 0UL, 0L, 0x39BFFC49UL) ||
+        !encodes(286U, 0xF97FFC49U, 4096UL, 0UL, 0L, 0xF9400049UL)) {
+        return 1;
+    }
+
+    if (!rejects(278U, 0x79400049U, 0UL, 0UL, 0L, "AArch64 load/store relocation has the wrong access width") ||
+        !rejects(286U, 0xF9400049U, 1UL, 0UL, 0L, "Unaligned AArch64 load/store relocation") ||
+        !rejects(286U, 0xF8400C49U, 0UL, 0UL, 0L, "AArch64 load/store relocation requires an unsigned-offset instruction") ||
+        !rejects(299U, 0xBD800049U, 0UL, 0UL, 0L, "Invalid AArch64 SIMD load/store encoding")) {
+        return 1;
+    }
+
     if (!encodes(283U, 0x97FFFFFFU, 134217724UL, 0UL, 0L, 0x95FFFFFFUL) ||
         !encodes(282U, 0x17FFFFFFU, 0UL, 134217728UL, 0L, 0x16000000UL) ||
         !encodes(283U, 0x94000000U, 4UL, 8UL, 0L, 0x97FFFFFFUL) ||

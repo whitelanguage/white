@@ -8,15 +8,15 @@ import elf_start_needs_handle from "startup.wl"
 import elf_shared_start from "shared_startup.wl"
 
 
-func write_shared_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared), soname: String) -> ElfImageResult {
+func write_shared_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared), soname: String, machine: UInt32 = 62U) -> ElfImageResult {
 // write an ELF64 shared library (.so) with synthesized unload cleanup
     let selection = elf_select_groups(objects);
     if (selection.message.length() != 0) { return ElfImageResult(message=selection.message); }
     if (!elf_start_needs_handle(objects, selection)) {
-        return elf_dynamic_image(objects, libraries, "", "", 0UL, true, soname);
+        return elf_dynamic_image(objects, libraries, "", "", 0UL, true, soname, machine);
     }
 
-    let start = elf_shared_start();
+    let start = elf_shared_start(machine);
     if (start.object is null) { return ElfImageResult(message=start.message); }
 
     // .fini_array executes in reverse order, so placing CRT first makes user
@@ -27,5 +27,5 @@ func write_shared_elf(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
         inputs.append(objects[i]);
     }
 
-    return elf_dynamic_image(inputs, libraries, "", "", 0UL, true, soname);
+    return elf_dynamic_image(inputs, libraries, "", "", 0UL, true, soname, machine);
 }

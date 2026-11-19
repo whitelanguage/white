@@ -112,8 +112,12 @@ func elf_lifecycle(objects: Vector(ElfObject), selection: ElfSelection) -> ElfLi
 
             for (let r = 0; r < section.relocs.length(); r++) {
                 let reloc = section.relocs[r];
-                if (reloc.kind == 0U || (reloc.source >= 0 && !selection.kept[o][reloc.source])) { continue; }
-                if (reloc.kind != 1U || reloc.offset % 8UL != 0UL) {
+                if (reloc.kind == 0U || (object.machine == 183U && reloc.kind == 256U) ||
+                    (reloc.source >= 0 && !selection.kept[o][reloc.source])) { continue; }
+
+                let absolute = 1U;
+                if (object.machine == 183U) { absolute = 257U; }
+                if (reloc.kind != absolute || reloc.offset % 8UL != 0UL) {
                     return ElfLifecycle(message="ELF initializer array requires aligned 64-bit pointer relocations");
                 }
             }

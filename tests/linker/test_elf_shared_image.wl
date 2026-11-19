@@ -63,11 +63,13 @@ func main(argc: Int, ptr argv: String) -> Int {
         }
     }
 
-    let result = write_shared_elf(objects, libraries, soname);
+    let machine = 62U;
+    if (objects.length() != 0) { machine = objects[0].machine; }
+    let result = write_shared_elf(objects, libraries, soname, machine);
     if (result.image is null) { print("LinkError:", result.message); return 7; }
 
     let image: ElfImage = result.image;
-    if (elf_read_u16(image.bytes, 16) != 3U || elf_read_u64(image.bytes, 24) != 0UL) { return 8; }
+    if (elf_read_u16(image.bytes, 16) != 3U || elf_read_u16(image.bytes, 18) != machine || elf_read_u64(image.bytes, 24) != 0UL) { return 8; }
 
     let read = read_elf_shared(image.bytes);
     if (read.library is null) { print("LinkError:", read.message); return 9; }
@@ -76,7 +78,7 @@ func main(argc: Int, ptr argv: String) -> Int {
     let name = ElfObject(bytes=parsed.bytes);
     if (!elf_name_matches(name, parsed.soname, soname)) { return 10; }
 
-    let again = write_shared_elf(objects, libraries, soname);
+    let again = write_shared_elf(objects, libraries, soname, machine);
     if (again.image is null) { return 11; }
 
     let second: ElfImage = again.image;

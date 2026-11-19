@@ -6,11 +6,14 @@ import sys
 import tempfile
 
 
-def check_startup(compiler, clang, docker_image, opt='-O0'):
+def check_startup(compiler, clang, docker_image, opt='-O0', target='x86_64-unknown-linux-gnu'):
     repo = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
     env['WL_PATH'] = str(repo)
     checks = executions = 0
+    arm = target == 'aarch64-unknown-linux-gnu'
+    platform = 'linux/arm64' if arm else 'linux/amd64'
+    libdir = 'aarch64-linux-gnu' if arm else 'x86_64-linux-gnu'
     with tempfile.TemporaryDirectory(prefix='white-elf-shared-crt-') as temporary:
         root = Path(temporary)
         env['TEMP'] = env['TMP'] = str(root)
@@ -22,7 +25,7 @@ def check_startup(compiler, clang, docker_image, opt='-O0'):
             return message
 
         def docker(script):
-            child = subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/amd64', '--network', 'none',
+            child = subprocess.run(['docker', 'run', '--rm', '--platform', platform, '--network', 'none',
                                     '--mount', f'type=bind,source={root},target=/inputs', '--entrypoint', '/bin/sh',
                                     docker_image, '-c', 'set -e; ' + script], capture_output=True, timeout=120)
             assert child.returncode == 0, (script, child.returncode, child.stdout, child.stderr)
@@ -33,21 +36,23 @@ def check_startup(compiler, clang, docker_image, opt='-O0'):
         for name, binary in [('test_elf_shared_image.wl', helper), ('test_elf_shared_startup.wl', unit)]:
             run([compiler, repo / 'tests/linker' / name, '--backend=machine', '--linker=white', opt, '-o', binary])
             assert 'PASS:' in run([binary])
-        run([unit, root / 'white-crt.o'])
-        docker('cp /lib/x86_64-linux-gnu/libc.so.6 /inputs/; '
+        run([unit, root / 'white-crt.o', *(['aarch64'] if arm else [])])
+        docker(f'cp /lib/{libdir}/libc.so.6 /inputs/; '
                'cp "$(clang -print-file-name=crtbeginS.o)" /inputs/; '
                'cp "$(clang -print-file-name=crtendS.o)" /inputs/; '
-               'cd /inputs; ar x /usr/lib/x86_64-linux-gnu/libc_nonshared.a atexit.oS')
+               f'cd /inputs; ar x /usr/lib/{libdir}/libc_nonshared.a atexit.oS')
         libc = root / 'libc.so.6'
 
         def obj(name, text, cpp=False, assembly=False):
+            if arm and assembly:
+                text = text.replace('@object', '%object').replace('@progbits', '%progbits')
             path = root / (name + ('.cc' if cpp else '.s' if assembly else '.c'))
             path.write_text(text, encoding='ascii')
             output = path.with_suffix('.o')
             flags = [] if assembly else ['-fPIC', '-O2', '-fno-addrsig', '-fno-builtin']
             if cpp:
                 flags += ['-fno-exceptions', '-fno-rtti', '-nostdinc++']
-            run([clang, '--target=x86_64-unknown-linux-gnu', *flags, '-c', path, '-o', output])
+            run([clang, '--target=' + target, *flags, '-c', path, '-o', output])
             return output
 
         host = root / 'host.c'
@@ -214,4 +219,5 @@ __attribute__((destructor)) static void custom_fini(void) { __cxa_finalize(__dso
 
 if __name__ == '__main__':
     check_startup(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3],
-                  sys.argv[4] if len(sys.argv) > 4 else '-O0')
+                  sys.argv[4] if len(sys.argv) > 4 else '-O0',
+                  sys.argv[5] if len(sys.argv) > 5 else 'x86_64-unknown-linux-gnu')
