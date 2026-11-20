@@ -1,37 +1,57 @@
 // src/linker/elf/aarch64_startup.wl
 import MachineObject, MachineSection, MachineSymbol, MachineRelocation from "../../compiler/machine/object.wl"
-import elf_u32 from "../../compiler/machine/elf.wl"
+import A64Register from "../../compiler/machine/aarch64/model.wl"
+import * from "../../compiler/machine/aarch64/encoder.wl"
+import a64_elf_reloc_type from "../../compiler/machine/aarch64/elf.wl"
 
 
-func elf_a64_shared_start() -> MachineObject {
+func elf_a64_shared_start() -> MachineObject? {
 // build the AArch64 __wl_dso_fini stub that tail-calls __cxa_finalize once
-    let words: Vector(UInt32) = [
-        0x90000001U, // adrp x1, done
-        0x91000021U, // add x1, x1, :lo12:done
-        0x39400022U, // ldrb w2, [x1]
-        0x35000142U, // cbnz w2, return
-        0x52800022U, // mov w2, #1
-        0x39000022U, // strb w2, [x1]
-        0x90000010U, // adrp x16, :got:__cxa_finalize
-        0xF9400210U, // ldr x16, [x16, :got_lo12:__cxa_finalize]
-        0xB40000B0U, // cbz x16, return
-        0x90000000U, // adrp x0, __dso_handle
-        0x91000000U, // add x0, x0, :lo12:__dso_handle
-        0xF9400000U, // ldr x0, [x0]
-        0xD61F0200U, // br x16
-        0xD65F03C0U  // ret
-    ];
-
-    let code: Vector(Byte) = [];
-    for (let i = 0; i < words.length(); i++) {
-        elf_u32(ref code, words[i]);
+    let code = a64_new_code_buffer();
+    if (!a64_symbol_address(ref code, A64Register.X1, "__wl_dso_done", 0L) ||
+        !a64_load_integer(ref code, A64Register.X2, A64Register.X1, 0, 8)) {
+        throw Error.InvalidArgument;
     }
 
+    // set __wl_dso_done before calling __cxa_finalize to block re-entrant unload.
+    let already_done = code.bytes.length();
+    if (!a64_compare_branch(ref code, A64Register.X2, 0, true, false) ||
+        !a64_mov_immediate(ref code, A64Register.X2, 1UL, false) ||
+        !a64_store_integer(ref code, A64Register.X2, A64Register.X1, 0, 8) ||
+        !a64_symbol_got_address(ref code, A64Register.X16, "__cxa_finalize")) {
+        throw Error.InvalidArgument;
+    }
+
+    let no_finalize = code.bytes.length();
+    if (!a64_compare_branch(ref code, A64Register.X16, 0, false, true) ||
+        !a64_symbol_address(ref code, A64Register.X0, "__dso_handle", 0L) ||
+        !a64_load_integer(ref code, A64Register.X0, A64Register.X0, 0, 64) ||
+        !a64_branch_register(ref code, A64Register.X16, false)) {
+        throw Error.InvalidArgument;
+    }
+
+    let done = code.bytes.length();
+    if (!a64_return(ref code, A64Register.X30) ||
+        !a64_patch_compare_branch(ref code, already_done, done) ||
+        !a64_patch_compare_branch(ref code, no_finalize, done)) {
+        throw Error.InvalidArgument;
+    }
+
+    let relocs: Vector(MachineRelocation) = [];
+    for (let i = 0; i < code.relocations.length(); i++) {
+        let reloc = code.relocations[i];
+        let kind = a64_elf_reloc_type(reloc.kind);
+        if (kind == 0U) { throw Error.InvalidArgument; }
+
+        relocs.append(MachineRelocation(reloc.section, reloc.offset, kind, reloc.symbol, reloc.addend));
+    }
+
+    relocs.append(MachineRelocation(".data.__dso_handle", 0U, 257U, "__dso_handle", 0L));
+    relocs.append(MachineRelocation(".fini_array", 0U, 257U, "__wl_dso_fini", 0L));
     let zero: Vector(Byte) = [Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)];
 
-    // set __wl_dso_done before calling __cxa_finalize to block re-entrant unload.
     return MachineObject(183U, [
-        MachineSection(".text", code, 16, true, false),
+        MachineSection(".text", code.bytes, 16, true, false),
         MachineSection(".data.__dso_handle", zero, 8, false, true),
         MachineSection(".data.__wl_dso_done", [Byte(0)], 1, false, true),
         MachineSection(".fini_array", zero, 8, false, true)
@@ -40,14 +60,5 @@ func elf_a64_shared_start() -> MachineObject {
         MachineSymbol("__wl_dso_done", ".data.__wl_dso_done", 0U, true, true),
         MachineSymbol("__dso_handle", ".data.__dso_handle", 0U, true, true),
         MachineSymbol("__cxa_finalize", "", 0U, true, false)
-    ], [
-        MachineRelocation(".text", 0U, 275U, "__wl_dso_done", 0L),
-        MachineRelocation(".text", 4U, 277U, "__wl_dso_done", 0L),
-        MachineRelocation(".text", 24U, 311U, "__cxa_finalize", 0L),
-        MachineRelocation(".text", 28U, 312U, "__cxa_finalize", 0L),
-        MachineRelocation(".text", 36U, 275U, "__dso_handle", 0L),
-        MachineRelocation(".text", 40U, 277U, "__dso_handle", 0L),
-        MachineRelocation(".data.__dso_handle", 0U, 257U, "__dso_handle", 0L),
-        MachineRelocation(".fini_array", 0U, 257U, "__wl_dso_fini", 0L)
-    ]);
+    ], relocs);
 }

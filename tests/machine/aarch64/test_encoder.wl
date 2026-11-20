@@ -73,6 +73,58 @@ func main() -> Int {
         return 1;
     }
 
+    let branches = a64_new_code_buffer();
+    if (!a64_compare_branch(ref branches, A64Register.X2, 40, true, false) ||
+        !a64_compare_branch(ref branches, A64Register.X16, 20, false, true) ||
+        !a64_compare_branch(ref branches, A64Register.X30, -4, true, true) ||
+        !a64_compare_branch(ref branches, A64Register.ZR, -1048576, false, false) ||
+        !a64_compare_branch(ref branches, A64Register.X0, 1048572, false, true) ||
+        read_u32(branches.bytes, 0) != 0x35000142U ||
+        read_u32(branches.bytes, 4) != 0xB40000B0U ||
+        read_u32(branches.bytes, 8) != 0xB5FFFFFEU ||
+        read_u32(branches.bytes, 12) != 0x3480001FU ||
+        read_u32(branches.bytes, 16) != 0xB47FFFE0U) {
+        print("FAIL: compare branch encoding");
+        return 1;
+    }
+
+    let length = branches.bytes.length();
+    if (a64_compare_branch(ref branches, A64Register.SP, 0, false, true) ||
+        a64_compare_branch(ref branches, A64Register.None, 0, false, true) ||
+        a64_compare_branch(ref branches, A64Register.V0, 0, false, true) ||
+        a64_compare_branch(ref branches, A64Register.X0, 2, false, true) ||
+        a64_compare_branch(ref branches, A64Register.X0, -1048580, false, true) ||
+        a64_compare_branch(ref branches, A64Register.X0, 1048576, false, true) ||
+        branches.bytes.length() != length) {
+        print("FAIL: invalid compare branch changed the code buffer");
+        return 1;
+    }
+
+    // patch both directions after emission, including a replacement of a nonzero immediate.
+    if (!a64_patch_compare_branch(ref branches, 0, 16) ||
+        !a64_patch_compare_branch(ref branches, 4, 0) ||
+        !a64_patch_compare_branch(ref branches, 8, 8) ||
+        read_u32(branches.bytes, 0) != 0x35000082U ||
+        read_u32(branches.bytes, 4) != 0xB4FFFFF0U ||
+        read_u32(branches.bytes, 8) != 0xB500001EU ||
+        a64_patch_compare_branch(ref branches, -4, 0) ||
+        a64_patch_compare_branch(ref branches, 2, 0) ||
+        a64_patch_compare_branch(ref branches, length, 0) ||
+        a64_patch_compare_branch(ref branches, 0, -4) ||
+        a64_patch_compare_branch(ref branches, 0, 2) ||
+        a64_patch_compare_branch(ref branches, 0, length + 4) ||
+        read_u32(branches.bytes, 0) != 0x35000082U) {
+        print("FAIL: compare branch target patch");
+        return 1;
+    }
+
+    if (!a64_return(ref branches, A64Register.X30) ||
+        a64_patch_compare_branch(ref branches, length, 0) ||
+        read_u32(branches.bytes, length) != 0xD65F03C0U) {
+        print("FAIL: compare branch patch accepted another instruction");
+        return 1;
+    }
+
     print("PASS: AArch64 instruction encoding");
     return 0;
 }

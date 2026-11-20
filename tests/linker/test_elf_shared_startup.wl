@@ -50,14 +50,27 @@ func main(argc: Int, ptr argv: String) -> Int {
 
     let code = object.sections[object.symbols[callback].section];
 
-    // Both conditional jumps land on ret, PC32 fields ending in an immediate
-    // use -5 rather than -4, otherwise they would address the next byte.
     if (machine == 183U) {
-        if (object.machine != machine || code.size != 56UL || code.relocs.length() != 6 ||
-            elf_read_u32(object.bytes, code.data.offset + 12) != 0x35000142U ||
-            elf_read_u32(object.bytes, code.data.offset + 32) != 0xB40000B0U ||
-            elf_read_u32(object.bytes, code.data.offset + 48) != 0xD61F0200U ||
-            elf_read_u32(object.bytes, code.data.offset + 52) != 0xD65F03C0U) { return 6; }
+        // retain the original instruction stream as a golden, the encoder must
+        // preserve the loader return address and both jumps must reach the same ret.
+        let words: Vector(UInt32) = [
+            0x90000001U, 0x91000021U, 0x39400022U, 0x35000142U,
+            0x52800022U, 0x39000022U, 0x90000010U, 0xF9400210U,
+            0xB40000B0U, 0x90000000U, 0x91000000U, 0xF9400000U,
+            0xD61F0200U, 0xD65F03C0U
+        ];
+        if (object.machine != machine || code.size != UInt64(words.length() * 4) || code.relocs.length() != 6) { return 6; }
+        for (let i = 0; i < words.length(); i++) {
+            if (elf_read_u32(object.bytes, code.data.offset + i * 4) != words[i]) { return 6; }
+        }
+        let offsets: Vector(UInt64) = [0UL, 4UL, 24UL, 28UL, 36UL, 40UL];
+        let kinds: Vector(UInt32) = [275U, 277U, 311U, 312U, 275U, 277U];
+        let symbols: Vector(Int) = [done, done, finalize, finalize, handle, handle];
+        for (let r = 0; r < code.relocs.length(); r++) {
+            let reloc = code.relocs[r];
+            if (reloc.offset != offsets[r] || reloc.kind != kinds[r] ||
+                reloc.symbol != symbols[r] || reloc.addend != 0L) { return 6; }
+        }
     } else if (code.size != 38UL || object.bytes[code.data.offset + 37] != Byte(195) ||
         9 + Int(object.bytes[code.data.offset + 8]) != 37 ||
         28 + Int(object.bytes[code.data.offset + 27]) != 37 ||

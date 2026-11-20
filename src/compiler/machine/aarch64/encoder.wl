@@ -714,6 +714,45 @@ func a64_conditional_branch(ref output: A64CodeBuffer, displacement: Int, condit
     return true;
 }
 
+func a64_compare_branch(ref output: A64CodeBuffer, register: A64Register, displacement: Int, nonzero: Bool, wide: Bool) -> Bool {
+// CBZ/CBNZ leave NZCV unchanged; the displacement is relative to this instruction
+    let reg = a64_gpr_code(register);
+    if (reg < 0 || register == A64Register.SP || displacement % 4 != 0 ||
+        displacement < -1048576 || displacement > 1048572) {
+        return false;
+    }
+
+    let immediate = Long(displacement / 4);
+    if (immediate < 0L) { immediate += 524288L; }
+    let word = 0x34000000U | ((UInt32(immediate) & 0x0007FFFFU) << 5U) | UInt32(reg);
+    if nonzero { word |= 0x01000000U; }
+    if wide { word |= 0x80000000U; }
+    a64_emit_u32(ref output, word);
+
+    return true;
+}
+
+func a64_patch_compare_branch(ref output: A64CodeBuffer, offset: Int, target: Int) -> Bool {
+// only replace the displacement, keep the register, width and zero/nonzero test
+    if (offset < 0 || offset % 4 != 0 || output.bytes.length() < 4 || offset > output.bytes.length() - 4 ||
+        target < 0 || target % 4 != 0 || target > output.bytes.length()) {
+        return false;
+    }
+
+    let displacement = Long(target) - Long(offset);
+    if (displacement < -1048576L || displacement > 1048572L) { return false; }
+
+    let word = UInt32(output.bytes[offset]) | (UInt32(output.bytes[offset + 1]) << 8U) |
+               (UInt32(output.bytes[offset + 2]) << 16U) | (UInt32(output.bytes[offset + 3]) << 24U);
+    if ((word & 0x7E000000U) != 0x34000000U) { return false; }
+
+    let immediate = displacement / 4L;
+    if (immediate < 0L) { immediate += 524288L; }
+    word = (word & 0xFF00001FU) | ((UInt32(immediate) & 0x0007FFFFU) << 5U);
+
+    return a64_patch_u32(ref output, offset, word);
+}
+
 func a64_patch_branch(ref output: A64CodeBuffer, offset: Int, target: Int, condition: A64Condition, conditional: Bool) -> Bool {
     if (offset < 0 || output.bytes.length() < 4 || offset > output.bytes.length() - 4) { return false; }
 

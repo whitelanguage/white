@@ -6,8 +6,8 @@ import read_elf, elf_name_matches from "reader.wl"
 import elf_a64_shared_start from "aarch64_startup.wl"
 
 
-func elf_shared_start_object(machine: UInt32) -> MachineObject {
-    if (machine == 183U) { return elf_a64_shared_start(); }
+func elf_shared_start_object(machine: UInt32) -> MachineObject? {
+    if (machine == 183U) { return elf_a64_shared_start()?; }
 
     // the callback tail-calls libc, so it needs neither a stack frame nor an FDE.
     // set completed before entering foreign code, recursive finalization must not
@@ -49,7 +49,10 @@ func elf_shared_start(machine: UInt32 = 62U) -> ElfResult {
 // emit the ELF64 shared-library startup/cleanup object
     if (machine != 62U && machine != 183U) { return ElfResult(message="Unsupported ELF shared startup machine"); }
 
-    let bytes = elf64_object(elf_shared_start_object(machine))?;
+    let input = elf_shared_start_object(machine)?;
+    catch(err) { return ElfResult(message="Cannot encode ELF shared startup instructions"); }
+
+    let bytes = elf64_object(input)?;
     catch(err) { return ElfResult(message="Cannot encode ELF shared startup"); }
 
     let read = read_elf(bytes);
