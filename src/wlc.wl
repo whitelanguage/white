@@ -73,7 +73,7 @@ func print_usage() -> Void {
     print("  --shared               Build a shared library (dll, so, dylib)");
     print("                        Windows DLL builds also write the corresponding .lib");
     print("  --backend <name>       Select the compiler backend (llvm, wir, or machine)");
-    print("  --linker <name>        Select clang (default) or white (Windows/Linux x64 machine)");
+    print("  --linker <name>        Select clang (default) or white (Windows x64, Linux x64/AArch64 machine)");
     print("                        Windows: COFF objects, archives and AMD64 short-format DLL import libraries");
     print("                        Linux: ELF objects, archives, shared libraries and supported input scripts");
     print("                        Linux cross links require target libraries via -L or --sysroot (glibc 2.34+)");
@@ -465,8 +465,9 @@ func main(argc: Int, ptr argv: String) -> Int {
     let native_link = cfg.linker == "white";
     if native_link {
         let target = WhitelangTarget.get_target_triple();
-        if (cfg.backend != "machine" || (target != "x86_64-pc-windows-msvc" && target != "x86_64-unknown-linux-gnu")) {
-            print("Error: --linker=white requires the Windows or Linux x64 machine backend.");
+        if (cfg.backend != "machine" || (target != "x86_64-pc-windows-msvc" &&
+            target != "x86_64-unknown-linux-gnu" && target != "aarch64-unknown-linux-gnu")) {
+            print("Error: --linker=white requires the Windows x64, Linux x64, or Linux AArch64 machine backend.");
             return 1;
         }
 

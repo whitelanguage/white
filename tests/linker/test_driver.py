@@ -89,7 +89,7 @@ def check_driver(compiler):
         assert output.read_bytes() == before
         for flags in (("unused.c",), ("--sysroot", root),
                       ("--ldflags", "-lkernel32"), ("--emit-wir",),
-                      ("--backend=llvm",), ("--target=aarch64-unknown-linux-gnu",)):
+                      ("--backend=llvm",), ("--target=armv7-unknown-linux-gnueabihf",)):
             assert "Error:" in build(args_source, *flags, success=False)
             assert output.read_bytes() == before
         for value in ("", "unknown"):

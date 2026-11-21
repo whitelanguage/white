@@ -42,9 +42,6 @@ func lower_program_to_machine(
          target != "aarch64-unknown-linux-gnu") || pointer_bits != 64) {
         return MachinePipelineResult(bytes=[], errors=["The machine backend does not support target '" + target + "'."]);
     }
-    if (native_link && target != "x86_64-pc-windows-msvc" && target != "x86_64-unknown-linux-gnu") {
-        return MachinePipelineResult(bytes=[], errors=["White linking requires the Windows or Linux x64 target."]);
-    }
 
     if verbose {
         print("Optimizing WIR (", opt_level, ")", sep="");

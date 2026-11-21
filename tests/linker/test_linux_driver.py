@@ -1,4 +1,4 @@
-"""Exercise the Linux x64 driver without an external linker, including native bootstrap."""
+"""Exercise Linux White linking, target-library isolation and native bootstrap."""
 import hashlib
 import os
 from pathlib import Path
@@ -8,8 +8,15 @@ import sys
 import tempfile
 
 
-def check_driver(compiler, image, opt='-O2', bootstrap=False):
+def check_driver(compiler, image, opt='-O2', bootstrap=False, target='x86_64-unknown-linux-gnu'):
     repo = Path(__file__).resolve().parents[2]
+    arm = target == 'aarch64-unknown-linux-gnu'
+    assert arm or target == 'x86_64-unknown-linux-gnu', target
+    machine = 183 if arm else 62
+    platform = 'linux/arm64' if arm else 'linux/amd64'
+    libdir = 'aarch64-linux-gnu' if arm else 'x86_64-linux-gnu'
+    interpreter = '/lib/ld-linux-aarch64.so.1' if arm else '/lib64/ld-linux-x86-64.so.2'
+    other_target = 'x86_64-unknown-linux-gnu' if arm else 'aarch64-unknown-linux-gnu'
     checks = 0
     with tempfile.TemporaryDirectory(prefix='white-linux-driver-') as temporary:
         root = Path(temporary)
@@ -23,31 +30,40 @@ def check_driver(compiler, image, opt='-O2', bootstrap=False):
             return text
 
         def docker(script, arguments=(), expected=0):
-            child = subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/amd64', '--network', 'none',
+            child = subprocess.run(['docker', 'run', '--rm', '--platform', platform, '--network', 'none',
                                     '--mount', f'type=bind,source={root},target=/inputs',
                                     '--mount', f'type=bind,source={repo},target=/repo,readonly',
                                     '--entrypoint', '/bin/sh', image, '-ec', script, 'driver-test', *arguments],
-                                   capture_output=True, timeout=240)
+                                   capture_output=True, timeout=600 if arm else 240)
             text = (child.stdout + child.stderr).decode('utf-8', errors='replace')
             assert child.returncode == expected, (script, child.returncode, text[:8000])
             return text
 
         # Keep the real GNU input scripts, including their AS_NEEDED groups and root-relative paths.
-        docker('mkdir -p /inputs/sysroot/lib/x86_64-linux-gnu /inputs/sysroot/usr/lib/x86_64-linux-gnu '
+        vector_math = '' if arm else f'/lib/{libdir}/libmvec.so.1 '
+        docker(f'mkdir -p /inputs/sysroot/lib/{libdir} /inputs/sysroot/usr/lib/{libdir} '
                '/inputs/sysroot/lib64; '
-               'cp -L /lib/x86_64-linux-gnu/libc.so.6 /lib/x86_64-linux-gnu/libm.so.6 '
-               '/lib/x86_64-linux-gnu/libmvec.so.1 /inputs/sysroot/lib/x86_64-linux-gnu/; '
-               'cp -L /usr/lib/x86_64-linux-gnu/libc.so /usr/lib/x86_64-linux-gnu/libm.so '
-               '/usr/lib/x86_64-linux-gnu/libc_nonshared.a /inputs/sysroot/usr/lib/x86_64-linux-gnu/; '
-               'cp -L /lib64/ld-linux-x86-64.so.2 /inputs/sysroot/lib64/')
+               f'cp -L /lib/{libdir}/libc.so.6 /lib/{libdir}/libm.so.6 '
+               f'{vector_math}/inputs/sysroot/lib/{libdir}/; '
+               f'cp -L /usr/lib/{libdir}/libc.so /usr/lib/{libdir}/libm.so '
+               f'/usr/lib/{libdir}/libc_nonshared.a /inputs/sysroot/usr/lib/{libdir}/; '
+               f'cp -L {interpreter} /inputs/sysroot{interpreter}')
 
-        flags = ['--backend=machine', '--linker=white', '--target=x86_64-unknown-linux-gnu',
+        flags = ['--backend=machine', '--linker=white', '--target=' + target,
                  '--sysroot', root / 'sysroot', opt]
 
         def build(source, output, extra=(), success=True):
             return local([compiler, source, *flags, *extra, '-o', output], success)
 
         def execute(output, args=(), expected=0):
+            raw = output.read_bytes()
+            assert struct.unpack_from('<HH', raw, 16) == (2, machine)
+            phoff = struct.unpack_from('<Q', raw, 32)[0]
+            phnum = struct.unpack_from('<H', raw, 56)[0]
+            headers = [struct.unpack_from('<IIQQQQQQ', raw, phoff + i * 56) for i in range(phnum)]
+            interp = [p for p in headers if p[0] == 3]
+            assert len(interp) == 1
+            assert raw[interp[0][2]:interp[0][2]+interp[0][5]] == interpreter.encode() + b'\0'
             text = docker(f'cp /inputs/{output.name} /tmp/white-run; chmod 755 /tmp/white-run; '
                           'cd /inputs; LD_LIBRARY_PATH=/inputs /tmp/white-run "$@"', args, expected)
             assert 'PASS:' in text, (output, text)
@@ -96,6 +112,7 @@ int main(void){
         library = root / 'libtest_lib_export.so'
         build(repo / 'tests/integration/ffi/test_lib_export.wl', library, ['--shared'])
         raw = library.read_bytes()
+        assert struct.unpack_from('<HH', raw, 16) == (3, machine)
         section_at = struct.unpack_from('<Q', raw, 40)[0]
         count = struct.unpack_from('<H', raw, 60)[0]
         assert section_at and count and struct.unpack_from('<H', raw, 58)[0] == 64
@@ -135,6 +152,7 @@ int main(void){
         obj = root / 'leaf.o'
         build(source, obj, ['-c'])
         assert obj.read_bytes()[:4] == b'\x7fELF'
+        assert struct.unpack_from('<HH', obj.read_bytes(), 16) == (1, machine)
         assert not list(root.glob('wlc_tmp_*')), list(root.iterdir())
         build(source, root / 'leaf', ['--keep-temps'])
         assert obj.exists() and not source.with_suffix('.ll').exists()
@@ -147,9 +165,9 @@ int main(void){
         direct = root / 'direct-libs'
         direct.mkdir()
         for lib in ('c', 'm'):
-            (direct / ('lib'+lib+'.so')).write_bytes((root/'sysroot/lib/x86_64-linux-gnu'/('lib'+lib+'.so.6')).read_bytes())
+            (direct / ('lib'+lib+'.so')).write_bytes((root/'sysroot/lib'/libdir/('lib'+lib+'.so.6')).read_bytes())
         assert 'Build success:' in local([compiler, source, '--backend=machine', '--linker=white',
-                                         '--target=x86_64-unknown-linux-gnu', '-L', direct, opt,
+                                         '--target=' + target, '-L', direct, opt,
                                          '-o', root/'explicit-path'])
         execute(root/'explicit-path')
         checks += 2
@@ -162,7 +180,7 @@ int main(void){
         for extra, message in [
             ([broken], 'LinkError:'), ([root / 'missing.so'], 'Could not open'),
             (['--ldflags', '-z now'], 'Error:'), (['--emit-wir'], 'Error:'),
-            (['--backend=llvm'], 'Error:'), (['--target=aarch64-unknown-linux-gnu'], 'Error:'),
+            (['--backend=llvm'], 'Error:'), (['--target=armv7-unknown-linux-gnueabihf'], 'Error:'),
             (['--sysroot', 'relative-root'], 'absolute host path'),
         ]:
             text = build(source, output, extra, False)
@@ -170,28 +188,50 @@ int main(void){
             assert output.read_bytes() == before
             checks += 1
 
+        wrong_object = root / 'wrong-machine.o'
+        local([compiler, source, '--backend=machine', '--target=' + other_target, opt, '-c', '-o', wrong_object])
+        text = build(source, output, [wrong_object], False)
+        assert 'different target machine' in text and 'InternalCompilerError' not in text, text
+        assert output.read_bytes() == before
+        checks += 1
+
         # Build the native driver on Windows, then remove PATH in its compile/link invocations.
         native = root / 'wlc-1'
+        print('building native driver', target, opt, flush=True)
         build(repo / 'src/wlc.wl', native)
-        docker('cp /inputs/wlc-1 /tmp/wlc; chmod 755 /tmp/wlc; cd /repo; '
+        text = docker('cp /inputs/wlc-1 /tmp/wlc; chmod 755 /tmp/wlc; cd /repo; /tmp/wlc --help; '
                'WL_PATH=/repo PATH= /tmp/wlc /inputs/leaf.wl --backend=machine --linker=white '
                f'{opt} -o /inputs/native-leaf; test -x /inputs/native-leaf; /inputs/native-leaf')
+        assert 'Linux x64/AArch64 machine' in text, text
         assert 'PASS:' in docker('/inputs/native-leaf')
+        checks += 1
+
+        # A native compiler cross-link must not inherit its host's default library root.
+        isolated = root / 'cross-no-path'
+        isolated.write_bytes(b'previous output')
+        text = docker('cp /inputs/wlc-1 /tmp/wlc; chmod 755 /tmp/wlc; cd /repo; '
+                      'WL_PATH=/repo PATH= /tmp/wlc /inputs/leaf.wl --backend=machine --linker=white '
+                      f'--target={other_target} {opt} -o /inputs/cross-no-path', expected=1)
+        assert 'Could not find ELF library' in text and 'InternalCompilerError' not in text, text
+        assert isolated.read_bytes() == b'previous output'
         checks += 1
         if bootstrap:
             for generation in (1, 2):
+                print('starting native bootstrap generation', generation+1, target, flush=True)
                 docker(f'cp /inputs/wlc-{generation} /tmp/wlc; chmod 755 /tmp/wlc; cd /repo; '
                        f'WL_PATH=/repo PATH= /tmp/wlc src/wlc.wl --backend=machine --linker=white {opt} '
                        f'-o /inputs/wlc-{generation+1}; test -x /inputs/wlc-{generation+1}')
-                print('Linux CLI bootstrap generation', generation+1, flush=True)
+                print(target, 'CLI bootstrap generation', generation+1, flush=True)
             second = (root / 'wlc-2').read_bytes()
             third = (root / 'wlc-3').read_bytes()
             assert second == third
             print('PASS: Linux CLI fixed point', len(third), hashlib.sha256(third).hexdigest(), flush=True)
             checks += 1
-    print(f'PASS: Linux x64 White linker driver ({checks} checks, {opt})')
+    print(f'PASS: Linux White linker driver ({checks} checks, {target}, {opt})')
 
 
 if __name__ == '__main__':
+    target = next((arg.split('=', 1)[1] for arg in sys.argv[4:] if arg.startswith('--target=')),
+                  'x86_64-unknown-linux-gnu')
     check_driver(Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3] if len(sys.argv)>3 else '-O2',
-                 '--bootstrap' in sys.argv[4:])
+                 '--bootstrap' in sys.argv[4:], target)
