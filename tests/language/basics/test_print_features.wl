@@ -20,7 +20,7 @@ func main() -> Int {
     print("Long:", 9223372036854775807);
     print("Float:", 3.14159);
     print("Bool:", true, "and", false);
-    print("Byte:", "A");
+    print("Byte:", Byte(65));
     print("");
 
     print("--- Unicode / Language Test ---");

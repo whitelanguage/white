@@ -267,7 +267,7 @@ func compile_print(ref c: Compiler, reg: String, type_id: Int, pos: Position, or
     }
 
     if (is_primitive_type(type_id)) {
-        if (type_id == TYPE_INT || type_id == TYPE_INT8 || type_id == TYPE_INT16 || type_id == TYPE_UINT16) {
+        if (type_id == TYPE_INT || type_id == TYPE_BYTE || type_id == TYPE_INT8 || type_id == TYPE_INT16 || type_id == TYPE_UINT16) {
             let temp_res: CompileResult = CompileResult(reg=reg, type=type_id, origin_type=origin_id, owns_ref=false, is_const_access=false);
             if (type_id != TYPE_INT) { temp_res = promote_to_int(ref c, temp_res); }
 

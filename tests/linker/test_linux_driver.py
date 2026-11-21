@@ -67,6 +67,7 @@ def check_driver(compiler, image, opt='-O2', bootstrap=False, target='x86_64-unk
             text = docker(f'cp /inputs/{output.name} /tmp/white-run; chmod 755 /tmp/white-run; '
                           'cd /inputs; LD_LIBRARY_PATH=/inputs /tmp/white-run "$@"', args, expected)
             assert 'PASS:' in text, (output, text)
+            return text
 
         sources = [
             'tests/integration/os/test_process_args.wl', 'tests/integration/os/test_main_callable.wl',
@@ -76,11 +77,15 @@ def check_driver(compiler, image, opt='-O2', bootstrap=False, target='x86_64-unk
             'tests/language/memory/test_json_lifetime.wl', 'tests/language/memory/test_union_arc.wl',
             'tests/language/types/test_typed_dict.wl', 'tests/language/types/test_wide_casts.wl',
             'tests/language/types/test_union_values.wl', 'tests/language/types/test_wide_division.wl',
+            'tests/language/basics/test_print_bytes.wl',
         ]
         for index, source in enumerate(sources):
             output = root / f'program-{index}'
             assert 'Build success:' in build(repo / source, output)
-            execute(output)
+            text = execute(output)
+            if source.endswith('test_print_bytes.wl'):
+                assert 'scalar: 0 127 128 255 255\n' in text, text
+                assert 'table:' + ''.join(f'{value},' for value in range(256)) + '\n' in text, text
             checks += 1
         execute(root / 'program-0', ('', 'hello world', '你好', 'quote" slash\\ tail'))
 
