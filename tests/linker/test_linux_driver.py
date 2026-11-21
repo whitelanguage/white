@@ -75,7 +75,7 @@ def check_driver(compiler, image, opt='-O2', bootstrap=False, target='x86_64-unk
             'tests/integration/os/test_process_run.wl', 'tests/language/memory/test_arc_lifecycle.wl',
             'tests/language/memory/test_json_lifetime.wl', 'tests/language/memory/test_union_arc.wl',
             'tests/language/types/test_typed_dict.wl', 'tests/language/types/test_wide_casts.wl',
-            'tests/language/types/test_union_values.wl',
+            'tests/language/types/test_union_values.wl', 'tests/language/types/test_wide_division.wl',
         ]
         for index, source in enumerate(sources):
             output = root / f'program-{index}'

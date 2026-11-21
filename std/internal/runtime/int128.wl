@@ -52,33 +52,41 @@ func uint128_rem(dividend: UInt128, divisor: UInt128) -> UInt128 {
     return remainder;
 }
 
+func __int128_magnitude(value: Int128) -> UInt128 {
+// handle signed minimum magnitude (2^127) without overflowing i128
+    if (value < Int128(0)) {
+        return UInt128(-(value + Int128(1))) + UInt128(1);
+    }
+
+    return UInt128(value);
+}
+
+func __int128_with_sign(magnitude: UInt128, negative: Bool) -> Int128 {
+    if (negative && magnitude != UInt128(0)) {
+        // subtract before checked narrowing so 2^127 stays representable.
+        return -Int128(magnitude - UInt128(1)) - Int128(1);
+    }
+
+    return Int128(magnitude);
+}
+
 @CompilerLink("int128_div")
 func int128_div(dividend: Int128, divisor: Int128) -> Int128 {
     let dividend_negative: Bool = dividend < Int128(0);
     let divisor_negative: Bool = divisor < Int128(0);
-    let dividend_magnitude: UInt128 = UInt128(dividend);
-    let divisor_magnitude: UInt128 = UInt128(divisor);
-    if dividend_negative { dividend_magnitude = UInt128(0) - dividend_magnitude; }
-    if divisor_negative { divisor_magnitude = UInt128(0) - divisor_magnitude; }
+    let dividend_magnitude: UInt128 = __int128_magnitude(dividend);
+    let divisor_magnitude: UInt128 = __int128_magnitude(divisor);
 
     let quotient: UInt128 = uint128_div(dividend_magnitude, divisor_magnitude);
-    if (dividend_negative != divisor_negative) {
-        return Int128(UInt128(0) - quotient);
-    }
-    return Int128(quotient);
+    return __int128_with_sign(quotient, dividend_negative != divisor_negative);
 }
 
 @CompilerLink("int128_rem")
 func int128_rem(dividend: Int128, divisor: Int128) -> Int128 {
     let dividend_negative: Bool = dividend < Int128(0);
-    let dividend_magnitude: UInt128 = UInt128(dividend);
-    let divisor_magnitude: UInt128 = UInt128(divisor);
-    if dividend_negative { dividend_magnitude = UInt128(0) - dividend_magnitude; }
-    if (divisor < Int128(0)) { divisor_magnitude = UInt128(0) - divisor_magnitude; }
+    let dividend_magnitude: UInt128 = __int128_magnitude(dividend);
+    let divisor_magnitude: UInt128 = __int128_magnitude(divisor);
 
     let remainder: UInt128 = uint128_rem(dividend_magnitude, divisor_magnitude);
-    if dividend_negative {
-        return Int128(UInt128(0) - remainder);
-    }
-    return Int128(remainder);
+    return __int128_with_sign(remainder, dividend_negative);
 }
