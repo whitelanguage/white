@@ -211,15 +211,22 @@ int main(void){
         assert 'PASS:' in docker('/inputs/native-leaf')
         checks += 1
 
-        # A native compiler cross-link must not inherit its host's default library root.
+        # Default cross links use bundled imports, explicit roots must never fall back to them.
         isolated = root / 'cross-no-path'
-        isolated.write_bytes(b'previous output')
         text = docker('cp /inputs/wlc-1 /tmp/wlc; chmod 755 /tmp/wlc; cd /repo; '
                       'WL_PATH=/repo PATH= /tmp/wlc /inputs/leaf.wl --backend=machine --linker=white '
+                      f'--target={other_target} {opt} -o /inputs/cross-no-path')
+        other_machine = 62 if arm else 183
+        assert struct.unpack_from('<HH', isolated.read_bytes(), 16) == (2, other_machine)
+        before_cross = isolated.read_bytes()
+        (root / 'empty-sysroot').mkdir()
+        text = docker('cp /inputs/wlc-1 /tmp/wlc; chmod 755 /tmp/wlc; cd /repo; '
+                      'WL_PATH=/repo PATH= /tmp/wlc /inputs/leaf.wl '
+                      '--backend=machine --linker=white --sysroot /inputs/empty-sysroot '
                       f'--target={other_target} {opt} -o /inputs/cross-no-path', expected=1)
         assert 'Could not find ELF library' in text and 'InternalCompilerError' not in text, text
-        assert isolated.read_bytes() == b'previous output'
-        checks += 1
+        assert isolated.read_bytes() == before_cross
+        checks += 2
         if bootstrap:
             for generation in (1, 2):
                 print('starting native bootstrap generation', generation+1, target, flush=True)

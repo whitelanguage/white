@@ -7,6 +7,7 @@ import read_elf, elf_read_u16 from "reader.wl"
 import read_elf_archive, elf_archive_magic from "archive.wl"
 import read_elf_shared from "shared.wl"
 import parse_elf_script from "script.wl"
+import elf_system_libc from "system.wl"
 
 
 struct ElfSearch(
@@ -15,7 +16,8 @@ struct ElfSearch(
     machine: UInt32 = 62U,
     active: Dict(String, Bool) = Dict(),
     files: Int = 0,
-    bytes: UInt64 = 0UL
+    bytes: UInt64 = 0UL,
+    system_imports: Bool = false
 )
 
 func elf_path_sep(byte: Byte) -> Bool {
@@ -121,6 +123,17 @@ func elf_discover_file(ref search: ElfSearch, ref result: ElfInputs, request: St
 
     if (request.length() == 0) {
         result.message = "Empty ELF input path";
+        return;
+    }
+
+    if (search.system_imports && origin.length() == 0 && request == "-lc") {
+        let described = elf_system_libc(search.machine);
+        if (described.library is null) {
+            result.message = described.message;
+            return;
+        }
+
+        result.items.append(ElfInput(ElfInputKind.Shared, "<White glibc imports>", needed, library=described.library));
         return;
     }
 
@@ -253,11 +266,16 @@ func elf_discover_file(ref search: ElfSearch, ref result: ElfInputs, request: St
     search.active.remove(path);
 }
 
-func discover_elf_inputs(requests: Vector(String), paths: Vector(String), sysroot: String = "", machine: UInt32 = 62U) -> ElfInputs {
+func discover_elf_inputs(requests: Vector(String), paths: Vector(String), sysroot: String = "", machine: UInt32 = 62U, system_imports: Bool = false) -> ElfInputs {
 // search explicit -L paths before target sysroot directories
     if (machine != 62U && machine != 183U) { return ElfInputs(message="ELF discovery requires an x64 or AArch64 target"); }
 
-    let search = ElfSearch(machine=machine);
+    if (system_imports && (paths.length() != 0 || sysroot.length() != 0)) {
+        return ElfInputs(message="Bundled ELF imports cannot override explicit target library paths");
+    }
+
+    let search = ElfSearch(machine=machine, system_imports=system_imports);
+
     if (sysroot.length() != 0) {
         if (!elf_absolute_path(sysroot)) { return ElfInputs(message="ELF sysroot must be an absolute host path"); }
 

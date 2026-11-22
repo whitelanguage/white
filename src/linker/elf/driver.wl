@@ -84,18 +84,21 @@ func link_linux(bytes: Vector(Byte), extra_files: Vector(String), output: String
         supplied.put(declaration.library, true);
     }
 
-    requests.append("-lm");
+    let bundled = sysroot.length() == 0 && paths.length() == 0;
+    if (!bundled) { requests.append("-lm"); }
+
     requests.append("-lc");
 
+    // explicit -L / --sysroot searches are authoritative; default SDK-free links
+    // rely on the built-in glibc import contract across all hosts.
     let root = sysroot;
-    // native defaults belong to the compiler host, cross links need explicit -L paths or a sysroot.
-    if (root.length() == 0 && sys.OS == sys.Os.Linux &&
+    if (!bundled && root.length() == 0 && sys.OS == sys.Os.Linux &&
         ((machine == 62U && sys.ARCH == sys.Arch.X86_64) ||
          (machine == 183U && sys.ARCH == sys.Arch.AArch64))) {
         root = "/";
     }
 
-    let discovered = discover_elf_inputs(requests, paths, root, machine);
+    let discovered = discover_elf_inputs(requests, paths, root, machine, bundled);
     if (discovered.message.length() != 0) {
         print("LinkError: " + discovered.message);
         return false;
