@@ -14,10 +14,8 @@ import write_dynamic_elf from "dynamic_writer.wl"
 import write_shared_elf from "shared_writer.wl"
 import ElfImageResult from "image_model.wl"
 import elf64_object from "../../compiler/machine/elf.wl"
-import write_link_output from "../driver.wl"
+import write_link_output from "../output.wl"
 
-
-extern func chmod(path: AnyPtr, mode: UInt32) -> Int from "C";
 
 func linux_output_name(path: String) -> String {
     for (let at = path.length() - 1; at >= 0; at--) {
@@ -166,23 +164,5 @@ func link_linux(bytes: Vector(Byte), extra_files: Vector(String), output: String
         print("Linking Linux ", arch, " ELF image with White", sep="");
     }
 
-    if (!write_link_output(output, image.bytes)) { return false; }
-
-    // isolate the POSIX target call behind a compile-time OS guard so Windows builds drop it.
-    if (sys.OS == sys.Os.Linux) {
-        if (!shared) {
-            let name: Vector(Byte) = [];
-            for (let byte = 0; byte < output.length(); byte++) {
-                name.append(output[byte]);
-            }
-
-            name.append(Byte(0));
-            if (chmod(AnyPtr(ref name[0]), 493U) != 0) {
-                print("LinkError: Could not set executable permissions on '" + output + "'.");
-                return false;
-            }
-        }
-    }
-
-    return true;
+    return write_link_output(output, image.bytes, !shared);
 }

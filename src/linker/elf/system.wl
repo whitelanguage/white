@@ -39,7 +39,7 @@ func elf_system_libc(machine: UInt32) -> ElfSharedResult {
     let names = [
         "malloc", "calloc", "realloc", "free", "write", "read", "getenv", "system", "exit",
         "__errno_location", "getpid", "fork", "execvp", "waitpid", "_exit", "fopen", "fclose",
-        "fread", "fwrite", "fseek", "ftell", "rewind", "remove", "chmod", "__cxa_finalize", "__libc_start_main"
+        "fread", "fwrite", "fseek", "ftell", "rewind", "remove", "rename", "chmod", "__cxa_finalize", "__libc_start_main"
     ];
     for (let i = 0; i < names.length(); i++) {
         let name = __elf_system_name(ref library, names[i]);

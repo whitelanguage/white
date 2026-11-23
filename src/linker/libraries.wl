@@ -3,6 +3,8 @@ import CoffArchive from "coff/archive_model.wl"
 import read_archive from "coff/archive.wl"
 import CoffDirectives from "coff/directives.wl"
 import find_link_library from "inputs.wl"
+import CoffObject from "coff/model.wl"
+import coff_object_source from "coff/diagnostics.wl"
 
 
 struct LinkLibraries(
@@ -13,7 +15,7 @@ struct LinkLibraries(
     cursor: Int = 0
 )
 
-func discover_default_libraries(ref libs: LinkLibraries, directives: CoffDirectives, paths: Vector(String), verbose: Bool) -> Bool {
+func discover_default_libraries(ref libs: LinkLibraries, directives: CoffDirectives, paths: Vector(String), verbose: Bool, objects: Vector(CoffObject)) -> Bool {
 // track visited library keys so cyclic /DEFAULTLIB directives terminate
     while (libs.cursor < directives.libraries.length()) {
         let request = directives.libraries[libs.cursor];
@@ -26,7 +28,7 @@ func discover_default_libraries(ref libs: LinkLibraries, directives: CoffDirecti
 
         let input = find_link_library(request.name, paths);
         if (input.message.length() != 0) {
-            print("LinkError: Default library '" + request.name + "' from object " + request.object + ": " + input.message);
+            print("LinkError: Default library '" + request.name + "' from " + coff_object_source(objects, request.object) + ": " + input.message);
             return false;
         }
 
@@ -38,6 +40,7 @@ func discover_default_libraries(ref libs: LinkLibraries, directives: CoffDirecti
         }
 
         let archive: CoffArchive = decoded.archive;
+        archive.source = input.path;
         libs.archives.append(archive);
         libs.paths.append(input.path);
         libs.default_keys.append(request.key);

@@ -9,6 +9,7 @@ struct CoffArchive(
     members: Vector(ArchiveMember) = [],
     symbols: Vector(ArchiveSymbol) = [],
     offsets: Dict(Int, Int) = Dict(),
-    buckets: Dict(UInt64, Int) = Dict()
+    buckets: Dict(UInt64, Int) = Dict(),
+    source: String = ""
 )
 struct ArchiveResult(archive: Optional(CoffArchive) = null, status: CoffError = CoffError.None, offset: Int = 0, message: String = "")

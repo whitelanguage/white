@@ -131,8 +131,9 @@ def check_libraries(compiler, llvm=None):
         assert len(empty_members) == 3 and len(empty_entries) == 3
         blocked = root / "blocked.lib"
         blocked.mkdir()
-        assert "Could not create" in invoke(source, "--backend=machine", "--linker=white", "--shared",
+        assert "Could not replace" in invoke(source, "--backend=machine", "--linker=white", "--shared",
                                              "-o", root / "blocked.dll", success=False)
+        assert not (root / "blocked.dll").exists() and blocked.is_dir()
 
         if llvm:
             tools = Path(llvm).resolve()

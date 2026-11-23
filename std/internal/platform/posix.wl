@@ -30,6 +30,7 @@ extern func fseek(stream: AnyPtr, offset: IntSize, origin: Int) -> Int from "C";
 extern func ftell(stream: AnyPtr) -> IntSize from "C";
 extern func rewind(stream: AnyPtr) -> Void from "C";
 extern func remove(filename: AnyPtr) -> Int from "C";
+extern func rename(source: AnyPtr, destination: AnyPtr) -> Int from "C";
 
 func last_errno() -> Int {
     let address: AnyPtr = nullptr;

@@ -11,6 +11,7 @@ import coff_alternate_queries from "alternates.wl"
 import coff_is_import, read_coff_import from "import_object.wl"
 import PeImport from "../pe/model.wl"
 import pe_import_symbol from "../pe/imports.wl"
+import coff_archive_source from "diagnostics.wl"
 
 
 struct ArchiveSelection(objects: Vector(CoffObject) = [], imports: Vector(PeImport) = [], errors: Vector(CoffLinkError) = [], library: Int = -1, pending_libraries: Bool = false)
@@ -145,7 +146,7 @@ func begin_archive_work(inputs: Vector(CoffObject)) -> ArchiveWork {
     if (aliases.length() != 0) { return ArchiveWork(errors=aliases); }
 
     // keep the synthetic query object out of the final linked object list.
-    let import_names = CoffObject();
+    let import_names = CoffObject(source="<COFF directive roots and imports>");
     let import_id = objects.length();
     let roots: Vector(CoffSymbolRef) = [];
 
@@ -276,7 +277,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                     let status = CoffLinkStatus.InvalidObject;
                     if (decoded_import.status == CoffError.UnsupportedObject) { status = CoffLinkStatus.Unsupported; }
                     return ArchiveSelection(library=lib, errors=[CoffLinkError(status=status, object=lib,
-                        offset=UInt32(span.offset + decoded_import.offset), message="Selected archive member: " + decoded_import.message)]);
+                        offset=UInt32(span.offset + decoded_import.offset), message="Selected archive member '" + coff_archive_source(archive, member_id) + "': " + decoded_import.message)]);
                 }
 
                 let entry: PeImport = decoded_import.entry;
@@ -298,10 +299,11 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                     let status = CoffLinkStatus.InvalidObject;
                     if (decoded.status == CoffError.UnsupportedObject) { status = CoffLinkStatus.Unsupported; }
                     return ArchiveSelection(library=lib, errors=[CoffLinkError(status=status, object=lib,
-                        offset=UInt32(span.offset + decoded.offset), message="Selected archive member: " + decoded.message)]);
+                        offset=UInt32(span.offset + decoded.offset), message="Selected archive member '" + coff_archive_source(archive, member_id) + "': " + decoded.message)]);
                 }
 
                 let member: CoffObject = decoded.object;
+                member.source = coff_archive_source(archive, member_id);
                 let id = state.objects.length();
                 let first_root = state.directives.roots.length();
                 let first_alias = state.directives.alternates.length();
@@ -310,6 +312,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                     for (let error_id = 0; error_id < state.directives.errors.length(); error_id++) {
                         state.directives.errors[error_id].offset += UInt32(span.offset);
                     }
+                    state.objects.append(member);
                     return ArchiveSelection(library=lib, errors=state.directives.errors);
                 }
 

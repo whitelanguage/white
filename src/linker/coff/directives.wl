@@ -284,7 +284,7 @@ func coff_add_directives(ref state: CoffDirectives, object: CoffObject, id: Int)
         let parsed = coff_directive_tokens(object, section.data);
         if (parsed.message.length() != 0) {
             state.errors.append(CoffLinkError(status=CoffLinkStatus.InvalidObject, object=id, section=sec,
-                offset=UInt32(parsed.offset), message=parsed.message));
+                offset=UInt32(parsed.offset), message=parsed.message, file_offset=true));
 
             return;
         }
@@ -334,7 +334,7 @@ func coff_add_directives(ref state: CoffDirectives, object: CoffObject, id: Int)
                         let key = coff_library_key(name)?;
                         catch(err) {
                             state.errors.append(CoffLinkError(status=CoffLinkStatus.InvalidObject, object=id, section=sec,
-                                offset=UInt32(token.offset), message="Could not allocate COFF library name"));
+                                offset=UInt32(token.offset), message="Could not allocate COFF library name", file_offset=true));
                             return;
                         }
                         if (coff_directive_is(option, "nodefaultlib")) {
@@ -368,7 +368,7 @@ func coff_add_directives(ref state: CoffDirectives, object: CoffObject, id: Int)
             }
 
             if (message.length() != 0) {
-                state.errors.append(CoffLinkError(status=status, object=id, section=sec, offset=UInt32(token.offset), message=message));
+                state.errors.append(CoffLinkError(status=status, object=id, section=sec, offset=UInt32(token.offset), message=message, file_offset=true));
                 return;
             }
         }

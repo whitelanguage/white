@@ -36,7 +36,7 @@ func check(machine: UInt32) -> Bool? {
     if (described.library is null) { return false; }
 
     let library: ElfShared = described.library;
-    if (library.machine != machine || library.symbols.length() != 26 || library.bytes.length() > 1024 ||
+    if (library.machine != machine || library.symbols.length() != 27 || library.bytes.length() > 1024 ||
         library.loads.length() != 0 || text(library.bytes, library.soname) != "libc.so.6") { return false; }
 
     let baseline = "GLIBC_2.2.5";

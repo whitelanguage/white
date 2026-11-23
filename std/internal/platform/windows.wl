@@ -51,6 +51,7 @@ extern "system" in "kernel32" {
     func WriteFile(hFile: AnyPtr, lpBuffer: AnyPtr, nNumberOfBytesToWrite: Int, lpNumberOfBytesWritten: AnyPtr, lpOverlapped: AnyPtr) -> Int;
     func SetFilePointerEx(hFile: AnyPtr, liDistanceToMove: Long, lpNewFilePointer: AnyPtr, dwMoveMethod: Int) -> Int;
     func DeleteFileW(lpFileName: AnyPtr) -> Int;
+    func MoveFileExW(existing: AnyPtr, destination: AnyPtr, flags: Int) -> Int;
     func ExitProcess(uExitCode: Int) -> Void;
     func GetStdHandle(nStdHandle: Int) -> AnyPtr;
     func SetConsoleCP(wCodePageID: Int) -> Int;

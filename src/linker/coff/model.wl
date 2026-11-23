@@ -42,7 +42,8 @@ struct CoffObject(
     symbols: Vector(CoffSymbol) = [],
     symbol_map: Vector(Int) = [],
     timestamp: UInt32 = 0U,
-    flags: UInt32 = 0U
+    flags: UInt32 = 0U,
+    source: String = ""
 )
 
 enum CoffError {

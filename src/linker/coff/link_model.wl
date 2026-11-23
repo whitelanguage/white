@@ -19,7 +19,8 @@ struct CoffLinkError(
     symbol: Int = -1,
     offset: UInt32 = 0U,
     other: CoffSymbolRef = CoffSymbolRef(),
-    message: String = ""
+    message: String = "",
+    file_offset: Bool = false
 )
 
 struct CoffSymbolResult(

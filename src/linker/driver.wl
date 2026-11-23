@@ -11,6 +11,8 @@ import PeImport, PeExport, PeOptions, PeImage from "pe/model.wl"
 import write_pe from "pe/writer.wl"
 import write_import_library from "pe/library.wl"
 import LinkInput, is_archive_name, read_link_input, find_link_library from "inputs.wl"
+import LinkOutput, write_link_outputs from "output.wl"
+import coff_link_diagnostic from "coff/diagnostics.wl"
 
 
 func windows_implib_path(output: String) -> String {
@@ -23,31 +25,6 @@ func windows_implib_path(output: String) -> String {
     return output + ".lib";
 }
 
-func write_link_output(path: String, bytes: Vector(Byte)) -> Bool {
-// propagate close() errors as well since buffered writes flush on close
-    let target = file.create(path)?;
-    catch(err) {
-        print("LinkError: Could not create '" + path + "'.");
-        return false;
-    }
-
-    target.write_bytes(bytes)?;
-    catch(err) {
-        target.close();
-        print("LinkError: Could not write '" + path + "'.");
-
-        return false;
-    }
-
-    target.close_checked()?;
-    catch(err) {
-        print("LinkError: Could not close '" + path + "'.");
-        return false;
-    }
-
-    return true;
-}
-
 func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vector(PeImport), exports: Vector(PeExport), output: String, shared: Bool, verbose: Bool, library_paths: Vector(String), libraries: Vector(String), gc_sections: Bool = false) -> Bool {
 // decode all inputs before touching the output file so errors leave any existing image intact
     let objects: Vector(CoffObject) = [];
@@ -55,11 +32,12 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
     let archive_paths: Vector(String) = [];
     let generated = read_coff(bytes);
     if (generated.object is null) {
-        print("LinkError: Generated COFF object: " + generated.message);
+        print("LinkError: Generated COFF object at byte " + generated.offset + ": " + generated.message);
         return false;
     }
 
     let primary: CoffObject = generated.object;
+    primary.source = "<machine output>";
     objects.append(primary);
 
     let inputs: Vector(LinkInput) = [];
@@ -107,6 +85,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
             }
 
             let archive: CoffArchive = decoded.archive;
+            archive.source = path;
             archives.append(archive);
             archive_paths.append(path);
         } else {
@@ -117,6 +96,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
             }
 
             let object: CoffObject = decoded.object;
+            object.source = path;
             objects.append(object);
         }
     }
@@ -124,7 +104,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
     let initial = coff_collect_directives(objects);
     if (initial.errors.length() != 0) {
         for (let bad = 0; bad < initial.errors.length(); bad++) {
-            print("LinkError: Object " + initial.errors[bad].object + ": " + initial.errors[bad].message);
+            print("LinkError: " + coff_link_diagnostic(objects, initial.errors[bad]));
         }
 
         return false;
@@ -143,12 +123,13 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
             }
 
             while true {
-                if (!discover_default_libraries(ref discovery, state.directives, library_paths, verbose)) { return false; }
+                if (!discover_default_libraries(ref discovery, state.directives, library_paths, verbose, state.objects)) { return false; }
                 let enabled = active_link_libraries(discovery, state.directives);
                 selected = resume_archive_work(ref state, discovery.archives, enabled);
                 if (!selected.pending_libraries || selected.errors.length() != 0) { break; }
             }
             archive_paths = discovery.paths;
+            if (selected.errors.length() != 0) { selected.objects = state.objects; }
         }
     }
 
@@ -156,9 +137,15 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
         for (let e = 0; e < selected.errors.length(); e++) {
             let diagnostic = selected.errors[e];
             if (selected.library >= 0) {
-                print("LinkError: '" + archive_paths[selected.library] + "' at byte " + diagnostic.offset + ": " + diagnostic.message);
+                if (selected.objects.length() != 0 && (diagnostic.symbol >= 0 || diagnostic.section >= 0)) {
+                    print("LinkError: In archive '" + archive_paths[selected.library] + "': " + coff_link_diagnostic(selected.objects, diagnostic));
+                } else {
+                    print("LinkError: '" + archive_paths[selected.library] + "' at byte " + diagnostic.offset + ": " + diagnostic.message);
+                }
             } else {
-                print("LinkError: Object " + diagnostic.object + ": " + diagnostic.message);
+                let sources = objects;
+                if (selected.objects.length() != 0) { sources = selected.objects; }
+                print("LinkError: " + coff_link_diagnostic(sources, diagnostic));
             }
         }
 
@@ -193,7 +180,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
     if (linked.errors.length() != 0) {
         for (let e = 0; e < linked.errors.length(); e++) {
             let diagnostic = linked.errors[e];
-            print("LinkError: Object " + diagnostic.object + ", section " + diagnostic.section + ": " + diagnostic.message);
+            print("LinkError: " + coff_link_diagnostic(objects, diagnostic));
         }
 
         return false;
@@ -219,9 +206,8 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
         library_path = windows_implib_path(output);
     }
 
-    // encode both PE and import library in memory before writing either file.
-    if (!write_link_output(output, ready.bytes)) { return false; }
-    if (shared && !write_link_output(library_path, library)) { return false; }
+    let outputs = [LinkOutput(output, ready.bytes)];
+    if shared { outputs.append(LinkOutput(library_path, library)); }
 
-    return true;
+    return write_link_outputs(outputs);
 }

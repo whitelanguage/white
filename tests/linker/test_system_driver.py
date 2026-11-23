@@ -69,6 +69,13 @@ def check_system(compiler, image, target, opt='-O2', bootstrap=False):
             assert 'PASS:' in text, (source, text)
             checks += 1
 
+        files = root / 'output-files'
+        build(repo / 'tests/fixtures/linker/output_files.wl', files)
+        assert 'PASS:' in docker('cp /inputs/output-files /tmp/output-files; chmod 755 /tmp/output-files; '
+                                 'mkdir /inputs/file-cases; /tmp/output-files /inputs/file-cases; '
+                                 'test -z "$(ls -A /inputs/file-cases)"')
+        checks += 1
+
         # Compare declared versions with actual target exports, independently of White's decoder.
         helper = root / 'describe'
         build(repo / 'tests/linker/test_elf_system.wl', helper)

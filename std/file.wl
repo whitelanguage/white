@@ -96,6 +96,7 @@ class File {
             if (mode.starts_with("w")) {
                 access = windows.GENERIC_WRITE;
                 disposition = windows.CREATE_ALWAYS;
+                if (mode.ends_with("x")) { disposition = 1; } // CREATE_NEW, an existing name must survive
             } else if (mode.starts_with("a")) {
                 access = windows.GENERIC_WRITE;
                 disposition = windows.OPEN_ALWAYS;
@@ -462,6 +463,50 @@ func create(path: String) -> File? {
         throw result.last_error();
     }
     return result;
+}
+
+func create_new(path: String) -> File? {
+// create sibling file exclusively (O_CREAT | O_EXCL, no symlink follow)
+    let result = File(path, "wbx");
+    if (!result.is_open()) {
+        throw result.last_error();
+    }
+
+    return result;
+}
+
+func rename(source: String, destination: String) -> Void? {
+// atomically replace destination on the same filesystem (no cross-device copy fallback)
+    if (!runtime_string.is_native_text(source) || !runtime_string.is_native_text(destination)) {
+        throw Error.InvalidPath;
+    }
+    if (sys.OS == sys.Os.Windows) {
+        let old_path = windows.utf8_to_utf16(source);
+        if (old_path is nullptr) { throw __last_error(); }
+
+        let new_path = windows.utf8_to_utf16(destination);
+        if (new_path is nullptr) {
+            let err = __last_error();
+            windows.free_utf16(old_path);
+            throw err;
+        }
+
+        let moved = windows.MoveFileExW(old_path, new_path, 1); // MOVEFILE_REPLACE_EXISTING
+        let err = Error.None;
+        if (moved == 0) { err = __last_error(); }
+
+        windows.free_utf16(old_path);
+        windows.free_utf16(new_path);
+        if (moved == 0) { throw err; }
+
+        return;
+    }
+
+    if (posix.rename(runtime_string.data(source), runtime_string.data(destination)) != 0) {
+        throw __last_error();
+    }
+
+    return;
 }
 
 func append(path: String) -> File? {
