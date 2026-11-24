@@ -1162,7 +1162,10 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             found = true;
         } else if (c.global_func_aliases.lookup(lookup_name) is !null) {
             let real_name: Optional(String) = c.global_func_aliases.lookup(lookup_name);
-            if (real_name is null) { i++; continue; }
+            if (real_name is null) {
+                i++;
+                continue;
+            }
             let existing_f: Optional(String) = c.current_file_func_aliases.lookup(target_name);
             if (existing_f is !null && keep_existing) { }
             else if (existing_f is !null && existing_f != real_name) {
@@ -1182,7 +1185,10 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             found = true;
         } else if (c.global_type_aliases.lookup(lookup_name) is !null) {
             let real_name: Optional(String) = c.global_type_aliases.lookup(lookup_name);
-            if (real_name is null) { i++; continue; }
+            if (real_name is null) {
+                i++;
+                continue;
+            }
             let existing_s: Optional(String) = c.current_file_type_aliases.lookup(target_name);
             if (existing_s is !null && keep_existing) { }
             else if (existing_s is !null && existing_s != real_name) {
@@ -1202,7 +1208,10 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             found = true;
         } else if (c.global_var_aliases.lookup(lookup_name) is !null) {
             let real_name: Optional(String) = c.global_var_aliases.lookup(lookup_name);
-            if (real_name is null) { i++; continue; }
+            if (real_name is null) {
+                i++;
+                continue;
+            }
             let existing_g: Optional(String) = c.current_file_global_aliases.lookup(target_name);
             if (existing_g is !null && keep_existing) { }
             else if (existing_g is !null && existing_g != real_name) {
@@ -3062,31 +3071,35 @@ func expr_type_slice_access(ref c: Compiler, node: NodeID) -> Int {
     return 0;
 }
 
+func check_try_operand(ref c: Compiler, type_id: Int, expr: NodeID, pos: Position) -> Bool {
+// void expressions have no result register, check the source type before treating a missing register as failure
+    if (type_id == TYPE_POISON) { return false; }
+    if (is_fallible_type(ref c, type_id)) { return true; }
+
+    if (has_node(expr) && node_tag(expr) == NODE_CALL) {
+        let call = get_call_node(ref c.arena, expr);
+        if (has_node(call.callee) && node_tag(call.callee) == NODE_VAR_ACCESS) {
+            let callee = get_var_access_node(ref c.arena, call.callee);
+            let target = get_cast_target(ref c, callee.name_tok.value);
+            if (target != 0) {
+                throw_invalid_syntax(pos, "Conversion to " + get_type_name(ref c, target) + " cannot fail; remove '?'");
+                return false;
+            }
+        }
+    }
+
+    throw_type_error(pos, "Cannot use '?' on a non-fallible value of type " + get_type_name(ref c, type_id) + ".");
+    return false;
+}
+
 func expr_type_try_unwrap(ref c: Compiler, node: NodeID) -> Int {
     let t_node: TryUnwrapNode = get_try_unwrap_node(ref c.arena, node);
     let base_type: Int = get_expr_type(ref c, t_node.expr);
     // the entry-slot walk can reach this before a guard resolves the receiver.
     if (base_type == 0 || base_type == TYPE_POISON) { return base_type; }
-    if (is_fallible_type(ref c, base_type)) {
-        return get_inner_fallible_type(ref c, base_type);
-    }
+    if (!check_try_operand(ref c, base_type, t_node.expr, t_node.pos)) { return TYPE_POISON; }
 
-    let expr_base: Int = node_tag(t_node.expr);
-    if (expr_base == NODE_CALL) {
-        let call: CallNode = get_call_node(ref c.arena, t_node.expr);
-        let callee_base: Int = node_tag(call.callee);
-        if (callee_base == NODE_VAR_ACCESS) {
-            let callee: VarAccessNode = get_var_access_node(ref c.arena, call.callee);
-            let target_type: Int = get_cast_target(ref c, callee.name_tok.value);
-            if (target_type != 0) {
-                throw_invalid_syntax(t_node.pos, "conversion to " + get_type_name(ref c, target_type) + " cannot fail; remove '?'");
-                return 0;
-            }
-        }
-    }
-
-    throw_invalid_syntax(t_node.pos, "Cannot use '?' on a non-fallible type.");
-    return 0;
+    return get_inner_fallible_type(ref c, base_type);
 }
 
 func expr_type_call(ref c: Compiler, node: NodeID) -> Int {

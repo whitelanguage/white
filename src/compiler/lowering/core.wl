@@ -4982,21 +4982,7 @@ func compile_try_unwrap(ref c: Compiler, node: TryUnwrapNode) -> CompileResult {
     }
 
     let fallible_type: Int = expr_res.type;
-    if (!is_fallible_type(ref c, fallible_type)) {
-        if (expr_base == NODE_CALL) {
-            let call: CallNode = get_call_node(ref c.arena, node.expr);
-            let callee_base: Int = node_tag(call.callee);
-            if (callee_base == NODE_VAR_ACCESS) {
-                let callee: VarAccessNode = get_var_access_node(ref c.arena, call.callee);
-                let target_type: Int = get_cast_target(ref c, callee.name_tok.value);
-                if (target_type != 0) {
-                    throw_invalid_syntax(node.pos, "Conversion to " + get_type_name(ref c, target_type) + " cannot fail; remove '?'");
-                    return void_result();
-                }
-            }
-        }
-
-        throw_invalid_syntax(node.pos, "Cannot use '?' on a non-fallible type.");
+    if (!check_try_operand(ref c, fallible_type, node.expr, node.pos)) {
         return void_result();
     }
 

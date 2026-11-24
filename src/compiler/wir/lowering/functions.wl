@@ -1030,27 +1030,10 @@ func wir_lower_try_unwrap(ref state: WirFunctionLowering, ref types: WirTypeMap,
         value = wir_lower_expr(ref state, ref types, ref source, ref program, node.expr);
     }
 
-    if (value.value == NO_WIR_VALUE) {
+    if (!check_try_operand(ref source, value.source_type, node.expr, node.pos)) {
         return wir_no_expr();
     }
-    if (!is_fallible_type(ref source, value.source_type)) {
-        let target_name: String = "";
-        if (has_node(node.expr) && node_tag(node.expr) == NODE_CALL) {
-            let call: CallNode = get_call_node(ref source.arena, node.expr);
-            if (has_node(call.callee) && node_tag(call.callee) == NODE_VAR_ACCESS) {
-                let callee: VarAccessNode = get_var_access_node(ref source.arena, call.callee);
-                let target_type: Int = get_cast_target(ref source, callee.name_tok.value);
-                if (target_type != 0) {
-                    target_name = get_type_name(ref source, target_type);
-                }
-            }
-        }
-        if (target_name.length() != 0) {
-            throw_invalid_syntax(node.pos, "Conversion to " + target_name + " cannot fail; remove '?'");
-        } else {
-            throw_invalid_syntax(node.pos, "Cannot use '?' on a non-fallible type.");
-        }
-
+    if (value.value == NO_WIR_VALUE) {
         return wir_no_expr();
     }
 
