@@ -368,6 +368,16 @@ func a64_materialize(
     if (register == A64Register.None) { return register; }
 
     let bits: UInt64 = UInt64(value.integer & UInt128(18446744073709551615UL));
+    let int_bits = a64_integer_bits(ref program, value.type_id);
+    if (int_bits > 0 && int_bits < 32) {
+        // narrow loads and casts use an extended W register, constants must use the same representation.
+        // fold this here so a negative i8/i16 constant does not need a separate SXTB/SXTH instruction.
+        let mask = (1UL << UInt64(int_bits)) - 1UL;
+        bits &= mask;
+        if (a64_integer_signed(ref program, value.type_id) && (bits & (1UL << UInt64(int_bits - 1))) != 0UL) {
+            bits |= 4294967295UL ^ mask;
+        }
+    }
     if (!a64_mov_immediate(ref output, register, bits, width == 64)) {
         return A64Register.None;
     }
