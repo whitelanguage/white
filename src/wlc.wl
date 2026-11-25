@@ -44,7 +44,8 @@ struct CompilerConfig(
     backend         : String,
     linker          : String,
     target_triple   : String,
-    sysroot         : String
+    sysroot         : String,
+    windows_gui     : Bool = false
 )
 
 func print_usage() -> Void {
@@ -72,11 +73,12 @@ func print_usage() -> Void {
     print("  --keep-temps           Do not delete intermediate LLVM IR files");
     print("  --shared               Build a shared library (dll, so, dylib)");
     print("                        Windows DLL builds also write the corresponding .lib");
+    print("  -mwindows              Build a Windows GUI executable without an automatic console");
     print("  --backend <name>       Select the compiler backend (llvm, wir, or machine)");
     print("  --linker <name>        Select clang (default) or white (Windows x64, Linux x64/AArch64 machine)");
     print("                        Windows: COFF objects, archives and AMD64 short-format DLL import libraries");
     print("                        Linux: ELF objects, archives, shared libraries and supported input scripts");
-    print("                        Linux cross links require target libraries via -L or --sysroot (glibc 2.34+)");
+    print("                        Linux: bundled std imports need no target SDK, runtime requires glibc 2.34+");
     print("  --target <triple>      Build for a supported target triple");
     print("  --target-help          Display supported target triples");
     print("  --sysroot <dir>        Use <dir> as the target system root");
@@ -289,6 +291,7 @@ func main(argc: Int, ptr argv: String) -> Int {
         }
         else if (arg == "-S") { cfg.is_asm_only = true; }
         else if (arg == "--shared") { cfg.is_shared = true; }
+        else if (arg == "-mwindows") { cfg.windows_gui = true; }
         else if (arg == "--emit-llvm") {
             cfg.is_emit_llvm = true;
         }
@@ -445,6 +448,18 @@ func main(argc: Int, ptr argv: String) -> Int {
         print("Run 'wlc --target-help' to list supported targets.");
 
         return 1;
+    }
+
+    if (cfg.windows_gui) {
+        if (WhitelangTarget.get_target_os() != sys.Os.Windows) {
+            print("Error: -mwindows requires a Windows target.");
+            return 1;
+        }
+
+        if (cfg.is_shared || cfg.is_compile_only || cfg.is_asm_only || cfg.is_emit_llvm || cfg.is_emit_wir) {
+            print("Error: -mwindows requires executable output, it cannot be combined with --shared, -c, -S, --emit-llvm, or --emit-wir.");
+            return 1;
+        }
     }
 
     if (cfg.backend == "machine") {
@@ -749,7 +764,7 @@ func main(argc: Int, ptr argv: String) -> Int {
         if (WhitelangTarget.get_target_os() == sys.Os.Linux) {
             linked = link_linux(machine_bytes, cfg.extra_files, cfg.output_file, cfg.is_shared, cfg.verbose, cfg.library_paths, compiler.extern_libraries, cfg.sysroot);
         } else {
-            linked = link_windows(machine_bytes, cfg.extra_files, machine_imports, machine_exports, cfg.output_file, cfg.is_shared, cfg.verbose, cfg.library_paths, compiler.extra_libs, cfg.opt_level == "-Os" || cfg.opt_level == "-Oz");
+            linked = link_windows(machine_bytes, cfg.extra_files, machine_imports, machine_exports, cfg.output_file, cfg.is_shared, cfg.verbose, cfg.library_paths, compiler.extra_libs, cfg.opt_level == "-Os" || cfg.opt_level == "-Oz", cfg.windows_gui);
         }
 
         if (!linked) {
@@ -914,6 +929,7 @@ func main(argc: Int, ptr argv: String) -> Int {
         }
 
         if (WhitelangTarget.get_target_os() == sys.Os.Windows) {
+            // White's startup owns argument conversion and process exit, GUI output keeps that entry.
             clang_args.append("-nostdlib");
             clang_args.append("-Xlinker");
             if (using_mingw_linker && cfg.is_shared) {
@@ -921,13 +937,15 @@ func main(argc: Int, ptr argv: String) -> Int {
             } else if (using_mingw_linker) {
                 clang_args.append("--entry=mainCRTStartup");
                 clang_args.append("-Xlinker");
-                clang_args.append("--subsystem=console");
+                if (cfg.windows_gui) { clang_args.append("--subsystem=windows"); }
+                else { clang_args.append("--subsystem=console"); }
             } else if (cfg.is_shared) {
                 clang_args.append("/entry:DllMainCRTStartup");
             } else {
                 clang_args.append("/entry:mainCRTStartup");
                 clang_args.append("-Xlinker");
-                clang_args.append("/subsystem:console");
+                if (cfg.windows_gui) { clang_args.append("/subsystem:windows"); }
+                else { clang_args.append("/subsystem:console"); }
             }
             clang_args.append("-lkernel32");
             clang_args.append("-lshell32");

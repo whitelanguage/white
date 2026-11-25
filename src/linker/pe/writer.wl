@@ -96,7 +96,7 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
     coff_put_word(bytes, header + 56, 4, UInt64(layout.image_size));
     coff_put_word(bytes, header + 60, 4, UInt64(layout.headers_size));
 
-    coff_put_word(bytes, header + 68, 2, 3UL); // console subsystem
+    coff_put_word(bytes, header + 68, 2, UInt64(options.subsystem));
     let dll_flags = 33024UL; // NX and terminal-server aware
     if (!fixed) { dll_flags |= 96UL; } // ASLR and high-entropy VA, only DIR64 fields reach this case
     coff_put_word(bytes, header + 70, 2, dll_flags);
@@ -136,6 +136,9 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
 
 func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageResult {
 // link COFF objects in memory into a PE32+ image without touching the filesystem
+    if (options.subsystem != 2U && options.subsystem != 3U) {
+        return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Unsupported PE subsystem, expected Windows GUI or console");
+    }
     if ((options.entry.length() == 0 && !options.is_dll) || (options.image_base & 65535UL) != 0UL || options.stack_commit == 0UL ||
         options.stack_reserve < options.stack_commit || options.heap_commit == 0UL || options.heap_reserve < options.heap_commit) {
         return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Invalid PE image options");

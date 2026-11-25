@@ -27,7 +27,8 @@ struct PeOptions(
     image_name: String = "white.exe",
     is_dll: Bool = false,
     libraries_ready: Bool = false,
-    gc_sections: Bool = false
+    gc_sections: Bool = false,
+    subsystem: UInt32 = 3U
 )
 
 struct PeInput(object: Int, section: Int)
