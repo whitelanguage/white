@@ -92,24 +92,9 @@ func x86_lower_module(ref program: WirModule, verbose: Bool = false, native_link
     let object = X86Object(sections=[], symbols=symbols, relocations=relocations);
     let output: X86CodeBuffer = x86_new_code_buffer();
     let reachable: WirReachability = wir_reachable_symbols(program);
-
-    if sectioned {
-        let count = 0;
-        for (let n = 0; n < program.arena.functions.length(); n++) {
-            let function = program.arena.functions[n];
-            if (reachable.functions[n] && (function.linkage != WirLinkage.External || x86_is_memop(function.name))) { count++; }
-        }
-
-        // one code and up to two unwind sections per function, leave room for readonly and writable data.
-        // a size optimization must not make a large program exceed ordinary COFF's section limit.
-        if (count > 10921) {
-            sectioned = false;
-            if verbose { print("Keeping packed text within the ordinary COFF section limit"); }
-        }
-    }
-
     let retain_function: WirFuncID = x86_find_function(ref program, "__wl_retain");
     let release_function: WirFuncID = x86_find_function(ref program, "__wl_release");
+
     // checks share two runtime targets, resolve them once rather than searching
     // every function name again for each checked load and index operation.
     let null_function: WirFuncID = x86_find_function(ref program, "__wl_fail_null");

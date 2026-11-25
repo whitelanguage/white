@@ -93,12 +93,14 @@ func coff_section_name(ref output: Vector(Byte), name: String, offsets: Dict(Str
     return coff_emit_name(ref output, "/" + offset, 8);
 }
 
-func coff_emit_section_def(ref output: Vector(Byte), section: X86CodeSection, number: Int, parent: Int, count: Int, offsets: Dict(String, Int)) -> Bool {
+func coff_emit_section_def(ref output: Vector(Byte), section: X86CodeSection, number: Int, parent: Int, count: Int, offsets: Dict(String, Int), bigobj: Bool = false) -> Bool {
 // a COMDAT definition precedes its key symbol, associative auxiliaries carry the owner's section number
     if (!coff_emit_symbol_name(ref output, section.name, offsets)) { return false; }
 
     coff_emit_u32(ref output, 0U);
-    coff_emit_u16(ref output, UInt32(number));
+    if bigobj { coff_emit_u32(ref output, UInt32(number)); }
+    else { coff_emit_u16(ref output, UInt32(number)); }
+
     coff_emit_u16(ref output, 0U);
     output.append(Byte(3));
     output.append(Byte(1));
@@ -109,10 +111,11 @@ func coff_emit_section_def(ref output: Vector(Byte), section: X86CodeSection, nu
     coff_emit_u16(ref output, UInt32(relocs));
     coff_emit_u16(ref output, 0U);
     coff_emit_u32(ref output, 0U);
-    coff_emit_u16(ref output, UInt32(parent + 1));
+    coff_emit_u16(ref output, UInt32(parent + 1) & 65535U);
     output.append(Byte(section.comdat));
     output.append(Byte(0));
-    coff_emit_u16(ref output, 0U);
+    coff_emit_u16(ref output, UInt32(parent + 1) >> 16U);
+    if bigobj { coff_emit_u16(ref output, 0U); }
 
     return true;
 }
@@ -120,13 +123,30 @@ func coff_emit_section_def(ref output: Vector(Byte), section: X86CodeSection, nu
 func coff_object(input: X86Object) -> Vector(Byte)? {
     let plan = coff_plan(input)?;
     let output: Vector(Byte) = [];
-    coff_emit_u16(ref output, 34404U);
-    coff_emit_u16(ref output, UInt32(input.sections.length()));
-    coff_emit_u32(ref output, 0U);
-    coff_emit_u32(ref output, plan.symbol_offset);
-    coff_emit_u32(ref output, UInt32(input.symbols.length() + plan.aux_count));
-    coff_emit_u16(ref output, 0U);
-    coff_emit_u16(ref output, 4U);
+    if (plan.bigobj) {
+        coff_emit_u16(ref output, 0U);
+        coff_emit_u16(ref output, 65535U);
+        coff_emit_u16(ref output, 2U);
+        coff_emit_u16(ref output, 34404U);
+        coff_emit_u32(ref output, 0U);
+        // the anonymous-object signature is shared with imports; this class identifies bigobj.
+        coff_emit_u32(ref output, 0xD1BAA1C7U);
+        coff_emit_u32(ref output, 0x4BA9BAEEU);
+        coff_emit_u32(ref output, 0xF6FA20AFU);
+        coff_emit_u32(ref output, 0xB8DCA46AU);
+        for (let unused = 0; unused < 4; unused++) { coff_emit_u32(ref output, 0U); }
+        coff_emit_u32(ref output, UInt32(input.sections.length()));
+        coff_emit_u32(ref output, plan.symbol_offset);
+        coff_emit_u32(ref output, UInt32(input.symbols.length() + plan.aux_count));
+    } else {
+        coff_emit_u16(ref output, 34404U);
+        coff_emit_u16(ref output, UInt32(input.sections.length()));
+        coff_emit_u32(ref output, 0U);
+        coff_emit_u32(ref output, plan.symbol_offset);
+        coff_emit_u32(ref output, UInt32(input.symbols.length() + plan.aux_count));
+        coff_emit_u16(ref output, 0U);
+        coff_emit_u16(ref output, 4U);
+    }
 
     for (let i = 0; i < input.sections.length(); i++) {
         let section = input.sections[i];
@@ -200,7 +220,7 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
     for (let def = 0; def < input.sections.length(); def++) {
         let section = input.sections[def];
         if (section.comdat != 0U &&
-            !coff_emit_section_def(ref output, section, def + 1, plan.parents[def], plan.counts[def], plan.name_offsets)) {
+            !coff_emit_section_def(ref output, section, def + 1, plan.parents[def], plan.counts[def], plan.name_offsets, plan.bigobj)) {
             throw Error.InvalidArgument;
         }
     }
@@ -219,7 +239,9 @@ func coff_object(input: X86Object) -> Vector(Byte)? {
         }
 
         coff_emit_u32(ref output, value);
-        coff_emit_u16(ref output, UInt32(section + 1));
+        if (plan.bigobj) { coff_emit_u32(ref output, UInt32(section + 1)); }
+        else { coff_emit_u16(ref output, UInt32(section + 1)); }
+
         coff_emit_u16(ref output, type);
         let storage = Byte(3);
         if (symbol.external) { storage = Byte(2); }

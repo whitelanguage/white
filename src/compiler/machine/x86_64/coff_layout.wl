@@ -16,7 +16,9 @@ struct CoffWritePlan(
     next: Vector(Int) = [],
     raw_offsets: Vector(UInt32) = [],
     relocation_offsets: Vector(UInt32) = [],
-    symbol_offset: UInt32 = 0U
+    symbol_offset: UInt32 = 0U,
+    bigobj: Bool = false,
+    symbol_size: Int = 18
 )
 
 func coff_valid_name(name: String) -> Bool {
@@ -83,11 +85,21 @@ func coff_plan_parents(input: X86Object, ref plan: CoffWritePlan) -> Void? {
 
 func coff_plan(input: X86Object) -> CoffWritePlan? {
 // index once, thousands of function sections must not rescan all relocations or symbols
-    if (input.sections.length() == 0 || input.sections.length() > 32767 || input.symbols.length() == 0) {
+    if (input.sections.length() == 0 || input.symbols.length() == 0) {
         throw Error.InvalidArgument;
     }
 
     let plan = CoffWritePlan();
+    let header_size = 20;
+
+    if (input.sections.length() > 32767) {
+        plan.bigobj = true;
+        plan.symbol_size = 20;
+        header_size = 56;
+    }
+
+    if (Long(header_size) + Long(input.sections.length()) * 40L > 2147483647L) { throw Error.Overflow; }
+
     let leaders: Vector(Bool) = [];
 
     for (let i = 0; i < input.sections.length(); i++) {
@@ -102,7 +114,12 @@ func coff_plan(input: X86Object) -> CoffWritePlan? {
         plan.counts.append(0);
         plan.heads.append(-1);
         leaders.append(false);
-        if (section.comdat != 0U) { plan.aux_count += 2; }
+        if (section.comdat != 0U) {
+            if (plan.aux_count > 2147483645) { throw Error.Overflow; }
+
+            plan.aux_count += 2;
+        }
+
         if (section.name.length() > 8 || section.name[0] == Byte(47)) {
             coff_add_name(ref plan, section.name)?;
             let offset = plan.name_offsets.get(section.name)?;
@@ -176,7 +193,7 @@ func coff_plan(input: X86Object) -> CoffWritePlan? {
         plan.counts[section] = plan.counts[section] + 1;
     }
 
-    let offset = 20L + Long(input.sections.length()) * 40L;
+    let offset = Long(header_size) + Long(input.sections.length()) * 40L;
     for (let sec = 0; sec < input.sections.length(); sec++) {
         plan.raw_offsets.append(UInt32(offset));
         offset += Long(input.sections[sec].bytes.length());
@@ -189,7 +206,7 @@ func coff_plan(input: X86Object) -> CoffWritePlan? {
     }
 
     plan.symbol_offset = UInt32(offset);
-    offset += (Long(input.symbols.length()) + Long(plan.aux_count)) * 18L;
+    offset += (Long(input.symbols.length()) + Long(plan.aux_count)) * Long(plan.symbol_size);
     if (offset + plan.string_size > 2147483647L) { throw Error.Overflow; }
 
     return plan;

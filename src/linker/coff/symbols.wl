@@ -272,8 +272,9 @@ func coff_resolve_symbols(objects: Vector(CoffObject), required: Optional(Vector
             }
 
             if (symbol.storage == Byte(105)) {
-                if (symbol.section != 0 || symbol.value != 0U || symbol.aux.size != 18 ||
-                    !coff_range(object.bytes.length(), Long(symbol.aux.offset), 18L, 1) ||
+                if (symbol.section != 0 || symbol.value != 0U || symbol.aux.size != object.symbol_size ||
+                    (object.symbol_size != 18 && object.symbol_size != 20) ||
+                    !coff_range(object.bytes.length(), Long(symbol.aux.offset), Long(object.symbol_size), 1) ||
                     symbol.weak_target < 0 || symbol.weak_target >= object.symbols.length()) {
                     result.errors.append(CoffLinkError(status=CoffLinkStatus.InvalidObject, object=object_id, symbol=symbol_id, message="Invalid COFF weak external record"));
                 } else if (symbol.weak_search != 1U && symbol.weak_search != 2U && symbol.weak_search != 3U) {

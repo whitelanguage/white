@@ -10,12 +10,14 @@ import pe_import_dll from "../pe/imports.wl"
 struct CoffImportResult(entry: Optional(PeImport) = null, status: CoffError = CoffError.InvalidObject, offset: Int = 0, message: String = "")
 
 func coff_is_import(bytes: Vector(Byte)) -> Bool {
-    return bytes.length() >= 4 && coff_u16(bytes, 0) == 0U && coff_u16(bytes, 2) == 65535U;
+    // short import headers share the 0x0000/0xFFFF signature with bigobj; distinguish by class.
+    return bytes.length() >= 4 && coff_u16(bytes, 0) == 0U && coff_u16(bytes, 2) == 65535U &&
+           (bytes.length() < 6 || coff_u16(bytes, 4) < 2U);
 }
 
 func read_coff_import(bytes: Vector(Byte)) -> CoffImportResult {
 // decode a short COFF import library member into DLL/symbol metadata
-    if (bytes.length() < 20 || !coff_is_import(bytes)) {
+    if (bytes.length() < 20 || coff_u16(bytes, 0) != 0U || coff_u16(bytes, 2) != 65535U) {
         return CoffImportResult(message="Truncated or invalid COFF import header");
     }
     if (coff_u16(bytes, 4) != 0U) {
