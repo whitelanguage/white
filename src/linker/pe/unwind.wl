@@ -83,7 +83,9 @@ func pe_check_unwind(bytes: Vector(Byte), offset: Int, available: Int) -> PeUnwi
         if ((flags & 4) != 0 && opcode != 4 && opcode != 5 && opcode != 8 && opcode != 9) {
             return PeUnwindInfo(message="Chained unwind codes must only save registers");
         }
-        if (code_offset == 0 || code_offset > previous) { return PeUnwindInfo(message="Unwind codes must have descending prologue offsets"); }
+        if ((code_offset == 0 && opcode != 10) || code_offset > previous) {
+            return PeUnwindInfo(message="Unwind codes must have descending prologue offsets");
+        }
 
         previous = code_offset;
         if (opcode == 0) {
@@ -103,6 +105,12 @@ func pe_check_unwind(bytes: Vector(Byte), offset: Int, available: Int) -> PeUnwi
             slots = 2;
             if (opcode == 5 || opcode == 9) { slots = 3; }
             if (code_offset < first_save) { first_save = code_offset; }
+        } else if (opcode == 10) {
+            // interrupt frames predate the prologue, so their synthetic op can sit at
+            // offset 0 as the final unwind step.
+            if (info > 1 || i != count - 1) {
+                return PeUnwindInfo(message="Invalid machine-frame unwind operation");
+            }
         } else {
             return PeUnwindInfo(status=CoffLinkStatus.Unsupported, message="Unsupported AMD64 unwind operation");
         }

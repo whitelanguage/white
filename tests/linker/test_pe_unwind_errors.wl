@@ -33,7 +33,12 @@ func main() -> Int {
         [Byte(1), Byte(1), Byte(2), Byte(0), Byte(1), Byte(0x58), Byte(0), Byte(0)],
         [Byte(1), Byte(1), Byte(3), Byte(0), Byte(1), Byte(0x69), Byte(8), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)],
         [Byte(1), Byte(1), Byte(3), Byte(0), Byte(1), Byte(0x35), Byte(3), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)],
-        [Byte(1), Byte(1), Byte(1), Byte(0), Byte(1), Byte(6), Byte(0), Byte(0)]];
+        [Byte(1), Byte(1), Byte(1), Byte(0), Byte(1), Byte(6), Byte(0), Byte(0)],
+        [Byte(1), Byte(0), Byte(1), Byte(0), Byte(0), Byte(42), Byte(0), Byte(0)],
+        [Byte(1), Byte(4), Byte(2), Byte(0), Byte(4), Byte(10), Byte(1), Byte(2)],
+        [Byte(1), Byte(0), Byte(2), Byte(0), Byte(0), Byte(10), Byte(0), Byte(26)],
+        [Byte(33), Byte(0), Byte(1), Byte(0), Byte(0), Byte(10), Byte(0), Byte(0),
+         Byte(0), Byte(0), Byte(0), Byte(0), Byte(1), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)]];
 
     i = 0;
     while (i < invalid.length()) {

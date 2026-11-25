@@ -42,7 +42,10 @@ func main(argc: Int, ptr argv: String) -> Int {
         [Byte(1), Byte(5), Byte(3), Byte(0), Byte(5), Byte(0x35), Byte(64), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)],
         [Byte(1), Byte(5), Byte(2), Byte(0), Byte(5), Byte(0x68), Byte(2), Byte(0)],
         [Byte(1), Byte(5), Byte(3), Byte(0), Byte(5), Byte(0x69), Byte(32), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)],
-        [Byte(1), Byte(0), Byte(0), Byte(0)]];
+        [Byte(1), Byte(0), Byte(0), Byte(0)],
+        [Byte(1), Byte(0), Byte(1), Byte(0), Byte(0), Byte(10), Byte(0), Byte(0)],
+        [Byte(1), Byte(0), Byte(1), Byte(0), Byte(0), Byte(26), Byte(0), Byte(0)],
+        [Byte(1), Byte(4), Byte(2), Byte(0), Byte(4), Byte(66), Byte(0), Byte(10)]];
     for (let i = 0; i < records.length(); i++) {
         let checked = pe_check_unwind(records[i], 0, records[i].length());
         if (checked.message.length() != 0) { print("FAIL: supported unwind operation ", i, checked.message); return 1; }
