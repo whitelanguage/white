@@ -15,6 +15,8 @@ struct PeImport(
 struct PeExport(name: String = "", symbol: String = "", ordinal: Optional(UInt32) = null, data: Bool = false, forwarder: String = "")
 struct PeExportBinding(name: String, symbol: String, ordinal: UInt32, hint: UInt32, is_data: Bool)
 
+struct PeResource(kind: UInt32, id: UInt32 = 0U, name: String = "", language: UInt32 = 0U, bytes: Vector(Byte) = [], source: String = "")
+
 struct PeOptions(
     entry: String = "mainCRTStartup",
     image_base: UInt64 = 5368709120UL,
@@ -28,7 +30,8 @@ struct PeOptions(
     is_dll: Bool = false,
     libraries_ready: Bool = false,
     gc_sections: Bool = false,
-    subsystem: UInt32 = 3U
+    subsystem: UInt32 = 3U,
+    resources: Vector(PeResource) = []
 )
 
 struct PeInput(object: Int, section: Int)

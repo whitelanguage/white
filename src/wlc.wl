@@ -18,6 +18,7 @@ import PeImport, PeExport from "linker/pe/model.wl"
 import link_windows, windows_implib_path from "linker/driver.wl"
 import link_linux from "linker/elf/driver.wl"
 import is_archive_name from "linker/inputs.wl"
+import is_rc_name from "linker/rc.wl"
 
 
 const VERSION      : String = "devel";
@@ -54,7 +55,7 @@ func print_usage() -> Void {
     print("");
     print("Arguments:");
     print("  <source.wl>            Primary WhiteLang source file");
-    print("  [extra_files...]       Additional .wl, .c, or .obj files to compile/link");
+    print("  [extra_files...]       Additional source, object, library, or .rc inputs");
     print("");
     print("Options:");
     print("  -o <file>              Write output to <file>");
@@ -76,7 +77,7 @@ func print_usage() -> Void {
     print("  -mwindows              Build a Windows GUI executable without an automatic console");
     print("  --backend <name>       Select the compiler backend (llvm, wir, or machine)");
     print("  --linker <name>        Select clang (default) or white (Windows x64, Linux x64/AArch64 machine)");
-    print("                        Windows: COFF objects, archives and AMD64 short-format DLL import libraries");
+    print("                        Windows: COFF objects, archives, import libraries and UTF-8 .rc (ICON/manifest)");
     print("                        Linux: ELF objects, archives, shared libraries and supported input scripts");
     print("                        Linux: bundled std imports need no target SDK, runtime requires glibc 2.34+");
     print("  --target <triple>      Build for a supported target triple");
@@ -450,6 +451,15 @@ func main(argc: Int, ptr argv: String) -> Int {
         return 1;
     }
 
+    for (let extra = 0; extra < cfg.extra_files.length(); extra++) {
+        if (is_rc_name(cfg.extra_files[extra]) && (cfg.backend != "machine" || cfg.linker != "white" ||
+            WhitelangTarget.get_target_triple() != "x86_64-pc-windows-msvc" || cfg.is_compile_only || cfg.is_asm_only ||
+            cfg.is_emit_llvm || cfg.is_emit_wir)) {
+            print("Error: .rc inputs require a Windows x64 machine link with --linker=white.");
+            return 1;
+        }
+    }
+
     if (cfg.windows_gui) {
         if (WhitelangTarget.get_target_os() != sys.Os.Windows) {
             print("Error: -mwindows requires a Windows target.");
@@ -499,8 +509,8 @@ func main(argc: Int, ptr argv: String) -> Int {
         for (let extra = 0; extra < cfg.extra_files.length(); extra++) {
             let path = cfg.extra_files[extra];
             if (target == "x86_64-pc-windows-msvc" && !path.ends_with(".obj") && !path.ends_with(".o") && !path.ends_with(".OBJ") && !path.ends_with(".O") &&
-                !is_archive_name(path)) {
-                print("Error: --linker=white only accepts additional COFF objects or static archives, unsupported input '" + path + "'.");
+                !is_archive_name(path) && !is_rc_name(path)) {
+                print("Error: --linker=white only accepts additional COFF objects, static archives or .rc scripts, unsupported input '" + path + "'.");
                 return 1;
             }
         }

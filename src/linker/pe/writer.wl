@@ -7,6 +7,7 @@ import * from "imports.wl"
 import pe_export_table from "exports.wl"
 import pe_forwarder_valid from "forwarders.wl"
 import pe_exception_table from "unwind.wl"
+import pe_resource_table from "resources.wl"
 import * from "../coff/model.wl"
 import * from "../coff/link_model.wl"
 import coff_name_matches from "../coff/reader.wl"
@@ -45,7 +46,7 @@ func pe_entry(objects: Vector(CoffObject), symbols: CoffSymbolResult, name: Stri
     return CoffSymbolRef();
 }
 
-func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: UInt32, reloc_size: UInt32, fixed: Bool, import_rva: UInt32 = 0U, import_size: UInt32 = 0U, iat_rva: UInt32 = 0U, iat_size: UInt32 = 0U, export_rva: UInt32 = 0U, export_size: UInt32 = 0U, exception_rva: UInt32 = 0U, exception_size: UInt32 = 0U) -> Vector(Byte) {
+func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: UInt32, reloc_size: UInt32, fixed: Bool, import_rva: UInt32 = 0U, import_size: UInt32 = 0U, iat_rva: UInt32 = 0U, iat_size: UInt32 = 0U, export_rva: UInt32 = 0U, export_size: UInt32 = 0U, exception_rva: UInt32 = 0U, exception_size: UInt32 = 0U, resource_rva: UInt32 = 0U, resource_size: UInt32 = 0U) -> Vector(Byte) {
 // zero timestamps and checksums for reproducible PE builds
     let bytes: Vector(Byte) = [];
     pe_zeros(ref bytes, Int(layout.headers_size));
@@ -110,6 +111,8 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
     coff_put_word(bytes, header + 116, 4, UInt64(export_size));
     coff_put_word(bytes, header + 112 + 8, 4, UInt64(import_rva));
     coff_put_word(bytes, header + 116 + 8, 4, UInt64(import_size));
+    coff_put_word(bytes, header + 112 + 2 * 8, 4, UInt64(resource_rva));
+    coff_put_word(bytes, header + 116 + 2 * 8, 4, UInt64(resource_size));
     coff_put_word(bytes, header + 112 + 3 * 8, 4, UInt64(exception_rva));
     coff_put_word(bytes, header + 116 + 3 * 8, 4, UInt64(exception_size));
     coff_put_word(bytes, header + 112 + 5 * 8, 4, UInt64(reloc_rva));
@@ -248,6 +251,7 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
 
     let spare = 1;
     if (directives.exports.length() != 0) { spare++; }
+    if (options.resources.length() != 0) { spare++; }
     let planned = plan_pe(inputs, import_id, spare, true);
     if (planned.layout is null) { return PeImageResult(errors=planned.errors); }
 
@@ -372,6 +376,30 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
         layout.image_size = UInt32(image_size);
     }
 
+    let resource_rva = 0U;
+    let resource_size = 0U;
+    if (options.resources.length() != 0) {
+        let encoded = pe_resource_table(options.resources, layout.image_size);
+        if (encoded.message.length() != 0) {
+            return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, encoded.message);
+        }
+
+        let raw_size = pe_align(Long(encoded.bytes.length()), 512);
+        let image_size = pe_align(Long(layout.image_size) + Long(encoded.bytes.length()), 4096);
+        if (Long(layout.file_size) + raw_size > 2147483647L || image_size > 2147483647L ||
+            Int128(UInt128(options.image_base)) + Int128(image_size) > Int128(UInt128(18446744073709551615UL))) {
+            return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "PE resource section exceeds the image range");
+        }
+
+        resource_rva = layout.image_size;
+        resource_size = UInt32(encoded.bytes.length());
+        layout.sections.append(PeSection(name=[Byte(46), Byte(114), Byte(115), Byte(114), Byte(99)], flags=0x40000040U,
+            size=resource_size, initialized_size=resource_size, rva=resource_rva, raw_offset=layout.file_size, raw_size=UInt32(raw_size)));
+        data.append(encoded.bytes);
+        layout.file_size += UInt32(raw_size);
+        layout.image_size = UInt32(image_size);
+    }
+
     let import_rva = 0U;
     let iat_rva = 0U;
     if (import_id >= 0) {
@@ -380,7 +408,7 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     }
 
     let bytes = pe_headers(layout, options, entry_rva, reloc_rva, reloc_size, fixed,
-        import_rva, imported.directory_size, iat_rva, imported.iat_size, export_rva, export_size, exceptions.rva, exceptions.size);
+        import_rva, imported.directory_size, iat_rva, imported.iat_size, export_rva, export_size, exceptions.rva, exceptions.size, resource_rva, resource_size);
     for (i = 0; i < layout.sections.length(); i++) {
         let section = layout.sections[i];
         if (section.raw_size != 0U) {

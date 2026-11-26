@@ -7,7 +7,8 @@ import read_archive from "coff/archive.wl"
 import ArchiveSelection, begin_archive_work, resume_archive_work, extract_archives from "coff/extract.wl"
 import coff_collect_directives from "coff/directives.wl"
 import LinkLibraries, discover_default_libraries, active_link_libraries from "libraries.wl"
-import PeImport, PeExport, PeOptions, PeImage from "pe/model.wl"
+import PeImport, PeExport, PeOptions, PeImage, PeResource from "pe/model.wl"
+import is_rc_name, read_rc, rc_resource_size from "rc.wl"
 import write_pe from "pe/writer.wl"
 import write_import_library from "pe/library.wl"
 import LinkInput, is_archive_name, read_link_input, find_link_library from "inputs.wl"
@@ -42,7 +43,35 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
 
     let inputs: Vector(LinkInput) = [];
     let supplied: Dict(String, Bool) = Dict();
+    let resources: Vector(PeResource) = [];
+    let next_icon = 1U;
+    let resource_size = 0L;
+
     for (let extra = 0; extra < extra_files.length(); extra++) {
+        if (is_rc_name(extra_files[extra])) {
+            let loaded = read_rc(extra_files[extra], next_icon);
+            if (loaded.message.length() != 0) {
+                print("LinkError: " + loaded.message);
+                return false;
+            }
+
+            if (loaded.resources.length() > 65535 - resources.length()) {
+                print("LinkError: PE resource count exceeds 65535 in '" + extra_files[extra] + "'");
+                return false;
+            }
+
+            resource_size += rc_resource_size(loaded.resources);
+            if (resource_size > 2147483647L) {
+                print("LinkError: Resource payload exceeds the image range in '" + extra_files[extra] + "'");
+                return false;
+            }
+
+            for (let item = 0; item < loaded.resources.length(); item++) { resources.append(loaded.resources[item]); }
+
+            next_icon = loaded.next_icon;
+            continue;
+        }
+
         let input = read_link_input(extra_files[extra]);
         if (input.missing || input.message.length() != 0) {
             let message = input.message;
@@ -178,7 +207,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
 
     let subsystem = 3U;
     if windows_gui { subsystem = 2U; }
-    let linked = write_pe(objects, PeOptions(entry=entry, imports=requests, exports=exports, image_name=image_name, is_dll=shared, libraries_ready=true, gc_sections=gc_sections, subsystem=subsystem));
+    let linked = write_pe(objects, PeOptions(entry=entry, imports=requests, exports=exports, image_name=image_name, is_dll=shared, libraries_ready=true, gc_sections=gc_sections, subsystem=subsystem, resources=resources));
     if (linked.errors.length() != 0) {
         for (let e = 0; e < linked.errors.length(); e++) {
             let diagnostic = linked.errors[e];
