@@ -5,12 +5,11 @@ import "strings"
 import read_link_input from "inputs.wl"
 import PeResource from "pe/model.wl"
 import pe_icon_resources from "pe/icons.wl"
+import RcKind, RcToken, rc_scan, rc_number, rc_upper from "rc_tokens.wl"
+import parse_rc_version from "rc_version.wl"
 
 
-enum RcKind { Word, Text, Comma, End }
-struct RcToken(kind: RcKind = RcKind.End, text: String = "", line: Int = 1)
-struct RcScan(tokens: Vector(RcToken) = [], message: String = "", line: Int = 1)
-struct RcInput(resource: PeResource, path: String, icon: Bool, line: Int)
+struct RcInput(resource: PeResource, path: String, icon: Bool, line: Int, embedded: Bool = false)
 struct RcScript(inputs: Vector(RcInput) = [], message: String = "", line: Int = 1)
 struct RcResources(resources: Vector(PeResource) = [], next_icon: UInt32 = 1U, message: String = "")
 
@@ -27,167 +26,6 @@ func is_rc_name(path: String) -> Bool {
         (path[len - 1] == 'c' || path[len - 1] == 'C');
 }
 
-func rc_upper(text: String) -> String {
-    let builder = strings.Builder(text.length());
-    for (let i = 0; i < text.length(); i++) {
-        let byte = Int(text[i]);
-        if (byte >= 97 && byte <= 122) { byte -= 32; }
-        builder.write_byte(Byte(byte))?;
-        catch(err) { return ""; }
-    }
-
-    let result = builder.build()?;
-    catch(err) { return ""; }
-
-    return result;
-}
-
-func rc_word(byte: Byte) -> Bool {
-    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-        (byte >= '0' && byte <= '9') || byte == '_';
-}
-
-func rc_scan(text: String) -> RcScan {
-// tokenize Windows .rc scripts using RC quoting and escape rules
-    if (text.length() > 16777216 || !text.is_valid_utf8()) {
-        return RcScan(message="Expected a UTF-8 resource script of at most 16 MiB");
-    }
-
-    let result = RcScan();
-    let i = 0;
-    if (text.length() >= 3 && text[0] == Byte(239) && text[1] == Byte(187) && text[2] == Byte(191)) { i = 3; }
-
-    let line = 1;
-
-    while (i < text.length()) {
-        let byte = text[i];
-        if (byte == '\n') {
-            line++;
-            i++;
-            continue;
-        }
-
-        if (byte == ' ' || byte == '\t' || byte == '\r') {
-            i++;
-            continue;
-        }
-
-        if (byte == '/' && i + 1 < text.length()) {
-            if (text[i + 1] == '/') {
-                while (i < text.length() && text[i] != '\n') { i++; }
-
-                continue;
-            }
-
-            if (text[i + 1] == '*') {
-                let start = line;
-                i += 2;
-                while (i + 1 < text.length() && !(text[i] == '*' && text[i + 1] == '/')) {
-                    if (text[i] == '\n') { line++; }
-
-                    i++;
-                }
-
-                if (i + 1 >= text.length()) { return RcScan(message="Unterminated resource comment", line=start); }
-
-                i += 2;
-                continue;
-            }
-        }
-
-        if (result.tokens.length() >= 262144) { return RcScan(message="Too many resource tokens", line=line); }
-        if (byte == ',') {
-            result.tokens.append(RcToken(RcKind.Comma, ",", line));
-            i++;
-            continue;
-        }
-
-        if (byte == '"') {
-            let builder = strings.Builder(64);
-            let closed = false;
-            i++;
-            while (i < text.length()) {
-                let ch = text[i];
-                i++;
-                if (ch == '"') {
-                    if (i < text.length() && text[i] == '"') { i++; }
-                    else {
-                        closed = true;
-                        break;
-                    }
-                } else if (ch == '\\') {
-                    if (i >= text.length()) { break; }
-                    ch = text[i];
-                    i++;
-                    if (ch == 'n') { ch = Byte(10); }
-                    else if (ch == 'r') { ch = Byte(13); }
-                    else if (ch == 't') { ch = Byte(9); }
-                    else if (ch != '\\' && ch != '"') {
-                        return RcScan(message="Unsupported resource string escape, use / or doubled backslashes in paths", line=line);
-                    }
-                }
-
-                if (ch == Byte(0) || ch == Byte(10) || ch == Byte(13)) {
-                    return RcScan(message="Resource names and paths cannot contain NUL or newlines", line=line);
-                }
-
-                builder.write_byte(ch)?;
-                catch(err) { return RcScan(message="Could not allocate resource string", line=line); }
-            }
-
-            if (!closed) { return RcScan(message="Unterminated resource string", line=line); }
-
-            let value = builder.build()?;
-            catch(err) { return RcScan(message="Invalid UTF-8 resource string", line=line); }
-
-            result.tokens.append(RcToken(RcKind.Text, value, line));
-            continue;
-        }
-
-        if (rc_word(byte)) {
-            let start = i;
-            while (i < text.length() && rc_word(text[i])) { i++; }
-
-            if (i - start > 65535) { return RcScan(message="Resource token exceeds 65535 bytes", line=line); }
-            result.tokens.append(RcToken(RcKind.Word, text.slice(start, i), line));
-            continue;
-        }
-
-        return RcScan(message="Unsupported resource syntax, preprocessing and expressions are not supported", line=line);
-    }
-
-    result.tokens.append(RcToken(line=line));
-
-    return result;
-}
-
-func rc_number(token: RcToken) -> Optional(UInt32) {
-    if (token.kind != RcKind.Word || token.text.length() == 0) { return null; }
-
-    let base = 10;
-    let start = 0;
-    if (token.text.length() > 1 && token.text[0] == '0') {
-        base = 8;
-        if (token.text[1] == 'x' || token.text[1] == 'X') {
-            base = 16;
-            start = 2;
-        }
-    }
-
-    if (start == token.text.length()) { return null; }
-
-    let value = 0U;
-    for (let i = start; i < token.text.length(); i++) {
-        let digit = Int(token.text[i]) - 48;
-        if (token.text[i] >= 'a' && token.text[i] <= 'f') { digit = Int(token.text[i]) - 87; }
-        if (token.text[i] >= 'A' && token.text[i] <= 'F') { digit = Int(token.text[i]) - 55; }
-        if (digit < 0 || digit >= base || value > (65535U - UInt32(digit)) / UInt32(base)) { return null; }
-
-        value = value * UInt32(base) + UInt32(digit);
-    }
-
-    return value;
-}
 
 func parse_rc(text: String) -> RcScript {
 // parse .rc resource declarations without reading referenced asset files
@@ -228,15 +66,34 @@ func parse_rc(text: String) -> RcScript {
         if (number is null && name.length() == 0) { return RcScript(message="Resource name cannot be empty", line=token.line); }
 
         let kind = tokens[i + 1];
+        if (kind.kind == RcKind.Word && rc_upper(kind.text) == "VERSIONINFO") {
+            if (id != 1U || name.length() != 0) {
+                return RcScript(message="VERSIONINFO requires numeric resource identifier 1", line=token.line);
+            }
+
+            let version = parse_rc_version(tokens, i + 2);
+            if (version.message.length() != 0) { return RcScript(message=version.message, line=version.line); }
+
+            result.inputs.append(RcInput(PeResource(kind=16U, id=id, language=language, bytes=version.bytes), "", false, token.line, true));
+            i = version.next;
+            continue;
+        }
+
         let icon = kind.kind == RcKind.Word && rc_upper(kind.text) == "ICON";
         let manifest = rc_number(kind);
         if (!icon && (manifest is null || manifest != 24U)) {
-            return RcScript(message="Unsupported resource type, this subset accepts ICON and numeric type 24 (manifest)", line=kind.line);
+            return RcScript(message="Unsupported resource type, this subset accepts ICON, VERSIONINFO and numeric type 24 (manifest)", line=kind.line);
         }
 
         let path = tokens[i + 2];
         if (path.kind != RcKind.Text || path.text.length() == 0 || path.text.length() > 32767) {
             return RcScript(message="Expected a quoted resource filename", line=path.line);
+        }
+
+        for (let byte = 0; byte < path.text.length(); byte++) {
+            if (path.text[byte] == Byte(0) || path.text[byte] == Byte(10) || path.text[byte] == Byte(13)) {
+                return RcScript(message="Resource filenames cannot contain NUL or line breaks", line=path.line);
+            }
         }
 
         result.inputs.append(RcInput(PeResource(kind=24U, id=id, name=name, language=language), path.text, icon, token.line));
@@ -291,6 +148,19 @@ func read_rc(path: String, first_icon: UInt32) -> RcResources {
     for (let i = 0; i < script.inputs.length(); i++) {
         let request = script.inputs[i];
         let source = path + ":" + request.line;
+        if (request.embedded) {
+            if (result.resources.length() >= 65535) { return RcResources(message=source + ": PE resource count exceeds 65535"); }
+
+            payload += Long(request.resource.bytes.length());
+            if (payload > 2147483647L) { return RcResources(message=source + ": Resource payload exceeds the image range"); }
+
+            let resource = request.resource;
+
+            resource.source = source;
+            result.resources.append(resource);
+            continue;
+        }
+
         let loaded = read_link_input(rc_path(path, request.path));
         if (loaded.missing || loaded.message.length() != 0) {
             return RcResources(message=source + ": Could not read resource file '" + request.path + "' (" + loaded.path + ")");

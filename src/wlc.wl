@@ -77,7 +77,7 @@ func print_usage() -> Void {
     print("  -mwindows              Build a Windows GUI executable without an automatic console");
     print("  --backend <name>       Select the compiler backend (llvm, wir, or machine)");
     print("  --linker <name>        Select clang (default) or white (Windows x64, Linux x64/AArch64 machine)");
-    print("                        Windows: COFF objects, archives, import libraries and UTF-8 .rc (ICON/manifest)");
+    print("                        Windows: COFF objects, archives, import libraries and UTF-8 .rc (ICON/manifest/VERSIONINFO)");
     print("                        Linux: ELF objects, archives, shared libraries and supported input scripts");
     print("                        Linux: bundled std imports need no target SDK, runtime requires glibc 2.34+");
     print("  --target <triple>      Build for a supported target triple");

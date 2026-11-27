@@ -258,7 +258,7 @@ def check_resources(compiler, rc, lld):
         bad = assets / 'bad.rc'
         output = root / 'protected.dll'
         base_args = [compiler, main, '--shared', '--backend=machine', '--linker=white', '-o', output]
-        for content, needle in [('1 VERSIONINFO\n', 'Unsupported resource type'),
+        for content, needle in [('1 BITMAP\n', 'Unsupported resource type'),
                                  ('#include "windows.h"\n', 'Unsupported resource syntax'),
                                  ('LANGUAGE 1024, 0\n', 'out of range'),
                                  ('1 24 "missing.xml"\n', 'Could not read resource file'),
