@@ -303,6 +303,16 @@ func emit_windows_entrypoint(ref c: Compiler) -> Void {
 
         write_ir(ref c, "define " + callconv + "i32 @DllMainCRTStartup(i8* %instance, i32 %reason, i8* %reserved) {\n");
         write_ir(ref c, "entry:\n");
+        if (c.dll_globals.length() != 0) {
+            // process exit can leave other threads' resources inconsistent; only dynamic unload runs cleanup
+            write_ir(ref c, "  %detach = icmp eq i32 %reason, 0\n");
+            write_ir(ref c, "  %dynamic = icmp eq i8* %reserved, null\n");
+            write_ir(ref c, "  %cleanup = and i1 %detach, %dynamic\n");
+            write_ir(ref c, "  br i1 %cleanup, label %release, label %done\n\nrelease:\n");
+            write_ir(ref c, "  call void @$dll.cleanup()\n");
+            write_ir(ref c, "  br label %done\n\ndone:\n");
+        }
+
         write_ir(ref c, "  ret i32 1\n");
         write_ir(ref c, "}\n\n");
 

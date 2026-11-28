@@ -91,12 +91,32 @@ func wir_emit_windows_abi(ref program: WirModule) -> Void {
 
 func wir_emit_windows_dll_entry(ref program: WirModule) -> Void {
     if (wir_find_function(program, "DllMainCRTStartup") != NO_WIR_FUNC) { return; }
+
     let pointer: WirTypeID = wir_pointer_type(ref program, program.void_type);
     let int_type: WirTypeID = wir_signed_int_type(ref program, 32);
     let parameters: Vector(WirParam) = [wir_param("instance", pointer), wir_param("reason", int_type), wir_param("reserved", pointer)];
     let function_id: WirFuncID = wir_add_function(ref program, "DllMainCRTStartup", parameters, int_type, false, WirLinkage.Exported, WirABI.System);
     let entry: WirBlockID = wir_add_block(ref program, function_id, "entry", []);
-    wir_return(ref program, entry, wir_const_int(ref program, int_type, UInt128(1U)), no_wir_location());
+    let cleanup = wir_find_function(program, "$dll.cleanup");
+    if (cleanup == NO_WIR_FUNC) {
+        wir_return(ref program, entry, wir_const_int(ref program, int_type, UInt128(1U)), no_wir_location());
+        return;
+    }
+
+    let function = program.arena.functions[wir_id_index(UInt32(function_id))];
+    let detach = wir_binary(ref program, entry, WirOpcode.Equal, program.bool_type, function.parameters[1],
+        wir_const_int(ref program, int_type, UInt128(0U)), "detach", no_wir_location());
+    let dynamic = wir_binary(ref program, entry, WirOpcode.Equal, program.bool_type, function.parameters[2],
+        wir_null(ref program, pointer), "dynamic", no_wir_location());
+    let release = wir_add_block(ref program, function_id, "release", []);
+    let check = wir_add_block(ref program, function_id, "check", []);
+    let done = wir_add_block(ref program, function_id, "done", []);
+
+    wir_append(ref program, entry, WirOpcode.Branch, program.void_type, [detach], [wir_edge(check, []), wir_edge(done, [])], no_wir_location());
+    wir_append(ref program, check, WirOpcode.Branch, program.void_type, [dynamic], [wir_edge(release, []), wir_edge(done, [])], no_wir_location());
+    wir_call(ref program, release, wir_function_value(ref program, cleanup), [], "", no_wir_location());
+    wir_append(ref program, release, WirOpcode.Jump, program.void_type, [], [wir_edge(done, [])], no_wir_location());
+    wir_return(ref program, done, wir_const_int(ref program, int_type, UInt128(1U)), no_wir_location());
 }
 
 func wir_emit_windows_main_entry(ref source: Compiler, ref program: WirModule, errors: Vector(String)) -> Void {

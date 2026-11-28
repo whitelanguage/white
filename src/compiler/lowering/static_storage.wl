@@ -13,6 +13,7 @@ import llvm_write_storage, llvm_write_data_type, llvm_write_data_value from "../
 import verify_wir from "../wir/verify.wl"
 import VarDeclareNode from "../../frontend/ast.wl"
 import throw_type_error from "../../frontend/diagnostics.wl"
+import record_dll_global from "dll_cleanup.wl"
 
 
 func emit_static_union(ref c: Compiler, node: VarDeclareNode, target: Int) -> Void? {
@@ -82,6 +83,12 @@ func emit_static_union(ref c: Compiler, node: VarDeclareNode, target: Int) -> Vo
 
     output.write("@" + symbol + " = " + linkage + "alias " + source_type + ", " + source_type + "* bitcast (" + packed_type + "* " + backing + " to " + source_type + "*)\n")?;
     write_ir(ref c, output.build()?);
+    if (needs_dll_drop(ref c, target, node.is_const)) {
+        let initial = strings.Builder(128);
+        llvm_write_storage(initial, program, layouts, parts, layout.size, false, true)?;
+        record_dll_global(ref c, "@" + symbol, target, packed_type, initial.build()?, node.is_const, layout.alignment);
+    }
+
     c.global_symbol_table.put(name, SymbolInfo(reg="@" + symbol, type=target, origin_type=target, is_const=node.is_const, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     if (node.is_const) {
         c.static_constants.put("@" + symbol, StaticConstant(node=node.value, source_type=target, context=capture_type_context(ref c)));

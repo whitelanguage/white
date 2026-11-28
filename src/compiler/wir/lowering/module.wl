@@ -9,6 +9,7 @@ import * from "functions.wl"
 import wir_finish_type_tests from "type_tests.wl"
 import * from "ownership_runtime.wl"
 import * from "target_runtime.wl"
+import wir_emit_dll_cleanup from "dll_cleanup.wl"
 import * from "../../context.wl"
 import find_interface_implementation from "../../analysis.wl"
 import eval_const_long from "../../constants.wl"
@@ -520,6 +521,7 @@ func wir_lower_program(ref source: Compiler, modules: Vector(ParsedModule), targ
         print("Emitting WIR runtime");
     }
 
+    wir_emit_dll_cleanup(ref types, ref source, ref program);
     wir_emit_required_runtime(ref types, ref source, ref program);
     wir_emit_target_runtime(ref source, ref program, types.errors);
     wir_finish_type_tests(ref types, ref source, ref program);
@@ -552,6 +554,7 @@ func wir_lower_module(ref source: Compiler, root_node: NodeID, target: String, p
     if (GLOBAL_ERROR_COUNT > 0) {
         return WirLoweringResult(program=program, errors=[]);
     }
+    wir_emit_dll_cleanup(ref types, ref source, ref program);
     wir_emit_required_runtime(ref types, ref source, ref program);
     wir_emit_target_runtime(ref source, ref program, types.errors);
     wir_finish_type_tests(ref types, ref source, ref program);

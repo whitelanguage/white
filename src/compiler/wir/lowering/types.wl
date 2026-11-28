@@ -7,6 +7,8 @@ import PARAM_VALUE, PARAM_REF from "../../../frontend/ast.wl"
 import throw_type_error from "../../../frontend/diagnostics.wl"
 
 
+struct WirDllGlobal(global: WirGlobalID, initial: WirGlobalID, source_type: Int)
+
 struct WirTypeMap(
     cache: Vector(WirTypeID),
     layout_states: Vector(Int),
@@ -21,7 +23,8 @@ struct WirTypeMap(
     static_values: Dict(String, WirValueID),
     string_count: Int,
     error_type: WirTypeID,
-    enum_values: Dict(String, WirEnumValue)
+    enum_values: Dict(String, WirEnumValue),
+    dll_globals: Vector(WirDllGlobal) = []
 )
 
 struct WirEnumValue(source_type: Int, value: Long)

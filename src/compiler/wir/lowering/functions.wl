@@ -8776,8 +8776,10 @@ func wir_lower_raw_stmt(ref state: WirFunctionLowering, ref types: WirTypeMap, r
         return;
     }
 
-    if (kind == NODE_CALL) {
+    if (kind == NODE_CALL || kind == NODE_FIELD_ACCESS || kind == NODE_GENERIC_TYPE) {
+        // binding a Method can own a receiver; the statement epilogue releases unused values
         wir_lower_expr(ref state, ref types, ref source, ref program, node);
+
         return;
     }
 

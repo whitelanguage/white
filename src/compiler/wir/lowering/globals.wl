@@ -154,6 +154,17 @@ func wir_global_initializer(ref types: WirTypeMap, ref source: Compiler, ref pro
     return NO_WIR_VALUE;
 }
 
+func wir_record_dll_global(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, global_id: WirGlobalID, source_type: Int, is_const: Bool) -> Void {
+// share immutable initial data across DLL resets; no runtime ctor or extra retain needed
+    if (!needs_dll_drop(ref source, source_type, is_const)) { return; }
+
+    let global = program.arena.globals[wir_id_index(UInt32(global_id))];
+    let initial = wir_add_aligned_global(ref program, "$dll.initial." + types.dll_globals.length(), global.type_id,
+        global.initializer, WirLinkage.Private, true, global.alignment);
+
+    types.dll_globals.append(WirDllGlobal(global_id, initial, source_type));
+}
+
 func wir_lower_global_decl(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: VarDeclareNode) -> WirGlobalID {
     let source_type: Int = resolve_type(ref source, node.type_node);
     if (source_type == TYPE_AUTO) { source_type = get_expr_type(ref source, node.value); }
@@ -188,6 +199,8 @@ func wir_lower_global_decl(ref types: WirTypeMap, ref source: Compiler, ref prog
     if (is_union_type(ref source, get_repr_type(ref source, source_type))) {
         program.arena.globals[wir_id_index(UInt32(global_id))].alignment = get_union_layout(ref source, get_repr_type(ref source, source_type)).alignment;
     }
+
+    wir_record_dll_global(ref types, ref source, ref program, global_id, source_type, node.is_const);
     if (source.is_shared && (annotations.ann_flags & FLAG_ANN_EXPORT) != 0) {
         program.arena.globals[wir_id_index(UInt32(global_id))].export_symbol = true;
     }

@@ -253,6 +253,8 @@ struct CaptureScope(
 
 struct FlowType(path: String, type: Int, unstable: Bool)
 
+struct DllGlobal(slot: String, initial: String, type: Int)
+
 struct Compiler(
     // shared state for discovery, checking and lowering, per-function state stays in Scope
     arena: AstArena,
@@ -361,7 +363,9 @@ struct Compiler(
     ref_scan: Int,
     ref_call_scan: Int,
     ref_callees: Dict(String, Bool),
-    ref_index_ready: Bool
+    ref_index_ready: Bool,
+    // typed LLVM slot addresses, WIR keeps its own global IDs in the lowering map
+    dll_globals: Vector(DllGlobal) = []
 )
 
 struct ParsedModule(
@@ -2222,6 +2226,11 @@ func needs_drop(ref c: Compiler, type_id: Int) -> Bool {
     else { c.drop_cache[type_id] = -stamp; }
 
     return result;
+}
+
+func needs_dll_drop(ref c: Compiler, type_id: Int, is_const: Bool) -> Bool {
+// source globals have static initializers; only mutable slots can acquire new owners
+    return c.is_shared && get_target_os() == sys.Os.Windows && !is_const && needs_drop(ref c, type_id);
 }
 
 func type_needs_drop(ref c: Compiler, type_id: Int) -> Bool {

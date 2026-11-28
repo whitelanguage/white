@@ -24,6 +24,7 @@ import * from "type_tests.wl"
 import * from "../type_tests.wl"
 import * from "../narrowing.wl"
 import emit_static_union from "static_storage.wl"
+import record_dll_global, emit_dll_cleanup from "dll_cleanup.wl"
 import * from "literals.wl"
 import * from "../validation.wl"
 import * from "../registration.wl"
@@ -436,6 +437,7 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
         if (node.is_const) { storage = "constant"; }
 
         write_ir(ref c, global_name + " = " + linkage + storage + " " + llvm_ty_str + " " + init_val_str + "\n");
+        record_dll_global(ref c, global_name, target_type_id, llvm_ty_str, init_val_str, node.is_const);
 
         c.global_symbol_table.put(full_var_name, SymbolInfo(reg=global_name, type=target_type_id, origin_type=target_type_id, is_const=node.is_const, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
         if (node.is_const && has_const_num) {
@@ -3552,10 +3554,11 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
             write_ir(ref c, c.indent + environment_slot + " = bitcast i8* " + environment_bytes + " to i8**\n");
             write_ir(ref c, c.indent + "store i8* " + object_ptr + ", i8** " + environment_slot + "\n");
 
-            emit_retain(ref c, obj_reg, type_id);
+            if (!obj_res.owns_ref) { emit_retain(ref c, obj_reg, type_id); }
+
             emit_retain(ref c, closure, specific_type_id);
 
-            return CompileResult(reg=closure, type=specific_type_id, origin_type=return_type, owns_ref=false, is_const_access=false);
+            return CompileResult(reg=closure, type=specific_type_id, origin_type=return_type, owns_ref=true, is_const_access=false);
         }
     }
 
@@ -3623,9 +3626,12 @@ func compile_field_access(ref c: Compiler, node: FieldAccessNode) -> CompileResu
             write_ir(ref c, c.indent + obj_i8_ptr + " = bitcast " + class_llvm_ty + "* " + obj_reg + " to i8*\n");
             write_ir(ref c, c.indent + "store i8* " + obj_i8_ptr + ", i8** " + clo_env_ptr + "\n");
 
-            emit_retain(ref c, obj_reg, type_id);
+            // a temporary receiver transfers its reference into the method environment
+            if (!obj_res.owns_ref) { emit_retain(ref c, obj_reg, type_id); }
 
-            return CompileResult(reg=clo_payload, type=specific_type_id, origin_type=target_func.ret_type, owns_ref=false, is_const_access=false);
+            emit_retain(ref c, clo_payload, specific_type_id);
+
+            return CompileResult(reg=clo_payload, type=specific_type_id, origin_type=target_func.ret_type, owns_ref=true, is_const_access=false);
         }
     }
 
@@ -6291,9 +6297,11 @@ func emit_generic_method_value(ref c: Compiler, generic: GenericTypeNode) -> Com
     write_ir(ref c, c.indent + object_bytes + " = bitcast " + meta_info.llvm_name + "* " + object.reg + " to i8*\n");
     write_ir(ref c, c.indent + "store i8* " + object_bytes + ", i8** " + environment_slot + "\n");
 
-    emit_retain(ref c, object.reg, object.type);
+    if (!object.owns_ref) { emit_retain(ref c, object.reg, object.type); }
 
-    return CompileResult(reg=closure, type=method_type, origin_type=meta_method_info.ret_type, owns_ref=false, is_const_access=false);
+    emit_retain(ref c, closure, method_type);
+
+    return CompileResult(reg=closure, type=method_type, origin_type=meta_method_info.ret_type, owns_ref=true, is_const_access=false);
 }
 
 func compile_generic_value(ref c: Compiler, node: GenericTypeNode) -> CompileResult {
@@ -8299,6 +8307,7 @@ func compile_end(ref c: Compiler) -> Void {
     }
 
     compile_arc_hooks(ref c);
+    emit_dll_cleanup(ref c);
     emit_dict_key_helpers(ref c);
     emit_hash_helpers(ref c);
     emit_erased_check_helpers(ref c);
