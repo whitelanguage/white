@@ -292,8 +292,6 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     for (; i < layout.sections.length(); i++) {
         let section = layout.sections[i];
         let bytes: Vector(Byte) = [];
-        pe_zeros(ref bytes, Int(section.initialized_size));
-
         for (let j = 0; j < section.parts.length(); j++) {
             let part = section.parts[j];
             let patched = coff_apply_section(inputs, symbols, layout.placements, options.image_base, part.object, part.section);
@@ -306,8 +304,18 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
             let patch: CoffPatch = patched.patch;
             let offset = Int(layout.placements[part.object][part.section].offset);
             let k = 0;
-            for (; k < patch.bytes.length(); k++) {
-                bytes[offset + k] = patch.bytes[k];
+            if (patch.bytes.length() != 0) {
+                // contributions are sorted by offset; reuse the first buffer when offset == 0
+                // and zero-pad only alignment gaps before appending subsequent chunks.
+                if (bytes.length() == 0 && offset == 0) {
+                    bytes = patch.bytes;
+                } else {
+                    pe_zeros(ref bytes, offset);
+                    while (k < patch.bytes.length()) {
+                        bytes.append(patch.bytes[k]);
+                        k++;
+                    }
+                }
             }
 
             for (k = 0; k < patch.base_relocs.length(); k++) {
@@ -321,6 +329,8 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
             if (patch.fixed_base) { fixed = true; }
         }
 
+        // stop raw file output at initialized_size; trailing BSS needs no disk bytes.
+        pe_zeros(ref bytes, Int(section.initialized_size));
         data.append(bytes);
     }
 
