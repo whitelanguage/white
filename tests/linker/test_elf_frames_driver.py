@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from test_elf_dynamic_image_driver import inspect_dynamic_sections
+
 
 def check_frames(compiler, clang, docker_image, opt='-O0', arm_image=None):
     repo = Path(__file__).resolve().parents[2]
@@ -55,6 +57,10 @@ def check_frames(compiler, clang, docker_image, opt='-O0', arm_image=None):
             ph_at = struct.unpack_from('<Q', raw, 32)[0]
             count = struct.unpack_from('<H', raw, 56)[0]
             ph = [struct.unpack_from('<IIQQQQQQ', raw, ph_at + i * 56) for i in range(count)]
+            dynamic = next(p for p in ph if p[0] == 2)
+            tags = dict(struct.unpack_from('<QQ', raw, at) for at in
+                        range(dynamic[2], dynamic[2] + dynamic[5], 16))
+            inspect_dynamic_sections(raw, ph, tags)
             loads = [p for p in ph if p[0] == 1]
             hdr = next(p for p in ph if p[0] == 0x6474e550)
             assert hdr[1] == 4 and hdr[7] == 4 and hdr[5] == hdr[6]

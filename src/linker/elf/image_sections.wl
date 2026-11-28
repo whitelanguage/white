@@ -9,6 +9,34 @@ import elf_put from "writer.wl"
 struct ElfImageSection(name: Int, kind: UInt32, flags: UInt64, address: UInt64, offset: UInt64,
     size: UInt64, alignment: UInt64, link: Int = 0, info: Int = 0, entsize: UInt64 = 0UL)
 
+struct ElfDynamicSlots(
+    plt: Int = -1,
+    interp: Int = -1,
+    dynstr: Int = -1,
+    dynsym: Int = -1,
+    hash: Int = -1,
+    versym: Int = -1,
+    verneed: Int = -1,
+    rela: Int = -1,
+    dynamic: Int = -1,
+    got: Int = -1,
+    preinit_array: Int = -1,
+    init_array: Int = -1,
+    fini_array: Int = -1,
+    relro_padding: Int = -1,
+    eh_frame: Int = -1,
+    eh_frame_hdr: Int = -1
+)
+
+func elf_dynamic_array_slot(slots: ElfDynamicSlots, kind: Int) -> Int {
+// map lifecycle array kind (0=preinit, 1=init, 2=fini) to its synthetic slot.
+    if (kind == 0) { return slots.preinit_array; }
+    if (kind == 1) { return slots.init_array; }
+    if (kind == 2) { return slots.fini_array; }
+
+    return -1;
+}
+
 func elf_image_section_name(names: Vector(Byte), text: String) -> Int {
     let at = names.length();
     for (let b = 0; b < text.length(); b++) {
@@ -21,14 +49,11 @@ func elf_image_section_name(names: Vector(Byte), text: String) -> Int {
 }
 
 func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept: ElfSelection, layout: ElfLayout,
-    plan: ElfDynamicPlan, tables: ElfDynamicTables, synthetic: Int) -> String {
+    plan: ElfDynamicPlan, tables: ElfDynamicTables, synthetic: Int, slots: ElfDynamicSlots) -> String {
 // emit ELF64 section headers and patch final .dynsym shndx values
     let names: Vector(Byte) = [Byte(0)];
     let sections: Vector(ElfImageSection) = [ElfImageSection(0, 0U, 0UL, 0UL, 0UL, 0UL, 0UL)];
     let indices: Vector(Vector(Int)) = [];
-    let metadata = [".plt", ".interp", ".dynstr", ".dynsym", ".hash", ".gnu.version", ".gnu.version_r",
-        ".rela.dyn", ".dynamic", ".got", ".preinit_array", ".init_array", ".fini_array", ".relro.padding",
-        ".eh_frame", ".eh_frame_hdr"];
 
     for (let o = 0; o < objects.length(); o++) {
         let object = objects[o];
@@ -39,13 +64,10 @@ func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept:
             let place = layout.placements[o][s];
             if (!kept.kept[o][s] || (section.flags & 2UL) == 0UL || place.address == 0UL) { continue; }
             let name = names.length();
-            if (o == synthetic) { name = elf_image_section_name(names, metadata[s]); }
-            else {
-                for (let b = 0; b < section.name.size; b++) {
-                    names.append(object.bytes[section.name.offset + b]);
-                }
-                names.append(Byte(0));
+            for (let b = 0; b < section.name.size; b++) {
+                names.append(object.bytes[section.name.offset + b]);
             }
+            names.append(Byte(0));
             map[s] = sections.length();
             let offset = UInt64(layout.file_size);
             if (place.file >= 0) { offset = UInt64(place.file); }
@@ -66,52 +88,58 @@ func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept:
     }
 
     let meta = indices[synthetic];
-    // array and frame inputs were packed into synthetic storage before layout,
-    // their symbols must name the merged output section as well.
-    // slots 10..12 and 14 follow the metadata order in elf_dynamic_image.
+    // redirect symbols in packed array/frame inputs to their merged output section.
     for (let part = 0; part < plan.arrays.parts.length(); part++) {
         let array = plan.arrays.parts[part];
-        indices[array.object][array.section] = meta[10 + array.kind];
+        indices[array.object][array.section] = meta[elf_dynamic_array_slot(slots, array.kind)];
     }
 
     for (let f = 0; f < plan.frames.parts.length(); f++) {
         let frame = plan.frames.parts[f];
-        indices[frame.object][frame.section] = meta[14];
+        indices[frame.object][frame.section] = meta[slots.eh_frame];
     }
 
     // runtime loaders use PT_DYNAMIC, but static/inspect tools read section links.
     // .dynsym has a single local STN_UNDEF entry at index 0, so sh_info = 1.
-    sections[meta[2]].kind = 3U;
-    sections[meta[3]].kind = 11U;
-    sections[meta[3]].link = meta[2];
-    sections[meta[3]].info = 1;
-    sections[meta[3]].entsize = 24UL;
+    let dynstr = meta[slots.dynstr];
+    let dynsym = meta[slots.dynsym];
+    sections[dynstr].kind = 3U;
+    sections[dynsym].kind = 11U;
+    sections[dynsym].link = dynstr;
+    sections[dynsym].info = 1;
+    sections[dynsym].entsize = 24UL;
 
-    sections[meta[4]].kind = 5U;
-    sections[meta[4]].link = meta[3];
-    sections[meta[4]].entsize = 4UL;
+    let hash = meta[slots.hash];
+    sections[hash].kind = 5U;
+    sections[hash].link = dynsym;
+    sections[hash].entsize = 4UL;
 
-    sections[meta[5]].kind = 0x6fffffffU;
-    sections[meta[5]].link = meta[3];
-    sections[meta[5]].entsize = 2UL;
-    sections[meta[6]].kind = 0x6ffffffeU;
-    sections[meta[6]].link = meta[2];
-    sections[meta[6]].info = tables.need_count;
+    let versym = meta[slots.versym];
+    sections[versym].kind = 0x6fffffffU;
+    sections[versym].link = dynsym;
+    sections[versym].entsize = 2UL;
+    let verneed = meta[slots.verneed];
+    sections[verneed].kind = 0x6ffffffeU;
+    sections[verneed].link = dynstr;
+    sections[verneed].info = tables.need_count;
 
-    sections[meta[7]].kind = 4U;
-    sections[meta[7]].link = meta[3];
-    sections[meta[7]].entsize = 24UL;
+    let rela = meta[slots.rela];
+    sections[rela].kind = 4U;
+    sections[rela].link = dynsym;
+    sections[rela].entsize = 24UL;
 
-    sections[meta[8]].kind = 6U;
-    sections[meta[8]].link = meta[2];
-    sections[meta[8]].entsize = 16UL;
+    let dynamic = meta[slots.dynamic];
+    sections[dynamic].kind = 6U;
+    sections[dynamic].link = dynstr;
+    sections[dynamic].entsize = 16UL;
 
     for (let array = 0; array < 3; array++) {
         let kind = 16U;
         if (array == 1) { kind = 14U; }
         if (array == 2) { kind = 15U; }
-        sections[meta[10 + array]].kind = kind;
-        sections[meta[10 + array]].entsize = 8UL;
+        let output_slot = meta[elf_dynamic_array_slot(slots, array)];
+        sections[output_slot].kind = kind;
+        sections[output_slot].entsize = 8UL;
     }
 
     // dynsym was sized before output section numbers existed, fill them now.
@@ -122,7 +150,7 @@ func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept:
         if (symbol.section == -2) { index = common; }
         else if (symbol.section > 0) { index = indices[target.object][symbol.section]; }
         if (index == 0) { return "ELF export has no output section"; }
-        elf_put(bytes, layout.placements[synthetic][3].file + (plan.imports.imports.length() + 1 + e) * 24 + 6,
+        elf_put(bytes, layout.placements[synthetic][slots.dynsym].file + (plan.imports.imports.length() + 1 + e) * 24 + 6,
             2, UInt64(index));
     }
 

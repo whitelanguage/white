@@ -18,6 +18,99 @@ def elf_hash(name):
     return value
 
 
+def inspect_dynamic_sections(data, headers, tags):
+    """Check the section-table view against the loader's view of the same bytes."""
+    shoff = struct.unpack_from('<Q', data, 40)[0]
+    entsize, count, shstrndx = struct.unpack_from('<HHH', data, 58)
+    assert entsize == 64 and 0 < shstrndx < count
+    assert shoff + entsize * count <= len(data)
+    sections = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * entsize) for i in range(count)]
+    assert sections[0] == (0,) * 10
+    strings = sections[shstrndx]
+    assert strings[1] == 3 and strings[4] + strings[5] <= shoff
+
+    def name(index):
+        start = strings[4] + sections[index][0]
+        assert start < strings[4] + strings[5]
+        return data[start:data.index(0, start, strings[4] + strings[5])]
+
+    def section(key):
+        indices = [i for i in range(1, count) if name(i) == key]
+        assert len(indices) == 1, (key, indices)
+        return indices[0], sections[indices[0]]
+
+    def span(header, entry):
+        assert header[2] == entry[4] and header[3] == entry[3] and header[5] == entry[5], (header, entry)
+
+    for tag, key, size_tag in (
+        (4, b'.hash', None), (5, b'.dynstr', 10), (6, b'.dynsym', None), (7, b'.rela.dyn', 8),
+        (0x6ffffff0, b'.gnu.version', None), (0x6ffffffe, b'.gnu.version_r', None),
+        (32, b'.preinit_array', 33), (25, b'.init_array', 27), (26, b'.fini_array', 28),
+    ):
+        _, sec = section(key)
+        if tag in tags:
+            assert tags[tag] == sec[3], (key, tags[tag], sec)
+            if size_tag is not None:
+                assert tags[size_tag] == sec[5], (key, tags[size_tag], sec)
+        elif key != b'.gnu.version':
+            # Without VERNEED the version table can exist, but glibc must not read it.
+            assert sec[5] == 0 and (size_tag is None or size_tag not in tags), (key, sec)
+
+    str_index, dynstr = section(b'.dynstr')
+    sym_index, dynsym = section(b'.dynsym')
+    assert dynstr[1] == 3
+    assert (dynsym[1], dynsym[6], dynsym[7], dynsym[9]) == (11, str_index, 1, 24)
+    for key, kind, link, info, size in (
+        (b'.hash', 5, sym_index, 0, 4),
+        (b'.gnu.version', 0x6fffffff, sym_index, 0, 2),
+        (b'.gnu.version_r', 0x6ffffffe, str_index, tags.get(0x6fffffff, 0), 0),
+        (b'.rela.dyn', 4, sym_index, 0, 24),
+        (b'.dynamic', 6, str_index, 0, 16),
+    ):
+        _, sec = section(key)
+        assert (sec[1], sec[6], sec[7], sec[9]) == (kind, link, info, size), (key, sec)
+
+    for offset in range(dynsym[4] + 24, dynsym[4] + dynsym[5], 24):
+        index, address, size = struct.unpack_from('<HQQ', data, offset + 6)
+        if index in (0, 0xfff1):
+            continue
+        assert index < count and sections[index][2] & 2, (index, address)
+        sec = sections[index]
+        assert sec[3] <= address and address + size <= sec[3] + sec[5], (index, address, size, sec)
+
+    _, dynamic = section(b'.dynamic')
+    span(next(p for p in headers if p[0] == 2), dynamic)
+    relro = next(p for p in headers if p[0] == 0x6474e552)
+    assert (relro[2], relro[3]) == (dynamic[4], dynamic[3])
+    relro_end = relro[3] + relro[6]
+    for key in (b'.dynamic', b'.got', b'.preinit_array', b'.init_array', b'.fini_array', b'.relro.padding'):
+        _, sec = section(key)
+        assert relro[3] <= sec[3] and sec[3] + sec[5] <= relro_end, (key, sec)
+    _, padding = section(b'.relro.padding')
+    assert padding[3] + padding[5] == relro_end
+
+    interp = [p for p in headers if p[0] == 3]
+    _, interp_sec = section(b'.interp')
+    if interp:
+        assert len(interp) == 1
+        span(interp[0], interp_sec)
+    else:
+        assert interp_sec[5] == 0
+
+    frames = [p for p in headers if p[0] == 0x6474e550]
+    _, frame = section(b'.eh_frame')
+    _, frame_header = section(b'.eh_frame_hdr')
+    if frames:
+        assert len(frames) == 1
+        span(frames[0], frame_header)
+        assert frame_header[5] >= 12 and frame[5] > 0
+        assert frame[3] + frame[5] <= frame_header[3]
+        address = frame_header[3] + 4 + struct.unpack_from('<i', data, frame_header[4] + 4)[0]
+        assert address == frame[3]
+    else:
+        assert frame_header[5] == 0
+
+
 def inspect_image(data, machine=62):
     assert data[:7] == b'\x7fELF\x02\x01\x01'
     assert struct.unpack_from('<HH', data, 16) == (2, machine)
@@ -53,6 +146,7 @@ def inspect_image(data, machine=62):
     entries = [struct.unpack_from('<QQ', data, dynamic[2] + i) for i in range(0, dynamic[5], 16)]
     assert entries[-1] == (0, 0) and all(e[0] for e in entries[:-1])
     tags = dict(entries)
+    inspect_dynamic_sections(data, headers, tags)
     assert tags[11] == 24 and tags[9] == 24 and tags[30] == 8 and tags[0x6ffffffb] == 1
     assert 24 in tags and 21 in tags and 22 not in tags and 23 not in tags
     strings = offset(tags[5], tags[10])

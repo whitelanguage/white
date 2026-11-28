@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from test_elf_dynamic_image_driver import inspect_dynamic_sections
+
 
 def check_shared(compiler, clang, docker_image, opt='-O0', arm_image=None, target='x86_64-unknown-linux-gnu'):
     repo = Path(__file__).resolve().parents[2]
@@ -89,6 +91,7 @@ int main(int argc, char **argv) {
             dynamic = next(p for p in ph if p[0] == 2)
             tags = dict(struct.unpack_from('<QQ', raw, at) for at in
                         range(dynamic[2], dynamic[2] + dynamic[5], 16))
+            inspect_dynamic_sections(raw, ph, tags)
             assert 21 not in tags and 22 not in tags and tags[0x6ffffffb] == 1
 
             def file_at(address, size=1):
