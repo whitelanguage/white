@@ -1048,6 +1048,16 @@ func a64_lower_function_with_layouts(ref program: WirModule, function_id: WirFun
                 }
 
                 let encoded: Bool = a64_emit_integer_binary(ref output, instruction.opcode, destination, left, right, width == 64);
+                if (encoded && width == 32 && instruction.opcode == WirOpcode.ShiftLeft) {
+                    let bits: Int = a64_integer_bits(ref program, instruction.type_id);
+                    if (bits > 0 && bits < width) {
+                        // LSL writes a full W register. Keep the narrow value in the form
+                        // used by loads and casts, comparisons read all 32 bits.
+                        let signed: Bool = a64_integer_signed(ref program, instruction.type_id);
+                        encoded = a64_extend_integer(ref output, destination, destination, bits, signed, false);
+                    }
+                }
+
                 if (!encoded || !a64_save_home(ref values, ref output, stack.homes, instruction.result, destination, width)) {
                     return a64_lowering_error("cannot encode AArch64 integer arithmetic");
                 }
