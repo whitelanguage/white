@@ -19,13 +19,13 @@ func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
 
 struct ElfAddress(value: UInt64 = 0UL, message: String = "")
 
-func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names: ElfNameIndex, ref_id: ElfSymbolRef) -> ElfAddress {
-// unresolved weak symbols are zero, local and section symbols stay in their defining object
+func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names: ElfNameIndex, ref_id: ElfSymbolRef, weak_value: UInt64 = 0UL) -> ElfAddress {
+// resolve the virtual address of a local or global ELF symbol
     let symbol = objects[ref_id.object].symbols[ref_id.symbol];
     let target = ref_id;
     if (symbol.binding != 0) {
         target = names.entries[elf_symbol_slot(objects, ref names, ref_id)].definition;
-        if (target.object < 0 && symbol.binding == 2) { return ElfAddress(); }
+        if (target.object < 0 && symbol.binding == 2) { return ElfAddress(weak_value); }
     } else if (symbol.index == 0) {
         return ElfAddress();
     }
@@ -89,7 +89,12 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
                     if (slot is null || layout.got.file < 0) { return "ELF GOT relocation has no allocated slot"; }
                     address.value = layout.got.address + UInt64(slot) * 8UL;
                 } else {
-                    address = elf_symbol_address(objects, layout, ref names, source);
+                    let weak_value = 0UL;
+                    if (machine == 183U && relocation.kind == 261U) {
+                        // for PREL32 against an undefined weak symbol, S is P.
+                        weak_value = place.address + relocation.offset;
+                    }
+                    address = elf_symbol_address(objects, layout, ref names, source, weak_value);
                 }
 
                 if (address.message.length() != 0) { return address.message; }

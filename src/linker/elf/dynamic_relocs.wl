@@ -182,6 +182,11 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
             continue;
         } else {
             address = elf_defined_address(objects, layout, plan.names, fixup.target.definition);
+            if (plan.machine == 183U && reloc.kind == 261U && fixup.target.definition.object < 0 &&
+                objects[fixup.object].symbols[reloc.symbol].binding == 2) {
+                // for PREL32 against an undefined weak symbol, S is P.
+                address.value = place.address + reloc.offset;
+            }
         }
 
         if (address.message.length() != 0) { return ElfDynamicRelocs(message=address.message); }

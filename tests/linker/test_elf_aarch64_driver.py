@@ -124,6 +124,8 @@ def check_images(compiler, clang, image=None, opt='-O0'):
                         'ldr x1, [x1, :got_lo12:missing]\ncbnz x1, bad\nmov x0, #42\n' + exit_code +
                         'bad: mov x0, #1\n' + exit_code)
         build('weak-zero', [weak])
+        weak_prel = (repo / 'tests/fixtures/linker/aarch64_weak_prel32.s').read_text(encoding='ascii')
+        build('weak-prel32', [assemble('weak-prel32', weak_prel)])
         bss = assemble('bss', '.text\n.globl _start\n_start: adrp x1, storage\n'
                        'add x1, x1, :lo12:storage\nldr x0, [x1]\ncbnz x0, bad\n'
                        'mov x0, #42\nstr x0, [x1]\nldr x0, [x1]\n' + exit_code +

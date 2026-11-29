@@ -61,7 +61,7 @@ def check_images(compiler, clang, image, opt='-O0'):
             assert child.returncode == expected, (program.name, child.returncode, child.stdout, child.stderr)
             executions += 1
 
-        def build(name, objects, libs=(), expected=42, error=''):
+        def build(name, objects, libs=(), expected=42, error='', static_reference=False):
             nonlocal checks, references
             output = root / name
             output.write_bytes(b'previous image')
@@ -78,9 +78,13 @@ def check_images(compiler, clang, image, opt='-O0'):
             needed, symbols, relas = inspect_image(data, 183)
             assert needed == list(dict.fromkeys(p.name.encode() for p in libs))
             reference = root / (name + '-lld')
-            options = [] if libs else ['--pie']
-            run([linker, '-m', 'aarch64elf', '--no-relax', '--export-dynamic', '-e', '_start',
-                 '--dynamic-linker=/lib/ld-linux-aarch64.so.1', '-z', 'now', *options, *objects, *libs, '-o', reference])
+            if static_reference:
+                options = ['-static', '--no-dynamic-linker']
+            else:
+                options = ['--export-dynamic', '--dynamic-linker=/lib/ld-linux-aarch64.so.1', '-z', 'now']
+                if not libs:
+                    options.append('--pie')
+            run([linker, '-m', 'aarch64elf', '--no-relax', '-e', '_start', *options, *objects, *libs, '-o', reference])
             references += 1
             execute(output, expected)
             execute(reference, expected)
@@ -129,6 +133,9 @@ def check_images(compiler, clang, image, opt='-O0'):
                         'absent: mov x0, #42\n' + exit_code)
         build('weak-present', [weak], [library])
         build('weak-absent', [weak])
+        weak_prel = (repo / 'tests/fixtures/linker/aarch64_weak_prel32.s').read_text(encoding='ascii')
+        # A PIE may defer the weak reference, compare against a static LLD link.
+        build('weak-prel32', [assemble('weak-prel32', weak_prel)], static_reference=True)
         override = shared('liboverride', 'int payload=1; int answer(void){return payload;}')
         definition = assemble('definition', '.globl payload\n.type payload,%object\n.data\npayload: .word 42\n.size payload,4\n')
         _, symbols, _ = build('main-override', [call, definition], [override])
