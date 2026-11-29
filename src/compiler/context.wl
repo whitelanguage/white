@@ -2894,6 +2894,12 @@ func get_expr_type(ref c: Compiler, node: NodeID) -> Int {
 
                         let f_info: FuncInfo = c.func_table.lookup(full_name);
                         if (has_func(f_info)) { return f_info.ret_type; }
+                        let constructor: StructInfo = c.struct_table.lookup(generic_type_name);
+                        if (!has_struct(constructor) && c.global_type_aliases is !null) {
+                            let alias: String = c.global_type_aliases.lookup(generic_type_name);
+                            if (alias is !null) { constructor = c.struct_table.lookup(alias); }
+                        }
+                        if (has_struct(constructor)) { return constructor.type_id; }
                     }
                 }
             }

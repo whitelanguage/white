@@ -6,3 +6,11 @@ enum ImportedMode {
     Waiting,
     Ready,
 }
+
+class ImportedBox {
+    let value: Int;
+
+    init(value: Int) {
+        self.value = value;
+    }
+}
