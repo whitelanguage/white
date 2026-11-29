@@ -796,6 +796,20 @@ func wir_guard_runtime(ref state: WirFunctionLowering, ref program: WirModule, v
     state.block = success;
 }
 
+func wir_guard_shift(ref state: WirFunctionLowering, ref program: WirModule, count: WirValueID, width: Int) -> Void {
+// an unsigned comparison rejects negative counts and keeps the high bits of a wide count
+    let amount = program.arena.values[wir_id_index(UInt32(count))];
+    if (amount.kind == WirValueKind.Integer && amount.integer < UInt128(width)) { return; }
+
+    let count_type = program.arena.types[wir_id_index(UInt32(amount.type_id))];
+    let unsigned_type = wir_unsigned_int_type(ref program, count_type.bits);
+    let unsigned_count = wir_cast(ref program, state.block, count, unsigned_type, "", no_wir_location());
+    let limit = wir_const_int(ref program, unsigned_type, UInt128(width));
+    let valid = wir_binary(ref program, state.block, WirOpcode.UnsignedLess, program.bool_type, unsigned_count, limit, "", no_wir_location());
+
+    wir_guard_runtime(ref state, ref program, valid, "__wl_fail_shift");
+}
+
 func wir_guard_signed_div(ref state: WirFunctionLowering, ref program: WirModule, left: WirValueID, right: WirValueID, type_id: WirTypeID) -> Void {
     let type: WirType = program.arena.types[wir_id_index(UInt32(type_id))];
     if (type.kind != WirTypeKind.SignedInt || type.bits <= 0 || type.bits > 128) {
@@ -7346,8 +7360,11 @@ func wir_lower_binary_expr(ref state: WirFunctionLowering, ref types: WirTypeMap
         return wir_no_expr();
     }
 
-    if ((binary.op_tok.type == TOK_LSHIFT || binary.op_tok.type == TOK_RSHIFT) && is_unsuffix_int_literal(ref source, binary.right)) {
-        let bits: Int = get_type_bitwidth(get_repr_type(ref source, common_type));
+    let shift = binary.op_tok.type == TOK_LSHIFT || binary.op_tok.type == TOK_RSHIFT;
+    let literal_shift = shift && is_unsuffix_int_literal(ref source, binary.right);
+    let common_repr: Int = get_repr_type(ref source, common_type);
+    if literal_shift {
+        let bits: Int = get_type_bitwidth(common_repr);
         let amount: Long = eval_const_long(ref source, binary.right, binary.pos);
         if (amount < 0L || amount >= Long(bits)) {
             throw_overflow_error(binary.pos, "Shift count must be between 0 and " + (bits - 1));
@@ -7355,13 +7372,17 @@ func wir_lower_binary_expr(ref state: WirFunctionLowering, ref types: WirTypeMap
         }
     }
 
+    let count = right.value;
     left = wir_cast_expr(ref state, ref types, ref source, ref program, left, common_type, false, no_position());
     right = wir_cast_expr(ref state, ref types, ref source, ref program, right, common_type, false, no_position());
     if (left.value == NO_WIR_VALUE || right.value == NO_WIR_VALUE) {
         return wir_no_expr();
     }
 
-    let common_repr: Int = get_repr_type(ref source, common_type);
+    if (shift && !literal_shift && is_integer_type(common_repr)) {
+        wir_guard_shift(ref state, ref program, count, get_type_bitwidth(common_repr));
+    }
+
     if ((binary.op_tok.type == TOK_DIV || binary.op_tok.type == TOK_MOD) && is_integer_type(common_repr)) {
         let integer_type: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, common_type);
         let zero: WirValueID = wir_const_int(ref program, integer_type, UInt128(0U));
