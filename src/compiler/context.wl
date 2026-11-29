@@ -2330,6 +2330,16 @@ func get_expr_type(ref c: Compiler, node: NodeID) -> Int {
             }
 
             let s_info: StructInfo = c.struct_table.lookup(target_name);
+            if (!has_struct(s_info) && c.current_file_type_aliases is !null) {
+                let alias: String = c.current_file_type_aliases.lookup(v_node.name_tok.value);
+                if (alias is !null) { s_info = c.struct_table.lookup(alias); }
+            }
+
+            if (!has_struct(s_info) && c.global_type_aliases is !null) {
+                let alias: String = c.global_type_aliases.lookup(target_name);
+                if (alias is !null) { s_info = c.struct_table.lookup(alias); }
+            }
+
             if (has_struct(s_info) && s_info.is_enum) { return s_info.type_id; }
         }
 
@@ -2540,6 +2550,9 @@ func get_expr_type(ref c: Compiler, node: NodeID) -> Int {
             let s_info: StructInfo = c.struct_table.lookup(callee_name);
             if (!has_struct(s_info) && c.current_package_prefix != "") {
                 s_info = c.struct_table.lookup(c.current_package_prefix + callee_name);
+            }
+            if (!has_struct(s_info) && generic_type_name.length() != 0) {
+                s_info = c.struct_table.lookup(generic_type_name);
             }
             if (!has_struct(s_info)) {
                 let alias_info: NamedTypeInfo = find_named_decl(ref c, callee_name);
