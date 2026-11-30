@@ -133,6 +133,12 @@ def check_images(compiler, clang, image, opt='-O0'):
                         'absent: mov x0, #42\n' + exit_code)
         build('weak-present', [weak], [library])
         build('weak-absent', [weak])
+        weak_call = assemble('weak-call', '.weak answer\n.globl _start\n.text\n_start: bl answer\n' + exit_code)
+        build('weak-direct', [weak_call], error='AArch64 R_AARCH64_CALL26 targets an undefined weak symbol')
+        weak_answer = assemble('weak-answer', '.text\n.weak answer\n.type answer,%function\nanswer: mov x0, #42\nret\n')
+        build('weak-direct-defined', [weak_call, weak_answer])
+        _, _, relas = build('weak-direct-import', [weak_call], [library])
+        assert len(relas) == 1 and relas[0][2] == 1025
         weak_prel = (repo / 'tests/fixtures/linker/aarch64_weak_prel32.s').read_text(encoding='ascii')
         # A PIE may defer the weak reference, compare against a static LLD link.
         build('weak-prel32', [assemble('weak-prel32', weak_prel)], static_reference=True)

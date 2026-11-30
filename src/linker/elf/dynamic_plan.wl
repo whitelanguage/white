@@ -121,6 +121,11 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                 let pc_relative = reloc.kind == 2U || call;
 
                 if (machine == 183U) {
+                    if (!movable && reloc.kind == 283U && symbol.binding == 2 &&
+                        target.definition.object < 0 && target.import_id < 0) {
+                        return ElfDynamicPlan(message="AArch64 R_AARCH64_CALL26 targets an undefined weak symbol");
+                    }
+
                     call = reloc.kind == 282U || reloc.kind == 283U;
                     absolute = reloc.kind == 257U;
                     pc_relative = reloc.kind == 261U || reloc.kind == 275U || call;

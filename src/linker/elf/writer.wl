@@ -19,13 +19,19 @@ func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
 
 struct ElfAddress(value: UInt64 = 0UL, message: String = "")
 
-func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names: ElfNameIndex, ref_id: ElfSymbolRef, weak_value: UInt64 = 0UL) -> ElfAddress {
+func elf_symbol_address(objects: Vector(ElfObject), layout: ElfLayout, ref names: ElfNameIndex, ref_id: ElfSymbolRef, weak_value: UInt64 = 0UL, reject_undefined_weak: Bool = false) -> ElfAddress {
 // resolve the virtual address of a local or global ELF symbol
     let symbol = objects[ref_id.object].symbols[ref_id.symbol];
     let target = ref_id;
     if (symbol.binding != 0) {
         target = names.entries[elf_symbol_slot(objects, ref names, ref_id)].definition;
-        if (target.object < 0 && symbol.binding == 2) { return ElfAddress(weak_value); }
+        if (target.object < 0 && symbol.binding == 2) {
+            if reject_undefined_weak {
+                // fail if R_AARCH64_CALL26 targets an undefined weak symbol (BL #0 would branch to addend)
+                return ElfAddress(message="AArch64 R_AARCH64_CALL26 targets an undefined weak symbol");
+            }
+            return ElfAddress(weak_value);
+        }
     } else if (symbol.index == 0) {
         return ElfAddress();
     }
@@ -94,7 +100,8 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
                         // for PREL32 against an undefined weak symbol, S is P.
                         weak_value = place.address + relocation.offset;
                     }
-                    address = elf_symbol_address(objects, layout, ref names, source, weak_value);
+                    let direct_call = machine == 183U && relocation.kind == 283U;
+                    address = elf_symbol_address(objects, layout, ref names, source, weak_value, reject_undefined_weak=direct_call);
                 }
 
                 if (address.message.length() != 0) { return address.message; }

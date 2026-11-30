@@ -124,6 +124,10 @@ def check_images(compiler, clang, image=None, opt='-O0'):
                         'ldr x1, [x1, :got_lo12:missing]\ncbnz x1, bad\nmov x0, #42\n' + exit_code +
                         'bad: mov x0, #1\n' + exit_code)
         build('weak-zero', [weak])
+        weak_call = assemble('weak-call', '.weak answer\n.text\n.globl _start\n_start: bl answer\n' + exit_code)
+        build('weak-direct', [weak_call], 'AArch64 R_AARCH64_CALL26 targets an undefined weak symbol')
+        weak_answer = assemble('weak-answer', '.text\n.weak answer\n.type answer,%function\nanswer: mov x0, #42\nret\n')
+        build('weak-direct-defined', [weak_call, weak_answer])
         weak_prel = (repo / 'tests/fixtures/linker/aarch64_weak_prel32.s').read_text(encoding='ascii')
         build('weak-prel32', [assemble('weak-prel32', weak_prel)])
         bss = assemble('bss', '.text\n.globl _start\n_start: adrp x1, storage\n'
