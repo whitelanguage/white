@@ -49,7 +49,7 @@ func a64_mark_edge_registers(ref program: WirModule, order: Vector(WirBlockID), 
             let type = program.arena.values[wir_id_index(UInt32(block.parameters[j]))].type_id;
             if (a64_scalar_width(ref program, type) == 0) { break; }
 
-            let reg: A64Register = A64Register.None;
+            let reg = A64Register.None;
             if (a64_scalar_float(ref program, type)) {
                 reg = a64_float_work_register(floats);
                 floats++;
