@@ -24,7 +24,7 @@ func build() -> WirModule {
     let long = wir_signed_int_type(ref program, 64);
     let sizes: Vector(Int) = [65, 97, 257, 4096];
     for (let i = 0; i < sizes.length(); i++) {
-        let array = wir_array_type(ref program, byte, UInt64(sizes[i]));
+        let array = wir_array_type(ref program, byte, UIntSize(sizes[i]));
         let pointer = wir_pointer_type(ref program, array);
         let copy = wir_add_function(ref program, "copy" + sizes[i], [wir_param("dst", pointer), wir_param("src", pointer)], program.void_type, false, WirLinkage.Exported, WirABI.C);
         let block = wir_add_block(ref program, copy, "entry", []);

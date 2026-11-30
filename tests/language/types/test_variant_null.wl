@@ -25,7 +25,7 @@ func exercise() -> Bool {
     let ptr restored: Int = values.get("pointer")?;
     catch(err) { return false; }
 
-    if (restored != address) { return false; }
+    if (restored is !address) { return false; }
 
     for (let i = 0; i < 100; i++) {
         values.put(i, i);

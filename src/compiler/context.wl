@@ -2851,10 +2851,11 @@ func expr_type_var_access(ref c: Compiler, node: NodeID) -> Int {
         h_curr = c.hoist_scope_stack[h_curr.parent];
     }
 
-    let f_info: Optional(FuncInfo) = c.func_table.lookup(v.name_tok.value);
-    if (!(f_info is !null) && c.current_package_prefix != "") {
+    let f_info: Optional(FuncInfo) = null;
+    if (c.current_package_prefix != "") {
         f_info = c.func_table.lookup(c.current_package_prefix + v.name_tok.value);
     }
+    if (f_info is null) { f_info = c.func_table.lookup(v.name_tok.value); }
     if (f_info is null) {
         let mapped = c.current_file_func_aliases.lookup(v.name_tok.value);
         if (mapped is null) { mapped = c.global_func_aliases.lookup(v.name_tok.value); }
@@ -3190,10 +3191,11 @@ func expr_type_call(ref c: Compiler, node: NodeID) -> Int {
             return cast_target;
         }
 
-        let f_info: Optional(FuncInfo) = c.func_table.lookup(callee_name);
-        if (!(f_info is !null) && c.current_package_prefix != "") {
+        let f_info: Optional(FuncInfo) = null;
+        if (c.current_package_prefix != "") {
             f_info = c.func_table.lookup(c.current_package_prefix + callee_name);
         }
+        if (f_info is null) { f_info = c.func_table.lookup(callee_name); }
         if (!(f_info is !null)) {
             let mapped: Optional(String) = c.current_file_func_aliases.lookup(callee_name);
             if (mapped is !null) { f_info = c.func_table.lookup(mapped); }

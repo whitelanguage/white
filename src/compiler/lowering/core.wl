@@ -1414,7 +1414,15 @@ func compile_func_body(ref c: Compiler, node: FunctionDefNode) -> CompileResult 
     check_local_init(ref c, node.body);
 
     // failed type resolution leaves no alloca or complete class layout to lower.
-    if (GLOBAL_ERROR_COUNT > 0 || !check_body_refs(ref c, node.body, c.symbol_table.table)) { return void_result(); }
+    if (GLOBAL_ERROR_COUNT > 0 || !check_body_refs(ref c, node.body, c.symbol_table.table)) {
+        // declarations following this body still need the module scope.
+        c.symbol_table = old_sym;
+        c.scope_depth = 0;
+        c.curr_func = null;
+        write_ir(ref c, c.indent + "unreachable\n}\n\n");
+
+        return void_result();
+    }
 
     compile_node(ref c, node.body);
 
@@ -1553,7 +1561,14 @@ func compile_method_body(ref c: Compiler, class_name: String, node: MethodDefNod
     c.alloc_regs = [];
     hoist_allocas(ref c, node.body);
     check_local_init(ref c, node.body);
-    if (GLOBAL_ERROR_COUNT > 0 || !check_body_refs(ref c, node.body, c.symbol_table.table)) { return void_result(); }
+    if (GLOBAL_ERROR_COUNT > 0 || !check_body_refs(ref c, node.body, c.symbol_table.table)) {
+        c.symbol_table = old_sym;
+        c.scope_depth = 0;
+        c.curr_func = null;
+        write_ir(ref c, c.indent + "unreachable\n}\n\n");
+
+        return void_result();
+    }
 
     compile_node(ref c, node.body);
 
@@ -7060,29 +7075,23 @@ func compile_raw_int(ref c: Compiler, node: NodeID) -> CompileResult {
 
 func compile_raw_float(ref c: Compiler, node: NodeID) -> CompileResult {
     let n: FloatNode = get_float_node(ref c.arena, node);
-    let val_str: String = n.tok.value;
-    let is_f32: Bool = false;
-
-    if (val_str.ends_with("f") || val_str.ends_with("F")) {
-        is_f32 = true;
-        val_str = val_str.slice(0, val_str.length() - 1);
-    }
+    let raw: String = n.tok.value;
+    let is_f32: Bool = raw.ends_with("f") || raw.ends_with("F");
+    // LLVM rejects some decimal spellings near zero, supply the already rounded bits.
+    let literal: String = llvm_float_literal(parse_decimal_float_literal(raw));
 
     if is_f32 {
-        // converting a rounded double again loses decimal values just above a float midpoint
-        let value: Float = parse_decimal_float_literal(val_str + "f");
-
-        return CompileResult(reg=llvm_float_literal(value), type=TYPE_FLOAT32, origin_type=0, owns_ref=false, is_const_access=false);
+        return CompileResult(reg=literal, type=TYPE_FLOAT32, origin_type=0, owns_ref=false, is_const_access=false);
     }
 
     if (c.expected_type == TYPE_FLOAT32) {
         let tmp_reg: String = next_reg(ref c);
-        write_ir(ref c, c.indent + tmp_reg + " = fptrunc double " + val_str + " to float\n");
+        write_ir(ref c, c.indent + tmp_reg + " = fptrunc double " + literal + " to float\n");
 
         return CompileResult(reg=tmp_reg, type=TYPE_FLOAT32, origin_type=0, owns_ref=false, is_const_access=false);
     }
 
-    return CompileResult(reg=val_str, type=TYPE_FLOAT, origin_type=0, owns_ref=false, is_const_access=false);
+    return CompileResult(reg=literal, type=TYPE_FLOAT, origin_type=0, owns_ref=false, is_const_access=false);
 }
 
 func compile_raw_var_access(ref c: Compiler, node: NodeID) -> CompileResult {
@@ -7091,12 +7100,14 @@ func compile_raw_var_access(ref c: Compiler, node: NodeID) -> CompileResult {
 
     let info: Optional(SymbolInfo) = find_symbol(ref c, var_name);
     if (!(info is !null)) {
-        let f_info: Optional(FuncInfo) = c.func_table.lookup(var_name);
-        if (!(f_info is !null) && c.current_package_prefix != "") {
-            f_info = c.func_table.lookup(c.current_package_prefix + var_name);
-            if ((f_info is !null)) { var_name = c.current_package_prefix + var_name; }
+        let f_info: Optional(FuncInfo) = null;
+        if (c.current_package_prefix != "") {
+            let local_name: String = c.current_package_prefix + var_name;
+            f_info = c.func_table.lookup(local_name);
+            if (f_info is !null) { var_name = local_name; }
         }
 
+        if (f_info is null) { f_info = c.func_table.lookup(var_name); }
         if (f_info is null) {
             let mapped = c.current_file_func_aliases.lookup(var_name);
             if (mapped is null) { mapped = c.global_func_aliases.lookup(var_name); }
