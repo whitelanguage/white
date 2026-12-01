@@ -37,6 +37,7 @@ func a64_lower_module(ref program: WirModule) -> A64ModuleResult {
     let text: Vector(Byte) = [];
     let symbols: Vector(A64Symbol) = [];
     let relocations: Vector(A64Relocation) = [];
+    let memops: Vector(String) = [];
     let reachable: WirReachability = wir_reachable_symbols(program);
     let i: Int = 0;
     while (i < program.arena.functions.length()) {
@@ -58,10 +59,38 @@ func a64_lower_module(ref program: WirModule) -> A64ModuleResult {
             }
             symbols.append(A64Symbol(name=function.name, section=".text", offset=UInt32(offset), external=function.linkage == WirLinkage.Exported, hidden=function.linkage != WirLinkage.Exported));
         } else if (reachable.functions[i] && function.linkage == WirLinkage.External) {
-            symbols.append(A64Symbol(name=function.name, section="", offset=0U, external=true, hidden=false));
+            if (a64_is_memop(function.name)) {
+                memops.append(function.name);
+            } else {
+                symbols.append(A64Symbol(name=function.name, section="", offset=0U, external=true, hidden=false));
+            }
         }
 
         i++;
+    }
+
+    if (memops.length() != 0) {
+        // ordinary definitions take precedence even if their declarations appear first.
+        let output: A64CodeBuffer = A64CodeBuffer(bytes=text, relocations=[]);
+        for (let m = 0; m < memops.length(); m++) {
+            let name: String = memops[m];
+            let exists: Bool = false;
+            for (let s = 0; s < symbols.length(); s++) {
+                if (symbols[s].name == name) {
+                    exists = true;
+                    break;
+                }
+            }
+
+            if exists { continue; }
+
+            let offset: Int = output.bytes.length();
+            if (!a64_emit_memop(ref output, name)) {
+                return a64_module_error("cannot emit machine memory support");
+            }
+
+            symbols.append(A64Symbol(name=name, section=".text", offset=UInt32(offset), external=true, hidden=false));
+        }
     }
 
     let data: MachineDataResult = machine_emit_globals(ref program, layouts, ".data.rel.ro", true, reachable.globals);
