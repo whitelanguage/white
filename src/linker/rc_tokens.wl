@@ -1,5 +1,6 @@
 // src/linker/rc_tokens.wl
 import "strings"
+import utf8_bom from "bytes.wl"
 
 
 enum RcKind { Word, Text, Comma, End, Begin, Finish, Pipe }
@@ -34,7 +35,7 @@ func rc_scan(text: String) -> RcScan {
 
     let result = RcScan();
     let i = 0;
-    if (text.length() >= 3 && text[0] == Byte(239) && text[1] == Byte(187) && text[2] == Byte(191)) { i = 3; }
+    if (text.length() >= 3 && utf8_bom(text[0], text[1], text[2])) { i = 3; }
 
     let line = 1;
 

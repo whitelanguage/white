@@ -1,6 +1,7 @@
 // src/linker/elf/reader.wl
 // format reference: https://refspecs.linuxfoundation.org/elf/gabi4+/contents.html
 import * from "model.wl"
+import link_read_u16, link_read_u32, link_read_u64 from "../bytes.wl"
 
 
 func elf_range(size: Int, offset: UInt64, count: UInt64, width: Int) -> Bool {
@@ -10,17 +11,15 @@ func elf_range(size: Int, offset: UInt64, count: UInt64, width: Int) -> Bool {
 }
 
 func elf_read_u16(bytes: Vector(Byte), at: Int) -> UInt32 {
-// caller validates record bounds before calling.
-
-    return UInt32(bytes[at]) | (UInt32(bytes[at + 1]) << 8U);
+    return link_read_u16(bytes, at);
 }
 
 func elf_read_u32(bytes: Vector(Byte), at: Int) -> UInt32 {
-    return elf_read_u16(bytes, at) | (elf_read_u16(bytes, at + 2) << 16U);
+    return link_read_u32(bytes, at);
 }
 
 func elf_read_u64(bytes: Vector(Byte), at: Int) -> UInt64 {
-    return UInt64(elf_read_u32(bytes, at)) | (UInt64(elf_read_u32(bytes, at + 4)) << 32UL);
+    return link_read_u64(bytes, at);
 }
 
 func elf_read_i64(bytes: Vector(Byte), at: Int) -> Long {

@@ -3,7 +3,8 @@ import * from "model.wl"
 import * from "image_model.wl"
 import ElfShared from "shared_model.wl"
 import elf_plan_dynamic from "dynamic_plan.wl"
-import elf_dynamic_tables, elf_zero_bytes from "dynamic_tables.wl"
+import elf_dynamic_tables from "dynamic_tables.wl"
+import zero_bytes from "../bytes.wl"
 import elf_apply_dynamic, elf_defined_address from "dynamic_relocs.wl"
 import elf_image_layout, elf_image_align, elf_load_alignment from "layout.wl"
 import elf_plt_entry_size from "dynamic_model.wl"
@@ -134,29 +135,29 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
     let metadata = ElfObject(machine=machine);
     let slots: ElfDynamicSlots = ElfDynamicSlots();
 
-    slots.plt = elf_image_section(ref metadata, ".plt", elf_zero_bytes(plan.plt.length() * elf_plt_entry_size(machine)), 6UL, 16UL);
+    slots.plt = elf_image_section(ref metadata, ".plt", zero_bytes(plan.plt.length() * elf_plt_entry_size(machine)), 6UL, 16UL);
     slots.interp = elf_image_section(ref metadata, ".interp", interp, 2UL, 1UL);
     slots.dynstr = elf_image_section(ref metadata, ".dynstr", tables.strings, 2UL, 1UL);
     slots.dynsym = elf_image_section(ref metadata, ".dynsym", tables.symbols, 2UL, 8UL);
     slots.hash = elf_image_section(ref metadata, ".hash", tables.hashes, 2UL, 8UL);
     slots.versym = elf_image_section(ref metadata, ".gnu.version", tables.versym, 2UL, 2UL);
     slots.verneed = elf_image_section(ref metadata, ".gnu.version_r", tables.verneed, 2UL, 8UL);
-    slots.rela = elf_image_section(ref metadata, ".rela.dyn", elf_zero_bytes(rela_count * 24), 2UL, 8UL);
+    slots.rela = elf_image_section(ref metadata, ".rela.dyn", zero_bytes(rela_count * 24), 2UL, 8UL);
 
     // keep empty lifecycle/metadata sections so alignments and indices stay uniform.
-    slots.dynamic = elf_image_section(ref metadata, ".dynamic", elf_zero_bytes(dynamic_size), 3UL, page);
-    slots.got = elf_image_section(ref metadata, ".got", elf_zero_bytes(got_size), 3UL, 8UL);
-    slots.preinit_array = elf_image_section(ref metadata, ".preinit_array", elf_zero_bytes(plan.arrays.sizes[0]), 3UL, 8UL);
-    slots.init_array = elf_image_section(ref metadata, ".init_array", elf_zero_bytes(plan.arrays.sizes[1]), 3UL, 8UL);
-    slots.fini_array = elf_image_section(ref metadata, ".fini_array", elf_zero_bytes(plan.arrays.sizes[2]), 3UL, 8UL);
+    slots.dynamic = elf_image_section(ref metadata, ".dynamic", zero_bytes(dynamic_size), 3UL, page);
+    slots.got = elf_image_section(ref metadata, ".got", zero_bytes(got_size), 3UL, 8UL);
+    slots.preinit_array = elf_image_section(ref metadata, ".preinit_array", zero_bytes(plan.arrays.sizes[0]), 3UL, 8UL);
+    slots.init_array = elf_image_section(ref metadata, ".init_array", zero_bytes(plan.arrays.sizes[1]), 3UL, 8UL);
+    slots.fini_array = elf_image_section(ref metadata, ".fini_array", zero_bytes(plan.arrays.sizes[2]), 3UL, 8UL);
     slots.relro_padding = elf_image_section(ref metadata, ".relro.padding",
-        elf_zero_bytes(Int(protected_size) - dynamic_size - got_size - Int(arrays_size)), 3UL, 1UL);
+        zero_bytes(Int(protected_size) - dynamic_size - got_size - Int(arrays_size)), 3UL, 1UL);
 
     let frame_header_size = 0;
     if (plan.frames.size != 0) { frame_header_size = 12 + plan.frames.fdes.length() * 8; }
 
     slots.eh_frame = elf_image_section(ref metadata, ".eh_frame", elf_frame_bytes(objects, plan.frames), 2UL, 8UL);
-    slots.eh_frame_hdr = elf_image_section(ref metadata, ".eh_frame_hdr", elf_zero_bytes(frame_header_size), 2UL, 4UL);
+    slots.eh_frame_hdr = elf_image_section(ref metadata, ".eh_frame_hdr", zero_bytes(frame_header_size), 2UL, 4UL);
 
     let inputs: Vector(ElfObject) = [];
     let kept = ElfSelection();
@@ -193,7 +194,7 @@ func elf_dynamic_image(objects: Vector(ElfObject), libraries: Vector(ElfShared),
         return ElfImageResult(message="Unaligned AArch64 ELF entry");
     }
 
-    let bytes = elf_zero_bytes(layout.file_size);
+    let bytes = zero_bytes(layout.file_size);
 
     for (let input = 0; input < inputs.length(); input++) {
         let source = inputs[input].bytes;

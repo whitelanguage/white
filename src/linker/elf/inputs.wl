@@ -4,7 +4,8 @@ import Builder from "strings"
 import LinkInput, read_link_input from "../inputs.wl"
 import * from "input_model.wl"
 import read_elf, elf_read_u16 from "reader.wl"
-import read_elf_archive, elf_archive_magic from "archive.wl"
+import read_elf_archive from "archive.wl"
+import ar_is_regular, ar_is_thin from "../ar.wl"
 import read_elf_shared from "shared.wl"
 import parse_elf_script from "script.wl"
 import elf_system_libc from "system.wl"
@@ -213,7 +214,7 @@ func elf_discover_file(ref search: ElfSearch, ref result: ElfInputs, request: St
         return;
     }
 
-    if (elf_archive_magic(data, "!<arch>\n") || elf_archive_magic(data, "!<thin>\n")) {
+    if (ar_is_regular(data) || ar_is_thin(data)) {
         let decoded = read_elf_archive(data);
         if (decoded.archive is null) {
             result.message = "'" + path + "': " + decoded.message;

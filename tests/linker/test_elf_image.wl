@@ -5,7 +5,8 @@ import * from "../../src/linker/elf/image_model.wl"
 import read_elf, elf_read_u16, elf_read_u64 from "../../src/linker/elf/reader.wl"
 import write_elf from "../../src/linker/elf/writer.wl"
 import ElfArchive from "../../src/linker/elf/archive_model.wl"
-import read_elf_archive, elf_archive_magic from "../../src/linker/elf/archive.wl"
+import read_elf_archive from "../../src/linker/elf/archive.wl"
+import ar_is_regular, ar_is_thin from "../../src/linker/ar.wl"
 import * from "../../src/compiler/machine/object.wl"
 import elf64_object from "../../src/compiler/machine/elf.wl"
 
@@ -30,7 +31,7 @@ func main(argc: Int, ptr argv: String) -> Int {
             input.close();
             let bytes: Vector(Byte) = [];
             for (let b = 0; b < raw.length(); b++) { bytes.append(raw[b]); }
-            if (elf_archive_magic(bytes, "!<arch>\n") || elf_archive_magic(bytes, "!<thin>\n")) {
+            if (ar_is_regular(bytes) || ar_is_thin(bytes)) {
                 let decoded = read_elf_archive(bytes);
                 if (decoded.archive is null) { print("LinkError:", decoded.message); return 1; }
                 archives.append(decoded.archive);

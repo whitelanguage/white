@@ -5,6 +5,7 @@ import * from "link_model.wl"
 import coff_name_matches, coff_range from "reader.wl"
 import PeExport from "../pe/model.wl"
 import pe_forwarder_valid from "../pe/forwarders.wl"
+import utf8_bom from "../bytes.wl"
 
 
 struct CoffDirectiveToken(text: String, offset: Int)
@@ -74,7 +75,7 @@ func coff_directive_tokens(object: CoffObject, span: CoffSpan) -> CoffDirectiveT
     let pos = span.offset;
     let utf8 = false;
 
-    if (span.size >= 3 && object.bytes[pos] == Byte(239) && object.bytes[pos + 1] == Byte(187) && object.bytes[pos + 2] == Byte(191)) {
+    if (span.size >= 3 && utf8_bom(object.bytes[pos], object.bytes[pos + 1], object.bytes[pos + 2])) {
         pos += 3;
         utf8 = true;
     }

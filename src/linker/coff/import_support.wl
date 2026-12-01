@@ -3,19 +3,11 @@
 import CoffReloc from "model.wl"
 import CoffLibraryPart from "library_model.wl"
 import library_word, library_text from "library_write.wl"
+import zero_bytes from "../bytes.wl"
 
 
 struct ImportSupportSection(name: String, bytes: Vector(Byte), flags: UInt32, relocs: Vector(CoffReloc) = [])
 struct ImportSupportSymbol(name: String, section: Int, storage: Byte)
-
-func import_zeroes(count: Int) -> Vector(Byte) {
-    let bytes: Vector(Byte) = [];
-    for (let i = 0; i < count; i++) {
-        bytes.append(Byte(0));
-    }
-
-    return bytes;
-}
 
 func import_support_object(sections: Vector(ImportSupportSection), symbols: Vector(ImportSupportSymbol)) -> Vector(Byte) {
 // build a minimal synthetic COFF object for import library descriptor scaffolding
@@ -109,7 +101,7 @@ func import_support_members(dll: String) -> Vector(CoffLibraryPart) {
     let dll_name: Vector(Byte) = [];
 
     library_text(ref dll_name, dll);
-    let descriptor_sections = [ImportSupportSection(".idata$2", import_zeroes(20), 0xC0300040U,
+    let descriptor_sections = [ImportSupportSection(".idata$2", zero_bytes(20), 0xC0300040U,
         [CoffReloc(12U, 2, 3U), CoffReloc(0U, 3, 3U), CoffReloc(16U, 4, 3U)]),
         ImportSupportSection(".idata$6", dll_name, 0xC0200040U)];
     let descriptor_symbols = [ImportSupportSymbol(descriptor, 1, Byte(2)),
@@ -118,10 +110,10 @@ func import_support_members(dll: String) -> Vector(CoffLibraryPart) {
         ImportSupportSymbol(null_descriptor, 0, Byte(2)), ImportSupportSymbol(null_thunk, 0, Byte(2))];
     let parts = [CoffLibraryPart(import_support_object(descriptor_sections, descriptor_symbols), [descriptor])];
 
-    parts.append(CoffLibraryPart(import_support_object([ImportSupportSection(".idata$3", import_zeroes(20), 0xC0300040U)],
+    parts.append(CoffLibraryPart(import_support_object([ImportSupportSection(".idata$3", zero_bytes(20), 0xC0300040U)],
         [ImportSupportSymbol(null_descriptor, 1, Byte(2))]), [null_descriptor]));
-    parts.append(CoffLibraryPart(import_support_object([ImportSupportSection(".idata$5", import_zeroes(8), 0xC0400040U),
-        ImportSupportSection(".idata$4", import_zeroes(8), 0xC0400040U)],
+    parts.append(CoffLibraryPart(import_support_object([ImportSupportSection(".idata$5", zero_bytes(8), 0xC0400040U),
+        ImportSupportSection(".idata$4", zero_bytes(8), 0xC0400040U)],
         [ImportSupportSymbol(null_thunk, 1, Byte(2))]), [null_thunk]));
 
     return parts;

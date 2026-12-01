@@ -1,6 +1,8 @@
 // src/linker/coff/reader.wl
 // format reference: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format
 import * from "model.wl"
+import ar_is_regular from "../ar.wl"
+import link_read_u16, link_read_u32 from "../bytes.wl"
 
 
 func coff_range(size: Int, offset: Long, count: Long, width: Int) -> Bool {
@@ -10,13 +12,11 @@ func coff_range(size: Int, offset: Long, count: Long, width: Int) -> Bool {
 }
 
 func coff_u16(bytes: Vector(Byte), offset: Int) -> UInt32 {
-// callers prove the containing record is in bounds before reading its fields
-
-    return UInt32(bytes[offset]) | (UInt32(bytes[offset + 1]) << 8U);
+    return link_read_u16(bytes, offset);
 }
 
 func coff_u32(bytes: Vector(Byte), offset: Int) -> UInt32 {
-    return coff_u16(bytes, offset) | (coff_u16(bytes, offset + 2) << 16U);
+    return link_read_u32(bytes, offset);
 }
 
 func coff_invalid(offset: Int, message: String) -> CoffResult {
@@ -176,7 +176,7 @@ func coff_read_comdats(ref object: CoffObject) -> CoffResult {
 func read_coff(bytes: Vector(Byte)) -> CoffResult {
 // validate file spans before decoding, partial objects never escape on failure
     let size: Int = bytes.length();
-    if (size >= 8 && coff_u32(bytes, 0) == 0x72613C21U && coff_u32(bytes, 4) == 0x0A3E6863U) {
+    if (ar_is_regular(bytes)) {
         return coff_unsupported(0, "Expected a COFF object, found an archive");
     }
     if (size < 20) { return coff_invalid(0, "Truncated COFF header"); }

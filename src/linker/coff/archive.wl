@@ -4,6 +4,7 @@ import * from "archive_model.wl"
 import CoffSpan, CoffError, CoffObject from "model.wl"
 import coff_range, coff_u16, coff_u32 from "reader.wl"
 import coff_name_hash from "symbols.wl"
+import ArFrameError, ar_is_regular, ar_decimal, ar_read_frame, ar_next_frame from "../ar.wl"
 
 
 func archive_error(offset: Int, message: String, unsupported: Bool = false) -> ArchiveResult {
@@ -11,28 +12,6 @@ func archive_error(offset: Int, message: String, unsupported: Bool = false) -> A
     if unsupported { status = CoffError.UnsupportedObject; }
 
     return ArchiveResult(status=status, offset=offset, message=message);
-}
-
-func archive_decimal(bytes: Vector(Byte), field: CoffSpan) -> Int {
-// parse space-padded decimal ASCII with overflow guard
-    let value = 0;
-    let digits = 0;
-    let padding = false;
-
-    for (let i = 0; i < field.size; i++) {
-        let byte = Int(bytes[field.offset + i]);
-        if (byte == 32) {
-            padding = true;
-        } else {
-            if (padding || byte < 48 || byte > 57 || value > (2147483647 - (byte - 48)) / 10) { return -1; }
-            value = value * 10 + byte - 48;
-            digits++;
-        }
-    }
-
-    if (digits == 0) { return -1; }
-
-    return value;
 }
 
 func archive_be32(bytes: Vector(Byte), offset: Int) -> UInt32 {
@@ -119,7 +98,7 @@ func archive_index(ref archive: CoffArchive, table: CoffSpan, second: Bool, coll
 
 func read_archive(bytes: Vector(Byte)) -> ArchiveResult {
 // parse archive framing and symbol tables; member objects are decoded lazily on extraction
-    if (bytes.length() < 8 || coff_u32(bytes, 0) != 0x72613C21U || coff_u32(bytes, 4) != 0x0A3E6863U) {
+    if (!ar_is_regular(bytes)) {
         return archive_error(0, "Expected a regular COFF archive, thin archives are not supported");
     }
 
@@ -131,25 +110,19 @@ func read_archive(bytes: Vector(Byte)) -> ArchiveResult {
     let has_longnames = false;
     let cursor = 8;
     while (cursor < bytes.length()) {
-        if (!coff_range(bytes.length(), Long(cursor), 1L, 60)) { return archive_error(cursor, "Truncated archive member header"); }
-        if (bytes[cursor + 58] != Byte(96) || bytes[cursor + 59] != Byte(10)) {
+        let frame = ar_read_frame(bytes, cursor);
+        if (frame.status == ArFrameError.Header) { return archive_error(cursor, "Truncated archive member header"); }
+        if (frame.status == ArFrameError.Terminator) {
             return archive_error(cursor + 58, "Invalid archive member header terminator");
         }
-
-        let length = archive_decimal(bytes, CoffSpan(cursor + 48, 10));
-        if (length < 0 || !coff_range(bytes.length(), Long(cursor) + 60L, Long(length), 1)) {
+        if (frame.status == ArFrameError.Size) {
             return archive_error(cursor + 48, "Invalid archive member size");
         }
 
-        let name_size = 16;
-        while (name_size > 0 && bytes[cursor + name_size - 1] == Byte(32)) {
-            name_size--;
-        }
+        if (frame.status == ArFrameError.Name) { return archive_error(cursor, "Empty archive member name"); }
 
-        if (name_size == 0) { return archive_error(cursor, "Empty archive member name"); }
-
-        let data = CoffSpan(cursor + 60, length);
-
+        let name_size = frame.name_size;
+        let data = CoffSpan(frame.data, frame.size);
         if (name_size == 1 && bytes[cursor] == Byte(47)) {
             if (linker_count == 0) { first = data; }
             else if (linker_count == 1) { second = data; }
@@ -164,12 +137,8 @@ func read_archive(bytes: Vector(Byte)) -> ArchiveResult {
             archive.members.append(ArchiveMember(cursor, data, CoffSpan(cursor, name_size)));
         }
 
-        cursor += 60 + length;
-        if ((length & 1) != 0) {
-            if (cursor == bytes.length() || bytes[cursor] != Byte(10)) { return archive_error(cursor, "Missing archive alignment padding"); }
-
-            cursor++;
-        }
+        cursor = ar_next_frame(bytes, frame);
+        if (cursor < 0) { return archive_error(frame.data + frame.size, "Missing archive alignment padding"); }
     }
 
     let long_starts: Dict(Int, Int) = Dict();
@@ -190,7 +159,7 @@ func read_archive(bytes: Vector(Byte)) -> ArchiveResult {
         let member = archive.members[m];
         let name = member.name;
         if (bytes[name.offset] == Byte(47)) {
-            let offset = archive_decimal(bytes, CoffSpan(name.offset + 1, name.size - 1));
+            let offset = ar_decimal(bytes, name.offset + 1, name.size - 1);
             let size = long_starts.lookup(offset);
             if (offset < 0 || size is null) { return archive_error(name.offset, "Invalid archive long-name offset or unsupported special member"); }
             member.name = CoffSpan(longnames.offset + offset, size);

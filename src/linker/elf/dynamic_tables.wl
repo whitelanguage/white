@@ -7,6 +7,7 @@ import elf_name_hash from "symbols.wl"
 import elf_version_hash from "shared_versions.wl"
 import elf_put from "writer.wl"
 import elf_dynamic_exports from "dynamic_exports.wl"
+import zero_bytes from "../bytes.wl"
 
 
 struct ElfNeededVersion(library: Int, source: Int, name: Int, index: Int, weak: Bool)
@@ -21,15 +22,6 @@ struct ElfDynamicTables(
     need_count: Int = 0,
     message: String = ""
 )
-
-func elf_zero_bytes(count: Int) -> Vector(Byte) {
-    let bytes: Vector(Byte) = [];
-    for (let i = 0; i < count; i++) {
-        bytes.append(Byte(0));
-    }
-
-    return bytes;
-}
 
 func elf_dyn_string(strings: Vector(Byte), bytes: Vector(Byte), span: ElfSpan) -> Int {
     if (span.size < 0 || strings.length() > 2147483647 - 1 - span.size) { return -1; }
@@ -113,7 +105,7 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
     let sym_versions: Vector(Int) = [0];
     let sym_names: Vector(ElfSpan) = [ElfSpan()];
 
-    result.symbols = elf_zero_bytes(24);
+    result.symbols = zero_bytes(24);
     for (let i = 0; i < plan.imports.imports.length(); i++) {
         let source = plan.imports.imports[i];
         let library = libraries[source.library];
@@ -193,7 +185,7 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
     if (count > (2147483647 - 8) / 8) { return ElfDynamicTables(message="ELF dynamic hash exceeds the image size limit"); }
 
     // use SysV DT_HASH so imports and exports need no special .dynsym bucket order.
-    result.hashes = elf_zero_bytes(8 + count * 8);
+    result.hashes = zero_bytes(8 + count * 8);
     elf_put(result.hashes, 0, 4, UInt64(count));
     elf_put(result.hashes, 4, 4, UInt64(count));
     let heads: Vector(Int) = [];
@@ -212,7 +204,7 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
         elf_put(result.hashes, 8 + h * 4, 4, UInt64(heads[h]));
     }
 
-    result.versym = elf_zero_bytes(count * 2);
+    result.versym = zero_bytes(count * 2);
     for (let v = 0; v < count; v++) {
         elf_put(result.versym, v * 2, 2, UInt64(sym_versions[v]));
     }

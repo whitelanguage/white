@@ -7,6 +7,7 @@ import * from "../coff/symbols.wl"
 import coff_name_matches from "../coff/reader.wl"
 import coff_put_word from "../coff/reloc.wl"
 import pe_emit_word from "reloc.wl"
+import pad_zeros from "../bytes.wl"
 
 
 struct PeImportSelection(entries: Vector(PeImport) = [], direct: Vector(Bool) = [], errors: Vector(CoffLinkError) = [])
@@ -179,12 +180,6 @@ func pe_select_imports(objects: Vector(CoffObject), requests: Vector(PeImport), 
     return PeImportSelection(entries=selected, direct=calls);
 }
 
-func pe_import_zeros(ref bytes: Vector(Byte), size: Int) -> Void {
-    while (bytes.length() < size) {
-        bytes.append(Byte(0));
-    }
-}
-
 func pe_import_text(ref bytes: Vector(Byte), text: String) -> Int {
     let offset = bytes.length();
     for (let i = 0; i < text.length(); i++) {
@@ -256,7 +251,7 @@ func pe_make_imports(entries: Vector(PeImport), direct: Vector(Bool)) -> PeImpor
     }
 
     let bytes: Vector(Byte) = [];
-    pe_import_zeros(ref bytes, Int(payload_start));
+    pad_zeros(ref bytes, Int(payload_start));
     let relocs: Vector(CoffReloc) = [];
     let iat = Int(iat_start);
     let lookup = Int(lookup_start);

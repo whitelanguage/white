@@ -3,10 +3,11 @@
 import * from "model.wl"
 import * from "link_model.wl"
 import coff_range, coff_u16, coff_u32, coff_reloc_width from "reader.wl"
+import link_put_word, link_read_u64 from "../bytes.wl"
 
 
 func coff_u64(bytes: Vector(Byte), offset: Int) -> UInt64 {
-    return UInt64(coff_u32(bytes, offset)) | (UInt64(coff_u32(bytes, offset + 4)) << 32UL);
+    return link_read_u64(bytes, offset);
 }
 
 func coff_signed_addend(bytes: Vector(Byte), offset: Int, width: Int) -> Int128 {
@@ -26,9 +27,7 @@ func coff_signed_addend(bytes: Vector(Byte), offset: Int, width: Int) -> Int128 
 }
 
 func coff_put_word(bytes: Vector(Byte), offset: Int, width: Int, value: UInt64) -> Void {
-    for (let i: Int = 0; i < width; i++) {
-        bytes[offset + i] = Byte((value >> UInt64(i * 8)) & 255UL);
-    }
+    link_put_word(bytes, offset, width, value);
 }
 
 func coff_patch_error(status: CoffLinkStatus, object: Int, section: Int, reloc: CoffReloc, message: String) -> CoffPatchResult {

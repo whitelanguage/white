@@ -2,6 +2,7 @@
 import * from "model.wl"
 import * from "archive_model.wl"
 import elf_range from "reader.wl"
+import ArFrameError, ar_is_regular, ar_is_thin, ar_decimal, ar_read_frame, ar_next_frame from "../ar.wl"
 
 
 func elf_archive_error(offset: Int, message: String, unsupported: Bool = false) -> ElfArchiveResult {
@@ -9,16 +10,6 @@ func elf_archive_error(offset: Int, message: String, unsupported: Bool = false) 
     if unsupported { status = ElfError.UnsupportedObject; }
 
     return ElfArchiveResult(status=status, offset=offset, message=message);
-}
-
-func elf_archive_magic(bytes: Vector(Byte), signature: String) -> Bool {
-    if (bytes.length() < signature.length()) { return false; }
-
-    for (let i = 0; i < signature.length(); i++) {
-        if (bytes[i] != signature[i]) { return false; }
-    }
-
-    return true;
 }
 
 func elf_archive_name(bytes: Vector(Byte), span: ElfSpan, name: String) -> Bool {
@@ -29,27 +20,6 @@ func elf_archive_name(bytes: Vector(Byte), span: ElfSpan, name: String) -> Bool 
     }
 
     return true;
-}
-
-func elf_archive_decimal(bytes: Vector(Byte), span: ElfSpan) -> Int {
-// parse space-padded decimal header fields with overflow protection
-    let value = 0;
-    let digits = 0;
-    let padding = false;
-
-    for (let i = 0; i < span.size; i++) {
-        let byte = Int(bytes[span.offset + i]);
-        if (byte == 32) { padding = true; }
-        else {
-            if (padding || byte < 48 || byte > 57 || value > (2147483647 - byte + 48) / 10) { return -1; }
-            value = value * 10 + byte - 48;
-            digits++;
-        }
-    }
-
-    if (digits == 0) { return -1; }
-
-    return value;
 }
 
 func elf_archive_be(bytes: Vector(Byte), at: Int, width: Int) -> UInt64 {
@@ -99,10 +69,10 @@ func elf_archive_directory(ref archive: ElfArchive, table: ElfSpan, width: Int) 
 
 func read_elf_archive(bytes: Vector(Byte)) -> ElfArchiveResult {
 // parse ELF archive framing and symbol directory; members stay lazy until extracted
-    if (elf_archive_magic(bytes, "!<thin>\n")) {
+    if (ar_is_thin(bytes)) {
         return elf_archive_error(0, "Thin ELF archives are not supported", true);
     }
-    if (!elf_archive_magic(bytes, "!<arch>\n")) { return elf_archive_error(0, "Expected a regular ELF archive"); }
+    if (!ar_is_regular(bytes)) { return elf_archive_error(0, "Expected a regular ELF archive"); }
 
     let archive = ElfArchive(bytes);
     let directory = ElfSpan();
@@ -112,25 +82,19 @@ func read_elf_archive(bytes: Vector(Byte)) -> ElfArchiveResult {
     let has_longnames = false;
     let cursor = 8;
     while (cursor < bytes.length()) {
-        if (!elf_range(bytes.length(), UInt64(cursor), 1UL, 60)) { return elf_archive_error(cursor, "Truncated ELF archive member header"); }
-        if (bytes[cursor + 58] != Byte(96) || bytes[cursor + 59] != Byte(10)) {
+        let frame = ar_read_frame(bytes, cursor);
+        if (frame.status == ArFrameError.Header) { return elf_archive_error(cursor, "Truncated ELF archive member header"); }
+        if (frame.status == ArFrameError.Terminator) {
             return elf_archive_error(cursor + 58, "Invalid ELF archive header terminator");
         }
-
-        let length = elf_archive_decimal(bytes, ElfSpan(cursor + 48, 10));
-        if (length < 0 || !elf_range(bytes.length(), UInt64(cursor) + 60UL, UInt64(length), 1)) {
+        if (frame.status == ArFrameError.Size) {
             return elf_archive_error(cursor + 48, "Invalid ELF archive member size");
         }
 
-        let name = ElfSpan(cursor, 16);
-        while (name.size > 0 && bytes[cursor + name.size - 1] == Byte(32)) {
-            name.size--;
-        }
+        if (frame.status == ArFrameError.Name) { return elf_archive_error(cursor, "Empty ELF archive member name"); }
 
-        if (name.size == 0) { return elf_archive_error(cursor, "Empty ELF archive member name"); }
-
-        let data = ElfSpan(cursor + 60, length);
-
+        let name = ElfSpan(cursor, frame.name_size);
+        let data = ElfSpan(frame.data, frame.size);
         if (elf_archive_name(bytes, name, "/") || elf_archive_name(bytes, name, "/SYM64/")) {
             if has_directory { return elf_archive_error(cursor, "Duplicate ELF archive symbol directory"); }
             if (name.size != 1) { width = 8; }
@@ -149,14 +113,8 @@ func read_elf_archive(bytes: Vector(Byte)) -> ElfArchiveResult {
             archive.members.append(ElfArchiveMember(cursor, data, name));
         }
 
-        cursor += 60 + length;
-        if ((length & 1) != 0) {
-            if (cursor == bytes.length() || bytes[cursor] != Byte(10)) {
-                return elf_archive_error(cursor, "Missing ELF archive alignment padding");
-            }
-
-            cursor++;
-        }
+        cursor = ar_next_frame(bytes, frame);
+        if (cursor < 0) { return elf_archive_error(frame.data + frame.size, "Missing ELF archive alignment padding"); }
     }
 
     let starts: Dict(Int, Int) = Dict();
@@ -176,7 +134,7 @@ func read_elf_archive(bytes: Vector(Byte)) -> ElfArchiveResult {
     for (let m = 0; m < archive.members.length(); m++) {
         let member = archive.members[m];
         if (bytes[member.name.offset] == Byte(47)) {
-            let offset = elf_archive_decimal(bytes, ElfSpan(member.name.offset + 1, member.name.size - 1));
+            let offset = ar_decimal(bytes, member.name.offset + 1, member.name.size - 1);
             let size = starts.lookup(offset);
             if (offset < 0 || size is null) { return elf_archive_error(member.name.offset, "Invalid ELF archive long-name offset or special member"); }
             let name_size: Int = size;

@@ -9,12 +9,11 @@ import extract_elf_archives from "extract.wl"
 import elf_collect_got, elf_got_reloc, elf_got_key from "got.wl"
 import elf_read_u32 from "reader.wl"
 import elf_a64_reloc_width, elf_a64_reloc_bits from "aarch64_relocs.wl"
+import link_put_word from "../bytes.wl"
 
 
 func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
-    for (let b = 0; b < width; b++) {
-        bytes[at + b] = Byte((value >> UInt64(b * 8)) & 255UL);
-    }
+    link_put_word(bytes, at, width, value);
 }
 
 struct ElfAddress(value: UInt64 = 0UL, message: String = "")
