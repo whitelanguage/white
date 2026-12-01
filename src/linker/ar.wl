@@ -1,4 +1,6 @@
 // src/linker/ar.wl
+import LINK_BUFFER_MAX from "limits.wl"
+
 
 enum ArFrameError { None, Header, Terminator, Size, Name }
 
@@ -40,7 +42,7 @@ func ar_decimal(bytes: Vector(Byte), at: Int, size: Int) -> Int {
         } else {
             if (padding || byte < '0' || byte > '9') { return -1; }
             let digit = Int(byte) - Int('0');
-            if (value > (2147483647 - digit) / 10) { return -1; }
+            if (value > (LINK_BUFFER_MAX - digit) / 10) { return -1; }
             value = value * 10 + digit;
             digits++;
         }

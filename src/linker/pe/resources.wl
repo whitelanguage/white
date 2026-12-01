@@ -1,6 +1,7 @@
 // src/linker/pe/resources.wl
-import PeResource from "model.wl"
+import PeResource, PE_IMAGE_MAX from "model.wl"
 import coff_put_word from "../coff/reloc.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct PeResourceTable(bytes: Vector(Byte) = [], message: String = "")
@@ -181,7 +182,7 @@ func pe_resource_table(requests: Vector(PeResource), rva: UInt32) -> PeResourceT
     for (let key_index = 0; key_index < names.length(); key_index++) {
         let key = leaves[names[key_index].first].key;
         if (key.length() != 0) {
-            if (size + 2L + Long(key.length()) * 2L > 2147483647L) {
+            if (size + 2L + Long(key.length()) * 2L > Long(LINK_BUFFER_MAX)) {
                 return PeResourceTable(message="PE resource names exceed the section range");
             }
 
@@ -196,7 +197,7 @@ func pe_resource_table(requests: Vector(PeResource), rva: UInt32) -> PeResourceT
         size = (size + Long(leaves[data_index].resource.bytes.length()) + 3L) & ~3L;
     }
 
-    if (size > 2147483647L || Long(rva) + size > 2147483647L) {
+    if (size > Long(LINK_BUFFER_MAX) || Long(rva) + size > PE_IMAGE_MAX) {
         return PeResourceTable(message="PE resource section exceeds the image range");
     }
 

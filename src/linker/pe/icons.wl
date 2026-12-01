@@ -2,6 +2,7 @@
 import PeResource from "model.wl"
 import coff_u16, coff_u32, coff_range from "../coff/reader.wl"
 import coff_put_word from "../coff/reloc.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct PeIconResources(resources: Vector(PeResource) = [], next_id: UInt32 = 1U, message: String = "")
@@ -30,7 +31,7 @@ func pe_icon_resources(bytes: Vector(Byte), group: PeResource, first_id: UInt32)
         }
 
         expanded += size;
-        if (expanded > 2147483647L) { return PeIconResources(message="Expanded ICO resources exceed the image range"); }
+        if (expanded > Long(LINK_BUFFER_MAX)) { return PeIconResources(message="Expanded ICO resources exceed the image range"); }
     }
 
     let result = PeIconResources(next_id=first_id + UInt32(count));

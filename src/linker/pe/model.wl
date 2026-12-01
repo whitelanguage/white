@@ -2,6 +2,17 @@
 import CoffPlacement, CoffLinkError from "../coff/link_model.wl"
 
 
+const PE_DOS_HEADER_SIZE: Int = 64;
+const PE_SIGNATURE_SIZE: Int = 4;
+const PE_COFF_HEADER_SIZE: Int = 20;
+const PE_OPTIONAL_HEADER_SIZE: Int = 240;
+const PE_SECTION_HEADER_SIZE: Int = 40;
+const PE_FILE_ALIGN: Int = 512;
+const PE_SECTION_ALIGN: Int = 4096;
+
+// image offsets are tracked as Int even though PE encodes RVAs as u32.
+const PE_IMAGE_MAX: Long = 2147483647L;
+
 struct PeImport(
     dll: String,
     name: String = "",

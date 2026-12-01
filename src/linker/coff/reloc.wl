@@ -4,6 +4,7 @@ import * from "model.wl"
 import * from "link_model.wl"
 import coff_range, coff_u16, coff_u32, coff_reloc_width from "reader.wl"
 import link_put_word, link_read_u64 from "../bytes.wl"
+import LINK_SIGNED_I32_MIN, LINK_SIGNED_I32_MAX from "../limits.wl"
 
 
 func coff_u64(bytes: Vector(Byte), offset: Int) -> UInt64 {
@@ -19,7 +20,7 @@ func coff_signed_addend(bytes: Vector(Byte), offset: Int, width: Int) -> Int128 
         if ((word & 9223372036854775808UL) != 0UL) {
             value -= Int128(UInt128(1U) << UInt128(64U));
         }
-    } else if (value >= Int128(2147483648L)) {
+    } else if (value > Int128(LINK_SIGNED_I32_MAX)) {
         value -= Int128(4294967296L);
     }
 
@@ -204,8 +205,8 @@ func coff_apply_section(objects: Vector(CoffObject), symbols: CoffSymbolResult, 
         } else if (reloc.kind >= 4U && reloc.kind <= 9U) {
             // AMD64 REL32_1..5 relocations measure from (field_end + n).
             value = target_rva + coff_signed_addend(object.bytes, original, 4) - Int128(place.rva) - Int128(reloc.offset) - Int128(reloc.kind);
-            min_value = Int128(-2147483648L);
-            max_value = Int128(2147483647L);
+            min_value = Int128(LINK_SIGNED_I32_MIN);
+            max_value = Int128(LINK_SIGNED_I32_MAX);
             if absolute { patch.fixed_base = true; }
         } else if (reloc.kind == 10U) {
             if absolute {

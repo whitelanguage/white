@@ -1,10 +1,11 @@
 // src/linker/pe/exports.wl
-import PeExport, PeExportBinding, PeLayout from "model.wl"
+import PeExport, PeExportBinding, PeLayout, PE_IMAGE_MAX from "model.wl"
 import * from "../coff/model.wl"
 import * from "../coff/link_model.wl"
 import * from "../coff/symbols.wl"
 import coff_put_word from "../coff/reloc.wl"
 import pe_forwarder_valid from "forwarders.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct PeExportTable(bytes: Vector(Byte) = [], errors: Vector(CoffLinkError) = [], bindings: Vector(PeExportBinding) = [])
@@ -193,7 +194,7 @@ func pe_export_table(objects: Vector(CoffObject), layout: PeLayout, requests: Ve
     let name_table = 40 + slots * 4;
     let ordinal_table = name_table + named * 4;
     let strings = ordinal_table + named * 2;
-    if (query_size > 2147483647L || Long(strings) + name_size > 2147483647L - Long(rva)) {
+    if (query_size > Long(LINK_BUFFER_MAX) || Long(strings) + name_size > PE_IMAGE_MAX - Long(rva)) {
         return pe_export_error("PE export table exceeds the image range");
     }
 

@@ -3,6 +3,7 @@
 import * from "model.wl"
 import ar_is_regular from "../ar.wl"
 import link_read_u16, link_read_u32 from "../bytes.wl"
+import LINK_SIGNED_I32_MAX from "../limits.wl"
 
 
 func coff_range(size: Int, offset: Long, count: Long, width: Int) -> Bool {
@@ -180,7 +181,7 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
         return coff_unsupported(0, "Expected a COFF object, found an archive");
     }
     if (size < 20) { return coff_invalid(0, "Truncated COFF header"); }
-    if (coff_u16(bytes, 0) == 23117U) { return coff_unsupported(0, "Expected a COFF object, found a PE image"); }
+    if (coff_u16(bytes, 0) == PE_DOS_SIGNATURE) { return coff_unsupported(0, "Expected a COFF object, found a PE image"); }
 
     let header_size = 20;
     let symbol_size = 18;
@@ -197,7 +198,7 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
             return coff_unsupported(4, "Unsupported anonymous COFF or import header version");
         }
         if (size < 56) { return coff_invalid(0, "Truncated COFF bigobj header"); }
-        if (coff_u16(bytes, 6) != 34404U) { return coff_unsupported(6, "Expected an AMD64 COFF object"); }
+        if (coff_u16(bytes, 6) != COFF_MACHINE_AMD64) { return coff_unsupported(6, "Expected an AMD64 COFF object"); }
         if (coff_u32(bytes, 12) != 0xD1BAA1C7U || coff_u32(bytes, 16) != 0x4BA9BAEEU ||
             coff_u32(bytes, 20) != 0xF6FA20AFU || coff_u32(bytes, 24) != 0xB8DCA46AU) {
             return coff_unsupported(12, "Unsupported COFF bigobj class identifier");
@@ -216,7 +217,7 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
         timestamp = coff_u32(bytes, 8);
         flags = 0U;
     } else {
-        if (coff_u16(bytes, 0) != 34404U) { return coff_unsupported(0, "Expected an AMD64 COFF object"); }
+        if (coff_u16(bytes, 0) != COFF_MACHINE_AMD64) { return coff_unsupported(0, "Expected an AMD64 COFF object"); }
         if (coff_u16(bytes, 16) != 0U || (flags & 2U) != 0U) {
             return coff_unsupported(16, "COFF images and optional headers are not supported");
         }
@@ -280,7 +281,7 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
         let section = Long(coff_u16(bytes, entry + 12));
         if (symbol_size == 20) {
             section = Long(coff_u32(bytes, entry + 12));
-            if (section >= 2147483648L) { section -= 4294967296L; }
+            if (section > LINK_SIGNED_I32_MAX) { section -= 4294967296L; }
         } else if (section > 65279L) {
             section -= 65536L;
         }

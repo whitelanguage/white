@@ -7,6 +7,7 @@ import PeResource from "pe/model.wl"
 import pe_icon_resources from "pe/icons.wl"
 import RcKind, RcToken, rc_scan, rc_number, rc_upper from "rc_tokens.wl"
 import parse_rc_version from "rc_version.wl"
+import LINK_BUFFER_MAX from "limits.wl"
 
 
 struct RcInput(resource: PeResource, path: String, icon: Bool, line: Int, embedded: Bool = false)
@@ -152,7 +153,7 @@ func read_rc(path: String, first_icon: UInt32) -> RcResources {
             if (result.resources.length() >= 65535) { return RcResources(message=source + ": PE resource count exceeds 65535"); }
 
             payload += Long(request.resource.bytes.length());
-            if (payload > 2147483647L) { return RcResources(message=source + ": Resource payload exceeds the image range"); }
+            if (payload > Long(LINK_BUFFER_MAX)) { return RcResources(message=source + ": Resource payload exceeds the image range"); }
 
             let resource = request.resource;
 
@@ -176,14 +177,14 @@ func read_rc(path: String, first_icon: UInt32) -> RcResources {
                 return RcResources(message=source + ": PE resource count exceeds 65535");
             }
             payload += rc_resource_size(icons.resources);
-            if (payload > 2147483647L) { return RcResources(message=source + ": Resource payload exceeds the image range"); }
+            if (payload > Long(LINK_BUFFER_MAX)) { return RcResources(message=source + ": Resource payload exceeds the image range"); }
             for (let image = 0; image < icons.resources.length(); image++) { result.resources.append(icons.resources[image]); }
             result.next_icon = icons.next_id;
         } else {
             if (loaded.bytes.length() == 0) { return RcResources(message=source + ": Manifest file is empty"); }
             if (result.resources.length() >= 65535) { return RcResources(message=source + ": PE resource count exceeds 65535"); }
             payload += Long(loaded.bytes.length());
-            if (payload > 2147483647L) { return RcResources(message=source + ": Resource payload exceeds the image range"); }
+            if (payload > Long(LINK_BUFFER_MAX)) { return RcResources(message=source + ": Resource payload exceeds the image range"); }
             resource.bytes = loaded.bytes;
             result.resources.append(resource);
         }

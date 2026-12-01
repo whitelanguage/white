@@ -1,4 +1,6 @@
 // src/linker/elf/aarch64_relocs.wl
+import LINK_SIGNED_I32_MIN, LINK_SIGNED_I32_MAX from "../limits.wl"
+
 
 struct ElfA64Reloc(bits: UInt64 = 0UL, message: String = "")
 
@@ -43,7 +45,7 @@ func elf_a64_reloc_bits(kind: UInt32, word: UInt32, address: UInt64, place: UInt
     if (kind == 257U) { return ElfA64Reloc(bits); }
     if (kind == 261U) {
         let delta = elf_a64_delta(bits, place);
-        if (delta < Int128(-2147483647L - 1L) || delta > Int128(2147483647L)) {
+        if (delta < Int128(LINK_SIGNED_I32_MIN) || delta > Int128(LINK_SIGNED_I32_MAX)) {
             return ElfA64Reloc(message="AArch64 PREL32 relocation overflow");
         }
         if (delta < Int128(0)) { delta += Int128(4294967296UL); }

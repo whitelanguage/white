@@ -4,6 +4,7 @@ import * from "shared_model.wl"
 import ElfSpan from "model.wl"
 import elf_range, elf_read_u16, elf_read_u32, elf_name from "reader.wl"
 import elf_shared_error, elf_shared_tag, elf_shared_tail, elf_shared_span from "shared_tables.wl"
+import DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF, DT_VERDEFNUM, DT_VERSYM from "format.wl"
 
 
 func elf_version_hash(bytes: Vector(Byte), name: ElfSpan) -> UInt32 {
@@ -23,14 +24,14 @@ func elf_read_versions(ref library: ElfShared, definitions: Bool, ref scan: ElfV
 // parse ELF .gnu.version_d / .gnu.version_r tables
 
     // require monotonically increasing offsets to prevent malformed table cycles.
-    let tag = 1879048190L;
-    let count_tag = 1879048191L;
+    let tag = DT_VERNEED;
+    let count_tag = DT_VERNEEDNUM;
     let width = 16;
     let aux_width = 16;
 
     if definitions {
-        tag = 1879048188L;
-        count_tag = 1879048189L;
+        tag = DT_VERDEF;
+        count_tag = DT_VERDEFNUM;
         width = 20;
         aux_width = 8;
     }
@@ -153,13 +154,13 @@ func elf_shared_versions(ref library: ElfShared) -> ElfSharedResult {
 
     let requirements = elf_read_versions(ref library, false, ref scan);
     if (requirements.message.length() != 0) { return requirements; }
-    if (!library.tags.contains_key(1879048176L)) {
+    if (!library.tags.contains_key(DT_VERSYM)) {
         if (library.versions.length() != 0) { return elf_shared_error(0, "ELF version records require DT_VERSYM"); }
 
         return ElfSharedResult();
     }
 
-    let table = elf_shared_span(library, elf_shared_tag(library, 1879048176L), UInt64(library.symbols.length()) * 2UL);
+    let table = elf_shared_span(library, elf_shared_tag(library, DT_VERSYM), UInt64(library.symbols.length()) * 2UL);
     if (table.offset < 0) { return elf_shared_error(0, "Truncated ELF symbol version table"); }
 
     for (let i = 0; i < library.symbols.length(); i++) {

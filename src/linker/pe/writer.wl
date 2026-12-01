@@ -18,16 +18,76 @@ import coff_collect_directives, coff_directive_export from "../coff/directives.w
 import coff_alternate_queries from "../coff/alternates.wl"
 import coff_collect_sections, coff_has_gc_sections from "../coff/gc.wl"
 import coff_apply_section, coff_put_word from "../coff/reloc.wl"
+import pad_zeros from "../bytes.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
+
+const PE_SIGNATURE: UInt64 = 0x00004550UL;
+const PE32_PLUS_MAGIC: UInt64 = 0x20BUL;
+const PE_DIRECTORY_OFFSET: Int = 112;
+const PE_DIRECTORY_COUNT: UInt64 = 16UL;
+const PE_DIR_EXPORT: Int = 0;
+const PE_DIR_IMPORT: Int = 1;
+const PE_DIR_RESOURCE: Int = 2;
+const PE_DIR_EXCEPTION: Int = 3;
+const PE_DIR_BASERELOC: Int = 5;
+const PE_DIR_IAT: Int = 12;
+
+const PE_FILE_RELOCS_STRIPPED: UInt64 = 0x0001UL;
+const PE_FILE_EXECUTABLE: UInt64 = 0x0002UL;
+const PE_FILE_LARGE_ADDRESS_AWARE: UInt64 = 0x0020UL;
+const PE_FILE_DLL: UInt64 = 0x2000UL;
+const PE_DLL_HIGH_ENTROPY_VA: UInt64 = 0x0020UL;
+const PE_DLL_DYNAMIC_BASE: UInt64 = 0x0040UL;
+const PE_DLL_NX_COMPAT: UInt64 = 0x0100UL;
+const PE_DLL_TERMINAL_SERVER_AWARE: UInt64 = 0x8000UL;
+
+const PE_SECTION_INITIALIZED_DATA: UInt32 = 0x00000040U;
+const PE_SECTION_DISCARDABLE: UInt32 = 0x02000000U;
+const PE_SECTION_READ: UInt32 = 0x40000000U;
+
+struct PeDirectory(rva: UInt32 = 0U, size: UInt32 = 0U)
+
+struct PeDirectories(
+    exports: PeDirectory = PeDirectory(),
+    imports: PeDirectory = PeDirectory(),
+    resources: PeDirectory = PeDirectory(),
+    exceptions: PeDirectory = PeDirectory(),
+    relocs: PeDirectory = PeDirectory(),
+    iat: PeDirectory = PeDirectory()
+)
 
 func pe_image_error(status: CoffLinkStatus, object: Int, section: Int, message: String) -> PeImageResult {
     return PeImageResult(errors=[CoffLinkError(status=status, object=object, section=section, message=message)]);
 }
 
-func pe_zeros(ref bytes: Vector(Byte), size: Int) -> Void {
-    while (bytes.length() < size) {
-        bytes.append(Byte(0));
+func pe_append_section(ref layout: PeLayout, data: Vector(Vector(Byte)), image_base: UInt64,
+    name: String, flags: UInt32, payload: Vector(Byte)) -> Optional(PeDirectory) {
+// append a synthesized loader section after layout; its RVA is the previous image_size.
+    let raw_size = pe_align(Long(payload.length()), PE_FILE_ALIGN);
+    let image_size = pe_align(Long(layout.image_size) + Long(payload.length()), PE_SECTION_ALIGN);
+    if (Long(layout.file_size) + raw_size > Long(LINK_BUFFER_MAX) || image_size > PE_IMAGE_MAX ||
+        Int128(UInt128(image_base)) + Int128(image_size) > Int128(UInt128(18446744073709551615UL))) {
+        return null;
     }
+
+    let directory = PeDirectory(layout.image_size, UInt32(payload.length()));
+    let encoded_name: Vector(Byte) = [];
+    for (let b = 0; b < name.length(); b++) {
+        encoded_name.append(name[b]);
+    }
+    layout.sections.append(PeSection(name=encoded_name, flags=flags, size=directory.size, initialized_size=directory.size,
+        rva=directory.rva, raw_offset=layout.file_size, raw_size=UInt32(raw_size)));
+    data.append(payload);
+    layout.file_size += UInt32(raw_size);
+    layout.image_size = UInt32(image_size);
+    return directory;
+}
+
+func pe_write_directory(bytes: Vector(Byte), header: Int, index: Int, directory: PeDirectory) -> Void {
+    let offset = header + PE_DIRECTORY_OFFSET + index * 8;
+    coff_put_word(bytes, offset, 4, UInt64(directory.rva));
+    coff_put_word(bytes, offset + 4, 4, UInt64(directory.size));
 }
 
 func pe_entry(objects: Vector(CoffObject), symbols: CoffSymbolResult, name: String) -> CoffSymbolRef {
@@ -46,24 +106,25 @@ func pe_entry(objects: Vector(CoffObject), symbols: CoffSymbolResult, name: Stri
     return CoffSymbolRef();
 }
 
-func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: UInt32, reloc_size: UInt32, fixed: Bool, import_rva: UInt32 = 0U, import_size: UInt32 = 0U, iat_rva: UInt32 = 0U, iat_size: UInt32 = 0U, export_rva: UInt32 = 0U, export_size: UInt32 = 0U, exception_rva: UInt32 = 0U, exception_size: UInt32 = 0U, resource_rva: UInt32 = 0U, resource_size: UInt32 = 0U) -> Vector(Byte) {
+func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, fixed: Bool, directories: PeDirectories) -> Vector(Byte) {
 // zero timestamps and checksums for reproducible PE builds
     let bytes: Vector(Byte) = [];
-    pe_zeros(ref bytes, Int(layout.headers_size));
-    coff_put_word(bytes, 0, 2, 23117UL);
+    pad_zeros(ref bytes, Int(layout.headers_size));
+    coff_put_word(bytes, 0, 2, UInt64(PE_DOS_SIGNATURE));
     coff_put_word(bytes, 2, 2, 64UL);
     coff_put_word(bytes, 8, 2, 4UL);
     coff_put_word(bytes, 24, 2, 64UL);
-    coff_put_word(bytes, 60, 4, 64UL);
+    coff_put_word(bytes, 60, 4, UInt64(PE_DOS_HEADER_SIZE));
 
-    coff_put_word(bytes, 64, 4, 17744UL);
-    coff_put_word(bytes, 68, 2, 34404UL);
-    coff_put_word(bytes, 70, 2, UInt64(layout.sections.length()));
-    coff_put_word(bytes, 84, 2, 240UL);
-    let flags = 34UL; // executable and large-address aware
-    if fixed { flags |= 1UL; }
-    if (options.is_dll) { flags |= 8192UL; }
-    coff_put_word(bytes, 86, 2, flags);
+    let coff = PE_DOS_HEADER_SIZE + PE_SIGNATURE_SIZE;
+    coff_put_word(bytes, PE_DOS_HEADER_SIZE, PE_SIGNATURE_SIZE, PE_SIGNATURE);
+    coff_put_word(bytes, coff, 2, UInt64(COFF_MACHINE_AMD64));
+    coff_put_word(bytes, coff + 2, 2, UInt64(layout.sections.length()));
+    coff_put_word(bytes, coff + 16, 2, UInt64(PE_OPTIONAL_HEADER_SIZE));
+    let flags = PE_FILE_EXECUTABLE | PE_FILE_LARGE_ADDRESS_AWARE;
+    if fixed { flags |= PE_FILE_RELOCS_STRIPPED; }
+    if (options.is_dll) { flags |= PE_FILE_DLL; }
+    coff_put_word(bytes, coff + 18, 2, flags);
 
     let code = 0UL;
     let initialized = 0UL;
@@ -82,47 +143,42 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, reloc_rva: 
         else { uninitialized += UInt64(section.size); }
     }
 
-    let header = 88;
-    coff_put_word(bytes, header, 2, 523UL);
+    let header = coff + PE_COFF_HEADER_SIZE;
+    coff_put_word(bytes, header, 2, PE32_PLUS_MAGIC);
     coff_put_word(bytes, header + 4, 4, code);
     coff_put_word(bytes, header + 8, 4, initialized);
     coff_put_word(bytes, header + 12, 4, uninitialized);
     coff_put_word(bytes, header + 16, 4, UInt64(entry));
     coff_put_word(bytes, header + 20, 4, UInt64(first_code));
     coff_put_word(bytes, header + 24, 8, options.image_base);
-    coff_put_word(bytes, header + 32, 4, 4096UL);
-    coff_put_word(bytes, header + 36, 4, 512UL);
+    coff_put_word(bytes, header + 32, 4, UInt64(PE_SECTION_ALIGN));
+    coff_put_word(bytes, header + 36, 4, UInt64(PE_FILE_ALIGN));
     coff_put_word(bytes, header + 40, 2, 6UL);
     coff_put_word(bytes, header + 48, 2, 6UL);
     coff_put_word(bytes, header + 56, 4, UInt64(layout.image_size));
     coff_put_word(bytes, header + 60, 4, UInt64(layout.headers_size));
 
     coff_put_word(bytes, header + 68, 2, UInt64(options.subsystem));
-    let dll_flags = 33024UL; // NX and terminal-server aware
-    if (!fixed) { dll_flags |= 96UL; } // ASLR and high-entropy VA, only DIR64 fields reach this case
+    let dll_flags = PE_DLL_NX_COMPAT | PE_DLL_TERMINAL_SERVER_AWARE;
+    // high-entropy ASLR is safe when no 32-bit absolute (DIR32) fixups exist.
+    if (!fixed) { dll_flags |= PE_DLL_DYNAMIC_BASE | PE_DLL_HIGH_ENTROPY_VA; }
     coff_put_word(bytes, header + 70, 2, dll_flags);
     coff_put_word(bytes, header + 72, 8, options.stack_reserve);
     coff_put_word(bytes, header + 80, 8, options.stack_commit);
     coff_put_word(bytes, header + 88, 8, options.heap_reserve);
     coff_put_word(bytes, header + 96, 8, options.heap_commit);
-    coff_put_word(bytes, header + 108, 4, 16UL);
+    coff_put_word(bytes, header + 108, 4, PE_DIRECTORY_COUNT);
 
-    coff_put_word(bytes, header + 112, 4, UInt64(export_rva));
-    coff_put_word(bytes, header + 116, 4, UInt64(export_size));
-    coff_put_word(bytes, header + 112 + 8, 4, UInt64(import_rva));
-    coff_put_word(bytes, header + 116 + 8, 4, UInt64(import_size));
-    coff_put_word(bytes, header + 112 + 2 * 8, 4, UInt64(resource_rva));
-    coff_put_word(bytes, header + 116 + 2 * 8, 4, UInt64(resource_size));
-    coff_put_word(bytes, header + 112 + 3 * 8, 4, UInt64(exception_rva));
-    coff_put_word(bytes, header + 116 + 3 * 8, 4, UInt64(exception_size));
-    coff_put_word(bytes, header + 112 + 5 * 8, 4, UInt64(reloc_rva));
-    coff_put_word(bytes, header + 116 + 5 * 8, 4, UInt64(reloc_size));
-    coff_put_word(bytes, header + 112 + 12 * 8, 4, UInt64(iat_rva));
-    coff_put_word(bytes, header + 116 + 12 * 8, 4, UInt64(iat_size));
+    pe_write_directory(bytes, header, PE_DIR_EXPORT, directories.exports);
+    pe_write_directory(bytes, header, PE_DIR_IMPORT, directories.imports);
+    pe_write_directory(bytes, header, PE_DIR_RESOURCE, directories.resources);
+    pe_write_directory(bytes, header, PE_DIR_EXCEPTION, directories.exceptions);
+    pe_write_directory(bytes, header, PE_DIR_BASERELOC, directories.relocs);
+    pe_write_directory(bytes, header, PE_DIR_IAT, directories.iat);
 
     for (i = 0; i < layout.sections.length(); i++) {
         let section = layout.sections[i];
-        let offset = 328 + i * 40;
+        let offset = header + PE_OPTIONAL_HEADER_SIZE + i * PE_SECTION_HEADER_SIZE;
         for (let j = 0; j < section.name.length(); j++) {
             bytes[offset + j] = section.name[j];
         }
@@ -310,7 +366,7 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
                 if (bytes.length() == 0 && offset == 0) {
                     bytes = patch.bytes;
                 } else {
-                    pe_zeros(ref bytes, offset);
+                    pad_zeros(ref bytes, offset);
                     while (k < patch.bytes.length()) {
                         bytes.append(patch.bytes[k]);
                         k++;
@@ -330,39 +386,29 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
         }
 
         // stop raw file output at initialized_size; trailing BSS needs no disk bytes.
-        pe_zeros(ref bytes, Int(section.initialized_size));
+        pad_zeros(ref bytes, Int(section.initialized_size));
         data.append(bytes);
     }
 
     let exceptions = pe_exception_table(inputs, layout, data);
     if (exceptions.errors.length() != 0) { return PeImageResult(errors=exceptions.errors); }
 
-    let export_rva = 0U;
-    let export_size = 0U;
+    let directories = PeDirectories(exceptions=PeDirectory(exceptions.rva, exceptions.size));
     let export_bindings: Vector(PeExportBinding) = [];
     if (directives.exports.length() != 0) {
         let exported = pe_export_table(inputs, layout, directives.exports, options.image_name, layout.image_size, import_id, alternates);
         if (exported.errors.length() != 0) { return PeImageResult(errors=exported.errors); }
 
         export_bindings = exported.bindings;
-        let raw_size = pe_align(Long(exported.bytes.length()), 512);
-        let image_size = pe_align(Long(layout.image_size) + Long(exported.bytes.length()), 4096);
-        if (Long(layout.file_size) + raw_size > 2147483647L || image_size > 2147483647L ||
-            Int128(UInt128(options.image_base)) + Int128(image_size) > Int128(UInt128(18446744073709551615UL))) {
+        let directory = pe_append_section(ref layout, data, options.image_base, ".edata",
+            PE_SECTION_READ | PE_SECTION_INITIALIZED_DATA, exported.bytes);
+        if (directory is null) {
             return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "PE export section exceeds the image range");
         }
 
-        export_rva = layout.image_size;
-        export_size = UInt32(exported.bytes.length());
-        layout.sections.append(PeSection(name=[Byte(46), Byte(101), Byte(100), Byte(97), Byte(116), Byte(97)], flags=0x40000040U,
-            size=export_size, initialized_size=export_size, rva=export_rva, raw_offset=layout.file_size, raw_size=UInt32(raw_size)));
-        data.append(exported.bytes);
-        layout.file_size += UInt32(raw_size);
-        layout.image_size = UInt32(image_size);
+        directories.exports = directory;
     }
 
-    let reloc_rva = 0U;
-    let reloc_size = 0U;
     // omit .reloc when there are no base relocations; the image stays ASLR-capable.
     if (!fixed && fixups.length() != 0) {
         let encoded = pe_base_relocs(fixups);
@@ -370,44 +416,28 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
             return pe_image_error(CoffLinkStatus.InvalidObject, -1, -1, encoded.message);
         }
 
-        let raw_size = pe_align(Long(encoded.bytes.length()), 512);
-        let image_size = pe_align(Long(layout.image_size) + Long(encoded.bytes.length()), 4096);
-        if (Long(layout.file_size) + raw_size > 2147483647L || image_size > 2147483647L ||
-            Int128(UInt128(options.image_base)) + Int128(image_size) > Int128(UInt128(18446744073709551615UL))) {
+        let directory = pe_append_section(ref layout, data, options.image_base, ".reloc",
+            PE_SECTION_READ | PE_SECTION_INITIALIZED_DATA | PE_SECTION_DISCARDABLE, encoded.bytes);
+        if (directory is null) {
             return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "PE relocation section exceeds the image range");
         }
 
-        reloc_rva = layout.image_size;
-        reloc_size = UInt32(encoded.bytes.length());
-        layout.sections.append(PeSection(name=[Byte(46), Byte(114), Byte(101), Byte(108), Byte(111), Byte(99)], flags=0x42000040U,
-            size=reloc_size, initialized_size=reloc_size, rva=reloc_rva, raw_offset=layout.file_size, raw_size=UInt32(raw_size)));
-        data.append(encoded.bytes);
-        layout.file_size += UInt32(raw_size);
-        layout.image_size = UInt32(image_size);
+        directories.relocs = directory;
     }
 
-    let resource_rva = 0U;
-    let resource_size = 0U;
     if (options.resources.length() != 0) {
         let encoded = pe_resource_table(options.resources, layout.image_size);
         if (encoded.message.length() != 0) {
             return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, encoded.message);
         }
 
-        let raw_size = pe_align(Long(encoded.bytes.length()), 512);
-        let image_size = pe_align(Long(layout.image_size) + Long(encoded.bytes.length()), 4096);
-        if (Long(layout.file_size) + raw_size > 2147483647L || image_size > 2147483647L ||
-            Int128(UInt128(options.image_base)) + Int128(image_size) > Int128(UInt128(18446744073709551615UL))) {
+        let directory = pe_append_section(ref layout, data, options.image_base, ".rsrc",
+            PE_SECTION_READ | PE_SECTION_INITIALIZED_DATA, encoded.bytes);
+        if (directory is null) {
             return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "PE resource section exceeds the image range");
         }
 
-        resource_rva = layout.image_size;
-        resource_size = UInt32(encoded.bytes.length());
-        layout.sections.append(PeSection(name=[Byte(46), Byte(114), Byte(115), Byte(114), Byte(99)], flags=0x40000040U,
-            size=resource_size, initialized_size=resource_size, rva=resource_rva, raw_offset=layout.file_size, raw_size=UInt32(raw_size)));
-        data.append(encoded.bytes);
-        layout.file_size += UInt32(raw_size);
-        layout.image_size = UInt32(image_size);
+        directories.resources = directory;
     }
 
     let import_rva = 0U;
@@ -417,17 +447,19 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
         iat_rva = import_rva + imported.iat_offset;
     }
 
-    let bytes = pe_headers(layout, options, entry_rva, reloc_rva, reloc_size, fixed,
-        import_rva, imported.directory_size, iat_rva, imported.iat_size, export_rva, export_size, exceptions.rva, exceptions.size, resource_rva, resource_size);
+    directories.imports = PeDirectory(import_rva, imported.directory_size);
+    directories.iat = PeDirectory(iat_rva, imported.iat_size);
+    let bytes = pe_headers(layout, options, entry_rva, fixed, directories);
+
     for (i = 0; i < layout.sections.length(); i++) {
         let section = layout.sections[i];
         if (section.raw_size != 0U) {
-            pe_zeros(ref bytes, Int(section.raw_offset));
+            pad_zeros(ref bytes, Int(section.raw_offset));
             for (let j = 0; j < data[i].length(); j++) {
                 bytes.append(data[i][j]);
             }
 
-            pe_zeros(ref bytes, Int(section.raw_offset + section.raw_size));
+            pad_zeros(ref bytes, Int(section.raw_offset + section.raw_size));
         }
     }
 

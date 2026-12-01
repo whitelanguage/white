@@ -14,6 +14,8 @@ import elf_collect_frames from "frames.wl"
 import elf_dynamic_exports from "dynamic_exports.wl"
 import elf_name_matches from "reader.wl"
 import elf_a64_reloc_width from "aarch64_relocs.wl"
+import SHT_NOBITS from "format.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), movable: Bool = false, machine: UInt32 = 62U) -> ElfDynamicPlan {
@@ -99,7 +101,7 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
                     return ElfDynamicPlan(message="Unsupported x86-64 ELF relocation");
                 }
 
-                if (section.kind == 8U || reloc.offset > section.size || UInt64(width) > section.size - reloc.offset) {
+                if (section.kind == SHT_NOBITS || reloc.offset > section.size || UInt64(width) > section.size - reloc.offset) {
                     return ElfDynamicPlan(message="ELF relocation field is outside initialized section storage");
                 }
 
@@ -229,8 +231,8 @@ func elf_plan_dynamic(objects: Vector(ElfObject), libraries: Vector(ElfShared), 
             objects[target.definition.object].symbols[target.definition.symbol].section != -1)) { runtime_got++; }
     }
 
-    if (UInt64(plan.got.length()) * 8UL > 2147483647UL || UInt64(plan.plt.length()) * UInt64(elf_plt_entry_size(machine)) > 2147483647UL ||
-        (UInt64(runtime_got) + UInt64(plan.runtime.length())) * 24UL > 2147483647UL) {
+    if (UInt64(plan.got.length()) * 8UL > UInt64(LINK_BUFFER_MAX) || UInt64(plan.plt.length()) * UInt64(elf_plt_entry_size(machine)) > UInt64(LINK_BUFFER_MAX) ||
+        (UInt64(runtime_got) + UInt64(plan.runtime.length())) * 24UL > UInt64(LINK_BUFFER_MAX)) {
         return ElfDynamicPlan(message="ELF dynamic relocation tables exceed the current image size limit");
     }
 

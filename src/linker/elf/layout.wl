@@ -2,6 +2,8 @@
 import * from "model.wl"
 import * from "image_model.wl"
 import elf_name_matches from "reader.wl"
+import SHT_INIT_ARRAY, SHT_FINI_ARRAY, SHT_PREINIT_ARRAY, SHT_X86_64_UNWIND, SHT_PROGBITS, SHT_NOBITS, SHF_EXCLUDE from "format.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func elf_image_align(value: UInt64, alignment: UInt64) -> UInt64 {
@@ -27,7 +29,7 @@ func elf_load_alignment(machine: UInt32) -> UInt64 {
 
 func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names: ElfNameIndex, base: UInt64, got_count: Int = 0, allow_arrays: Bool = false, allow_frames: Bool = false, machine: UInt32 = 62U) -> ElfLayout {
 // partition kept sections into R/RX/RW PT_LOAD segments with page separation
-    if (got_count < 0 || UInt64(got_count) > 2147483647UL / 8UL) {
+    if (got_count < 0 || UInt64(got_count) > UInt64(LINK_BUFFER_MAX) / 8UL) {
         return ElfLayout(message="ELF GOT exceeds the current image size limit");
     }
 
@@ -51,18 +53,18 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
             if ((section.flags & 4UL) != 0UL && elf_name_matches(objects[o], section.name, ".note.GNU-stack")) {
                 return ElfLayout(message="Executable ELF stacks are not supported");
             }
-            if ((section.flags & 2147483648UL) != 0UL) {
+            if ((section.flags & SHF_EXCLUDE) != 0UL) {
                 return ElfLayout(message="Excluded ELF sections are not supported yet");
             }
             if ((section.flags & 2UL) == 0UL) { continue; }
-            let array = allow_arrays && (section.kind == 14U || section.kind == 15U || section.kind == 16U);
+            let array = allow_arrays && (section.kind == SHT_INIT_ARRAY || section.kind == SHT_FINI_ARRAY || section.kind == SHT_PREINIT_ARRAY);
 
-            let frame = allow_frames && section.kind == 1879048193U && elf_name_matches(objects[o], section.name, ".eh_frame");
-            if ((section.kind != 1U && section.kind != 8U && !array && !frame) || (section.flags & 1024UL) != 0UL) {
+            let frame = allow_frames && section.kind == SHT_X86_64_UNWIND && elf_name_matches(objects[o], section.name, ".eh_frame");
+            if ((section.kind != SHT_PROGBITS && section.kind != SHT_NOBITS && !array && !frame) || (section.flags & 1024UL) != 0UL) {
                 return ElfLayout(message="Unsupported allocated ELF section type or TLS storage");
             }
             if ((section.flags & 5UL) == 5UL) { return ElfLayout(message="Writable executable ELF sections are not supported"); }
-            if (section.alignment > 1048576UL || section.size > 2147483647UL) {
+            if (section.alignment > 1048576UL || section.size > UInt64(LINK_BUFFER_MAX)) {
                 return ElfLayout(message="ELF section exceeds the current image size or alignment limit");
             }
         }
@@ -85,11 +87,11 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
                 for (let s = 0; s < objects[o].sections.length(); s++) {
                     let section = objects[o].sections[s];
                     if (!selection.kept[o][s] || (section.flags & 2UL) == 0UL || elf_load_group(section) != group ||
-                        ((section.kind == 8U) != (pass == 1))) { continue; }
+                        ((section.kind == SHT_NOBITS) != (pass == 1))) { continue; }
 
                     present = true;
                     position = elf_image_align(base + position, section.alignment) - base;
-                    if (position > 2147483647UL || section.size > 2147483647UL - position) {
+                    if (position > UInt64(LINK_BUFFER_MAX) || section.size > UInt64(LINK_BUFFER_MAX) - position) {
                         return ElfLayout(message="ELF image exceeds the current size limit");
                     }
 
@@ -105,7 +107,7 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
                     // place static/read-only sections in R rather than RW.
                     position = elf_image_align(base + position, 8UL) - base;
                     let size = UInt64(got_count) * 8UL;
-                    if (position > 2147483647UL || size > 2147483647UL - position) {
+                    if (position > UInt64(LINK_BUFFER_MAX) || size > UInt64(LINK_BUFFER_MAX) - position) {
                         return ElfLayout(message="ELF GOT exceeds the current image size limit");
                     }
 
@@ -122,12 +124,12 @@ func elf_image_layout(objects: Vector(ElfObject), selection: ElfSelection, names
             // place COMMON symbols after NOBITS at the tail of the RW segment.
             for (let c = 0; c < names.commons.length(); c++) {
                 let common = names.commons[c];
-                if (common.alignment > 1048576UL || common.size > 2147483647UL) {
+                if (common.alignment > 1048576UL || common.size > UInt64(LINK_BUFFER_MAX)) {
                     return ElfLayout(message="ELF COMMON exceeds the current size or alignment limit");
                 }
 
                 position = elf_image_align(base + position, common.alignment) - base;
-                if (position > 2147483647UL || common.size > 2147483647UL - position) {
+                if (position > UInt64(LINK_BUFFER_MAX) || common.size > UInt64(LINK_BUFFER_MAX) - position) {
                     return ElfLayout(message="ELF COMMON exceeds the current image size limit");
                 }
 

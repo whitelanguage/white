@@ -3,6 +3,7 @@ import * from "model.wl"
 import * from "link_model.wl"
 import CoffNameIndex, coff_define_symbol, coff_is_common from "symbols.wl"
 import coff_range from "reader.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct CoffAllocation(objects: Vector(CoffObject) = [], errors: Vector(CoffLinkError) = [])
@@ -60,7 +61,12 @@ func coff_allocate_common(inputs: Vector(CoffObject)) -> CoffAllocation {
         }
     }
 
-    let generated = CoffObject(bytes=[Byte(46), Byte(98), Byte(115), Byte(115)]);
+    let generated = CoffObject();
+    let section_name = ".bss";
+    for (let byte = 0; byte < section_name.length(); byte++) {
+        generated.bytes.append(section_name[byte]);
+    }
+
     let size = 0L;
     let max_align = 1;
 
@@ -74,7 +80,7 @@ func coff_allocate_common(inputs: Vector(CoffObject)) -> CoffAllocation {
 
         let offset = ((size + align - 1L) / align) * align;
         size = offset + Long(symbol.value);
-        if (size > 2147483647L || Long(generated.bytes.length()) + Long(symbol.name.size) > 2147483647L) {
+        if (size > Long(LINK_BUFFER_MAX) || Long(generated.bytes.length()) + Long(symbol.name.size) > Long(LINK_BUFFER_MAX)) {
             return CoffAllocation(errors=[CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=definition.object,
                 symbol=definition.symbol, message="Common storage exceeds the PE image range")]);
         }
@@ -101,7 +107,7 @@ func coff_allocate_common(inputs: Vector(CoffObject)) -> CoffAllocation {
         code++;
     }
 
-    generated.sections.append(CoffSection(name=CoffSpan(0, 4), size=UInt32(size), address=0U, data=CoffSpan(),
+    generated.sections.append(CoffSection(name=CoffSpan(0, section_name.length()), size=UInt32(size), address=0U, data=CoffSpan(),
         flags=0xC0000080U | (code << 20U), alignment=max_align, relocs=[], lines=CoffSpan()));
     let objects: Vector(CoffObject) = [];
 

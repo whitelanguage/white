@@ -3,6 +3,7 @@ import * from "model.wl"
 import * from "../coff/model.wl"
 import * from "../coff/link_model.wl"
 import coff_range, coff_name_matches from "../coff/reader.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func pe_align(value: Long, alignment: Int) -> Long {
@@ -263,14 +264,16 @@ func plan_pe(objects: Vector(CoffObject), import_object: Int = -1, spare_section
     }
 
     // reserve header space upfront so appending .edata/.reloc/.rsrc doesn't shift RVAs.
-    layout.headers_size = UInt32(pe_align(64L + 24L + 240L + Long(layout.sections.length() + spare_sections) * 40L, 512));
-    let rva = pe_align(Long(layout.headers_size), 4096);
+    let headers = PE_DOS_HEADER_SIZE + PE_SIGNATURE_SIZE + PE_COFF_HEADER_SIZE + PE_OPTIONAL_HEADER_SIZE;
+    layout.headers_size = UInt32(pe_align(Long(headers) +
+        Long(layout.sections.length() + spare_sections) * Long(PE_SECTION_HEADER_SIZE), PE_FILE_ALIGN));
+    let rva = pe_align(Long(layout.headers_size), PE_SECTION_ALIGN);
     let raw = Long(layout.headers_size);
 
     for (i = 0; i < layout.sections.length(); i++) {
         let section = layout.sections[i];
         section.parts = pe_sort_parts(objects, section.parts);
-        let alignment = 4096;
+        let alignment = PE_SECTION_ALIGN;
         if (section.alignment > alignment) { alignment = section.alignment; }
         rva = pe_align(rva, alignment);
         let size = 0L;
@@ -293,8 +296,8 @@ func plan_pe(objects: Vector(CoffObject), import_object: Int = -1, spare_section
         section.size = UInt32(size);
         section.initialized_size = UInt32(initialized);
         section.rva = UInt32(rva);
-        let disk_size = pe_align(initialized, 512);
-        if (raw + disk_size > 2147483647L) {
+        let disk_size = pe_align(initialized, PE_FILE_ALIGN);
+        if (raw + disk_size > Long(LINK_BUFFER_MAX)) {
             return pe_layout_error(CoffLinkStatus.InvalidLayout, -1, i, "PE file exceeds the supported in-memory size");
         }
 
@@ -305,9 +308,9 @@ func plan_pe(objects: Vector(CoffObject), import_object: Int = -1, spare_section
 
         layout.sections[i] = section;
         raw += disk_size;
-        rva = pe_align(rva + size, 4096);
+        rva = pe_align(rva + size, PE_SECTION_ALIGN);
 
-        if (rva > 2147483647L) {
+        if (rva > PE_IMAGE_MAX) {
             return pe_layout_error(CoffLinkStatus.InvalidLayout, -1, i, "PE32+ image exceeds the 2 GiB loader limit");
         }
     }

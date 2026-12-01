@@ -9,6 +9,7 @@ import ar_is_regular, ar_is_thin from "../ar.wl"
 import read_elf_shared from "shared.wl"
 import parse_elf_script from "script.wl"
 import elf_system_libc from "system.wl"
+import elf_has_magic, ET_DYN from "format.wl"
 
 
 struct ElfSearch(
@@ -182,8 +183,8 @@ func elf_discover_file(ref search: ElfSearch, ref result: ElfInputs, request: St
 
     let data = input.bytes;
     let path = input.path;
-    if (data.length() >= 4 && data[0] == Byte(127) && data[1] == 'E' && data[2] == 'L' && data[3] == 'F') {
-        if (data.length() >= 18 && elf_read_u16(data, 16) == 3U) {
+    if (elf_has_magic(data)) {
+        if (data.length() >= 18 && elf_read_u16(data, 16) == ET_DYN) {
             let decoded = read_elf_shared(data);
             if (decoded.library is null) {
                 result.message = "'" + path + "': " + decoded.message;

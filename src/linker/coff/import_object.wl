@@ -1,7 +1,7 @@
 // src/linker/coff/import_object.wl
 // header fields: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#import-header
 import "strings"
-import CoffError from "model.wl"
+import COFF_MACHINE_AMD64, CoffError from "model.wl"
 import coff_u16, coff_u32 from "reader.wl"
 import PeImport from "../pe/model.wl"
 import pe_import_dll from "../pe/imports.wl"
@@ -23,7 +23,7 @@ func read_coff_import(bytes: Vector(Byte)) -> CoffImportResult {
     if (coff_u16(bytes, 4) != 0U) {
         return CoffImportResult(status=CoffError.UnsupportedObject, offset=4, message="Unsupported COFF import version or bigobj header");
     }
-    if (coff_u16(bytes, 6) != 0x8664U) {
+    if (coff_u16(bytes, 6) != COFF_MACHINE_AMD64) {
         return CoffImportResult(status=CoffError.UnsupportedObject, offset=6, message="COFF import machine must be AMD64");
     }
     if (coff_u32(bytes, 12) != UInt32(bytes.length() - 20)) {

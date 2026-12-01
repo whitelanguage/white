@@ -4,6 +4,8 @@ import pe_import_dll, pe_import_name from "imports.wl"
 import CoffLibraryPart, CoffLibraryResult from "../coff/library_model.wl"
 import library_word, library_text, write_coff_library from "../coff/library_write.wl"
 import import_support_members from "../coff/import_support.wl"
+import COFF_MACHINE_AMD64 from "../coff/model.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func write_import_library(dll: String, exports: Vector(PeExportBinding)) -> CoffLibraryResult {
@@ -22,13 +24,13 @@ func write_import_library(dll: String, exports: Vector(PeExportBinding)) -> Coff
         }
 
         let payload_size = Long(symbol.length()) + Long(dll.length()) + 2L;
-        if (payload_size + 20L > 2147483647L) { return CoffLibraryResult(message="COFF import member exceeds the supported size"); }
+        if (payload_size + 20L > Long(LINK_BUFFER_MAX)) { return CoffLibraryResult(message="COFF import member exceeds the supported size"); }
 
         let bytes: Vector(Byte) = [];
         library_word(ref bytes, 0U, 2);
         library_word(ref bytes, 65535U, 2);
         library_word(ref bytes, 0U, 2);
-        library_word(ref bytes, 0x8664U, 2);
+        library_word(ref bytes, COFF_MACHINE_AMD64, 2);
         library_word(ref bytes, 0U, 4);
         library_word(ref bytes, UInt32(payload_size), 4);
         let flags = 4U;

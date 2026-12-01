@@ -8,6 +8,7 @@ import coff_name_matches from "../coff/reader.wl"
 import coff_put_word from "../coff/reloc.wl"
 import pe_emit_word from "reloc.wl"
 import pad_zeros from "../bytes.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct PeImportSelection(entries: Vector(PeImport) = [], direct: Vector(Bool) = [], errors: Vector(CoffLinkError) = [])
@@ -246,7 +247,7 @@ func pe_make_imports(entries: Vector(PeImport), direct: Vector(Bool)) -> PeImpor
     let table_size = (Long(slots.length()) + Long(dlls.length())) * 8L;
     let lookup_start = iat_start + table_size;
     let payload_start = lookup_start + table_size;
-    if (payload_start + name_bytes + Long(entries.length()) * 6L + 32L > 2147483647L) {
+    if (payload_start + name_bytes + Long(entries.length()) * 6L + 32L > Long(LINK_BUFFER_MAX)) {
         return PeImports(errors=[pe_import_error("DLL import storage exceeds the supported size")]);
     }
 

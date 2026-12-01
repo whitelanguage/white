@@ -5,6 +5,7 @@ import CoffSpan, CoffError, CoffObject from "model.wl"
 import coff_range, coff_u16, coff_u32 from "reader.wl"
 import coff_name_hash from "symbols.wl"
 import ArFrameError, ar_is_regular, ar_decimal, ar_read_frame, ar_next_frame from "../ar.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func archive_error(offset: Int, message: String, unsupported: Bool = false) -> ArchiveResult {
@@ -38,7 +39,7 @@ func archive_index(ref archive: CoffArchive, table: CoffSpan, second: Bool, coll
         let previous: Long = -1L;
         for (let i = 0; Long(i) < member_count; i++) {
             let offset = Long(coff_u32(bytes, table.offset + 4 + i * 4));
-            if (offset > 2147483647L || offset <= previous) { return "Invalid archive member offset order"; }
+            if (offset > Long(LINK_BUFFER_MAX) || offset <= previous) { return "Invalid archive member offset order"; }
             let member = archive.offsets.lookup(Int(offset));
             if (member is null) { return "Archive index does not point to an object member header"; }
             members.append(member);
@@ -62,7 +63,7 @@ func archive_index(ref archive: CoffArchive, table: CoffSpan, second: Bool, coll
             member_id = members[Int(index) - 1];
         } else {
             let offset = Long(archive_be32(bytes, table.offset + 4 + s * 4));
-            if (offset > 2147483647L) { return "Archive member offset exceeds supported file size"; }
+            if (offset > Long(LINK_BUFFER_MAX)) { return "Archive member offset exceeds supported file size"; }
             let member = archive.offsets.lookup(Int(offset));
             if (member is null) { return "Archive index does not point to an object member header"; }
             member_id = member;

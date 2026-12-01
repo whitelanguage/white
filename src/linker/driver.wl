@@ -14,6 +14,7 @@ import write_import_library from "pe/library.wl"
 import LinkInput, is_archive_name, read_link_input, find_link_library from "inputs.wl"
 import LinkOutput, write_link_outputs from "output.wl"
 import coff_link_diagnostic from "coff/diagnostics.wl"
+import LINK_BUFFER_MAX from "limits.wl"
 
 
 func windows_implib_path(output: String) -> String {
@@ -61,7 +62,7 @@ func link_windows(bytes: Vector(Byte), extra_files: Vector(String), imports: Vec
             }
 
             resource_size += rc_resource_size(loaded.resources);
-            if (resource_size > 2147483647L) {
+            if (resource_size > Long(LINK_BUFFER_MAX)) {
                 print("LinkError: Resource payload exceeds the image range in '" + extra_files[extra] + "'");
                 return false;
             }

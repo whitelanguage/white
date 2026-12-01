@@ -4,6 +4,8 @@ import * from "frame_model.wl"
 import ElfSelection from "image_model.wl"
 import elf_name_matches, elf_read_u32, elf_read_u64 from "reader.wl"
 import elf_put from "writer.wl"
+import SHT_PROGBITS, SHT_X86_64_UNWIND from "format.wl"
+import LINK_BUFFER_MAX, LINK_SIGNED_I32_MAX from "../limits.wl"
 
 
 func elf_frame_uleb(bytes: Vector(Byte), at: Int, end: Int) -> ElfFrameLeb {
@@ -90,9 +92,9 @@ func elf_collect_frames(objects: Vector(ElfObject), selection: ElfSelection) -> 
                 return ElfFrames(message="Input ELF unwind headers are not supported");
             }
             if (!elf_name_matches(object, section.name, ".eh_frame")) { continue; }
-            if ((section.kind != 1U && (section.kind != 1879048193U || object.machine != 62U)) ||
+            if ((section.kind != SHT_PROGBITS && (section.kind != SHT_X86_64_UNWIND || object.machine != 62U)) ||
                 (section.flags & ~514UL) != 0UL || section.alignment > 8UL ||
-                section.size > 2147483647UL || section.entsize != 0UL) {
+                section.size > UInt64(LINK_BUFFER_MAX) || section.entsize != 0UL) {
                 return ElfFrames(message="Unsupported ELF unwind section storage");
             }
 
@@ -137,7 +139,7 @@ func elf_collect_frames(objects: Vector(ElfObject), selection: ElfSelection) -> 
                     if (record_end - field < width * 2) { return ElfFrames(message="Truncated ELF FDE address fields"); }
                     let range = UInt64(elf_read_u32(object.bytes, field + width));
                     if (width == 8) { range = elf_read_u64(object.bytes, field + width); }
-                    if (range == 0UL || range > 2147483647UL) { return ElfFrames(message="Unsupported ELF FDE address range"); }
+                    if (range == 0UL || range > UInt64(LINK_SIGNED_I32_MAX)) { return ElfFrames(message="Unsupported ELF FDE address range"); }
                     if (cie.augmented) {
                         let aug = elf_frame_uleb(object.bytes, field + width * 2, record_end);
                         if (aug.end < 0 || aug.value != 0UL) { return ElfFrames(message="Unsupported ELF FDE augmentation data"); }
@@ -187,7 +189,7 @@ func elf_collect_frames(objects: Vector(ElfObject), selection: ElfSelection) -> 
     }
 
     if (result.size != 0) { result.size += 4; }
-    if (result.fdes.length() > (2147483647 - 12) / 8) {
+    if (result.fdes.length() > (LINK_BUFFER_MAX - 12) / 8) {
         return ElfFrames(message="ELF unwind index exceeds the image size limit");
     }
 

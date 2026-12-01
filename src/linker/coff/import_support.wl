@@ -1,6 +1,6 @@
 // src/linker/coff/import_support.wl
 // standard COFF import library support descriptors (.idata$2 / .idata$3 / .idata$4)
-import CoffReloc from "model.wl"
+import COFF_MACHINE_AMD64, CoffReloc from "model.wl"
 import CoffLibraryPart from "library_model.wl"
 import library_word, library_text from "library_write.wl"
 import zero_bytes from "../bytes.wl"
@@ -17,7 +17,7 @@ func import_support_object(sections: Vector(ImportSupportSection), symbols: Vect
     }
 
     let bytes: Vector(Byte) = [];
-    library_word(ref bytes, 0x8664U, 2);
+    library_word(ref bytes, COFF_MACHINE_AMD64, 2);
     library_word(ref bytes, UInt32(sections.length()), 2);
     library_word(ref bytes, 0U, 4);
     library_word(ref bytes, UInt32(symbol_offset), 4);

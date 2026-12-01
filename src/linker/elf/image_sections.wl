@@ -4,6 +4,8 @@ import ElfLayout, ElfSelection from "image_model.wl"
 import ElfDynamicPlan from "dynamic_model.wl"
 import ElfDynamicTables from "dynamic_tables.wl"
 import elf_put from "writer.wl"
+import * from "format.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct ElfImageSection(name: Int, kind: UInt32, flags: UInt64, address: UInt64, offset: UInt64,
@@ -52,7 +54,7 @@ func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept:
     plan: ElfDynamicPlan, tables: ElfDynamicTables, synthetic: Int, slots: ElfDynamicSlots) -> String {
 // emit ELF64 section headers and patch final .dynsym shndx values
     let names: Vector(Byte) = [Byte(0)];
-    let sections: Vector(ElfImageSection) = [ElfImageSection(0, 0U, 0UL, 0UL, 0UL, 0UL, 0UL)];
+    let sections: Vector(ElfImageSection) = [ElfImageSection(0, SHT_NULL, 0UL, 0UL, 0UL, 0UL, 0UL)];
     let indices: Vector(Vector(Int)) = [];
 
     for (let o = 0; o < objects.length(); o++) {
@@ -83,7 +85,7 @@ func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept:
         let last = layout.commons[layout.commons.length() - 1] + plan.names.commons[plan.names.commons.length() - 1].size;
         let alignment = plan.names.commons[0].alignment;
         common = sections.length();
-        sections.append(ElfImageSection(elf_image_section_name(names, ".bss.common"), 8U, 3UL, first,
+        sections.append(ElfImageSection(elf_image_section_name(names, ".bss.common"), SHT_NOBITS, 3UL, first,
             UInt64(layout.file_size), last - first, alignment));
     }
 
@@ -103,40 +105,40 @@ func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept:
     // .dynsym has a single local STN_UNDEF entry at index 0, so sh_info = 1.
     let dynstr = meta[slots.dynstr];
     let dynsym = meta[slots.dynsym];
-    sections[dynstr].kind = 3U;
-    sections[dynsym].kind = 11U;
+    sections[dynstr].kind = SHT_STRTAB;
+    sections[dynsym].kind = SHT_DYNSYM;
     sections[dynsym].link = dynstr;
     sections[dynsym].info = 1;
     sections[dynsym].entsize = 24UL;
 
     let hash = meta[slots.hash];
-    sections[hash].kind = 5U;
+    sections[hash].kind = SHT_HASH;
     sections[hash].link = dynsym;
     sections[hash].entsize = 4UL;
 
     let versym = meta[slots.versym];
-    sections[versym].kind = 0x6fffffffU;
+    sections[versym].kind = SHT_GNU_VERSYM;
     sections[versym].link = dynsym;
     sections[versym].entsize = 2UL;
     let verneed = meta[slots.verneed];
-    sections[verneed].kind = 0x6ffffffeU;
+    sections[verneed].kind = SHT_GNU_VERNEED;
     sections[verneed].link = dynstr;
     sections[verneed].info = tables.need_count;
 
     let rela = meta[slots.rela];
-    sections[rela].kind = 4U;
+    sections[rela].kind = SHT_RELA;
     sections[rela].link = dynsym;
     sections[rela].entsize = 24UL;
 
     let dynamic = meta[slots.dynamic];
-    sections[dynamic].kind = 6U;
+    sections[dynamic].kind = SHT_DYNAMIC;
     sections[dynamic].link = dynstr;
     sections[dynamic].entsize = 16UL;
 
     for (let array = 0; array < 3; array++) {
-        let kind = 16U;
-        if (array == 1) { kind = 14U; }
-        if (array == 2) { kind = 15U; }
+        let kind = SHT_PREINIT_ARRAY;
+        if (array == 1) { kind = SHT_INIT_ARRAY; }
+        if (array == 2) { kind = SHT_FINI_ARRAY; }
         let output_slot = meta[elf_dynamic_array_slot(slots, array)];
         sections[output_slot].kind = kind;
         sections[output_slot].entsize = 8UL;
@@ -158,9 +160,9 @@ func elf_dynamic_sections(bytes: Vector(Byte), objects: Vector(ElfObject), kept:
     // already baked into code and relocations stay untouched.
     let strings = sections.length();
     let string_name = elf_image_section_name(names, ".shstrtab");
-    sections.append(ElfImageSection(string_name, 3U, 0UL, 0UL, UInt64(bytes.length()), UInt64(names.length()), 1UL));
+    sections.append(ElfImageSection(string_name, SHT_STRTAB, 0UL, 0UL, UInt64(bytes.length()), UInt64(names.length()), 1UL));
     if (sections.length() >= 65280 || UInt64(bytes.length()) + UInt64(names.length()) +
-        UInt64(sections.length()) * 64UL + 7UL > 2147483647UL) {
+        UInt64(sections.length()) * 64UL + 7UL > UInt64(LINK_BUFFER_MAX)) {
         return "ELF output section table exceeds the current size limit";
     }
 

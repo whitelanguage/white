@@ -7,6 +7,7 @@ import elf_got_reloc from "got.wl"
 import elf_range, elf_read_u32 from "reader.wl"
 import elf_put, ElfAddress from "writer.wl"
 import elf_a64_reloc_width, elf_a64_reloc_bits from "aarch64_relocs.wl"
+import LINK_BUFFER_MAX, LINK_SIGNED_I32_MIN, LINK_SIGNED_I32_MAX from "../limits.wl"
 
 
 func elf_defined_address(objects: Vector(ElfObject), layout: ElfLayout, names: ElfNameIndex, target: ElfSymbolRef) -> ElfAddress {
@@ -48,7 +49,7 @@ func elf_relocation_bits(value: Int128, kind: UInt32) -> ElfAddress {
         if (value > Int128(4294967295UL)) { return ElfAddress(message="ELF unsigned 32-bit relocation overflow"); }
     } else if (kind != 1U) {
         if (value >= Int128(9223372036854775807UL) + Int128(1)) { value -= modulus; }
-        if (value < Int128(-2147483647L - 1L) || value > Int128(2147483647L)) {
+        if (value < Int128(LINK_SIGNED_I32_MIN) || value > Int128(LINK_SIGNED_I32_MAX)) {
             return ElfAddress(message="ELF signed 32-bit relocation overflow");
         }
     }
@@ -99,7 +100,7 @@ func elf_apply_dynamic(objects: Vector(ElfObject), plan: ElfDynamicPlan, layout:
         abs64 = 257U;
     }
 
-    if (plan.got.length() > 2147483647 / 8 || plan.plt.length() > 2147483647 / plt_size ||
+    if (plan.got.length() > LINK_BUFFER_MAX / 8 || plan.plt.length() > LINK_BUFFER_MAX / plt_size ||
         (plan.got.length() != 0 && (got.file < 0 || !elf_range(bytes.length(), UInt64(got.file), UInt64(plan.got.length()), 8))) ||
         (plan.plt.length() != 0 && (plt.file < 0 || !elf_range(bytes.length(), UInt64(plt.file), UInt64(plan.plt.length()), plt_size)))) {
         return ElfDynamicRelocs(message="ELF dynamic GOT or PLT is outside image storage");

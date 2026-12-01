@@ -8,6 +8,7 @@ import elf_version_hash from "shared_versions.wl"
 import elf_put from "writer.wl"
 import elf_dynamic_exports from "dynamic_exports.wl"
 import zero_bytes from "../bytes.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct ElfNeededVersion(library: Int, source: Int, name: Int, index: Int, weak: Bool)
@@ -24,7 +25,7 @@ struct ElfDynamicTables(
 )
 
 func elf_dyn_string(strings: Vector(Byte), bytes: Vector(Byte), span: ElfSpan) -> Int {
-    if (span.size < 0 || strings.length() > 2147483647 - 1 - span.size) { return -1; }
+    if (span.size < 0 || strings.length() > LINK_BUFFER_MAX - 1 - span.size) { return -1; }
 
     let at = strings.length();
     for (let i = 0; i < span.size; i++) {
@@ -111,7 +112,7 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
         let library = libraries[source.library];
         let symbol = library.symbols[source.symbol];
         let name = elf_dyn_string(result.strings, library.bytes, symbol.symbol.name);
-        if (name < 0 || result.symbols.length() > 2147483647 - 24) {
+        if (name < 0 || result.symbols.length() > LINK_BUFFER_MAX - 24) {
             return ElfDynamicTables(message="ELF dynamic symbols exceed the image size limit");
         }
 
@@ -157,7 +158,7 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
         let symbol = objects[target.object].symbols[target.symbol];
         let access = exports.access[e];
         let name = elf_dyn_string(result.strings, objects[target.object].bytes, symbol.name);
-        if (name < 0 || result.symbols.length() > 2147483647 - 24) {
+        if (name < 0 || result.symbols.length() > LINK_BUFFER_MAX - 24) {
             return ElfDynamicTables(message="ELF dynamic symbols exceed the image size limit");
         }
 
@@ -182,7 +183,7 @@ func elf_dynamic_tables(objects: Vector(ElfObject), libraries: Vector(ElfShared)
     }
 
     let count = sym_names.length();
-    if (count > (2147483647 - 8) / 8) { return ElfDynamicTables(message="ELF dynamic hash exceeds the image size limit"); }
+    if (count > (LINK_BUFFER_MAX - 8) / 8) { return ElfDynamicTables(message="ELF dynamic hash exceeds the image size limit"); }
 
     // use SysV DT_HASH so imports and exports need no special .dynsym bucket order.
     result.hashes = zero_bytes(8 + count * 8);

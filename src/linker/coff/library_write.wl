@@ -1,5 +1,6 @@
 // src/linker/coff/library_write.wl
 import * from "library_model.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func library_word(ref bytes: Vector(Byte), value: UInt32, width: Int, big: Bool = false) -> Void {
@@ -110,7 +111,7 @@ func write_coff_library(parts: Vector(CoffLibraryPart)) -> CoffLibraryResult {
     for (let m = 0; m < parts.length(); m++) {
         let part = parts[m];
         payload_size += 60L + Long(part.bytes.length()) + Long(part.bytes.length() & 1);
-        if (payload_size > 2147483647L) { return CoffLibraryResult(message="COFF library exceeds the supported file size"); }
+        if (payload_size > Long(LINK_BUFFER_MAX)) { return CoffLibraryResult(message="COFF library exceeds the supported file size"); }
 
         for (let s = 0; s < part.symbols.length(); s++) {
             let name = part.symbols[s];
@@ -124,7 +125,7 @@ func write_coff_library(parts: Vector(CoffLibraryPart)) -> CoffLibraryResult {
 
             unique.put(name, true);
             name_size += Long(name.length()) + 1L;
-            if (name_size > 2147483647L) { return CoffLibraryResult(message="COFF library exceeds the supported file size"); }
+            if (name_size > Long(LINK_BUFFER_MAX)) { return CoffLibraryResult(message="COFF library exceeds the supported file size"); }
 
             entries.append(CoffLibraryEntry(name, m));
         }
@@ -133,7 +134,7 @@ func write_coff_library(parts: Vector(CoffLibraryPart)) -> CoffLibraryResult {
     let first_size = 4L + Long(entries.length()) * 4L + name_size;
     let second_size = 8L + Long(parts.length()) * 4L + Long(entries.length()) * 2L + name_size;
     let start = 8L + 60L + first_size + (first_size & 1L) + 60L + second_size + (second_size & 1L);
-    if (start + payload_size > 2147483647L) {
+    if (start + payload_size > Long(LINK_BUFFER_MAX)) {
         return CoffLibraryResult(message="COFF library exceeds the supported file size");
     }
 

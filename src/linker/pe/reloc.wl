@@ -1,5 +1,6 @@
 // src/linker/pe/reloc.wl
 import CoffBaseReloc from "../coff/link_model.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct PeRelocData(bytes: Vector(Byte) = [], message: String = "")
@@ -90,7 +91,7 @@ func pe_base_relocs(items: Vector(CoffBaseReloc)) -> PeRelocData {
 
         let count = end - i;
         let size = 8L + Long(count + (count & 1)) * 2L;
-        if (size > 2147483647L - Long(bytes.length())) { return PeRelocData(message="PE base relocation table exceeds the supported size"); }
+        if (size > Long(LINK_BUFFER_MAX) - Long(bytes.length())) { return PeRelocData(message="PE base relocation table exceeds the supported size"); }
 
         pe_emit_word(ref bytes, UInt64(page), 4);
         pe_emit_word(ref bytes, UInt64(size), 4);

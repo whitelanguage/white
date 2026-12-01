@@ -10,6 +10,8 @@ import elf_collect_got, elf_got_reloc, elf_got_key from "got.wl"
 import elf_read_u32 from "reader.wl"
 import elf_a64_reloc_width, elf_a64_reloc_bits from "aarch64_relocs.wl"
 import link_put_word from "../bytes.wl"
+import ET_EXEC, ELF_MAGIC, PT_LOAD, PT_GNU_STACK, SHT_PROGBITS from "format.wl"
+import LINK_BUFFER_MAX, LINK_SIGNED_I32_MIN, LINK_SIGNED_I32_MAX from "../limits.wl"
 
 
 func elf_put(bytes: Vector(Byte), at: Int, width: Int, value: UInt64) -> Void {
@@ -129,7 +131,7 @@ func elf_relocate(objects: Vector(ElfObject), selection: ElfSelection, layout: E
                     if (value > Int128(4294967295UL)) { return "ELF unsigned 32-bit relocation overflow"; }
                 } else if (relocation.kind != 1U) {
                     if (value >= Int128(9223372036854775807UL) + Int128(1)) { value -= modulus; }
-                    if (value < Int128(-2147483647L - 1L) || value > Int128(2147483647L)) {
+                    if (value < Int128(LINK_SIGNED_I32_MIN) || value > Int128(LINK_SIGNED_I32_MAX)) {
                         return "ELF signed 32-bit relocation overflow";
                     }
                 }
@@ -163,7 +165,7 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
 
     let page = elf_load_alignment(machine);
     if ((objects.length() == 0 && libraries.length() == 0) || entry.length() == 0 || (base & (page - 1UL)) != 0UL || base < page ||
-        base > 140737488355328UL - 2147483647UL) {
+        base > 140737488355328UL - UInt64(LINK_BUFFER_MAX)) {
         return ElfImageResult(message="Invalid ELF entry or image base");
     }
 
@@ -195,7 +197,7 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     if (symbol.section <= 0) { return ElfImageResult(message="ELF entry must belong to executable storage"); }
 
     let section = objects[entry_ref.object].sections[symbol.section];
-    if ((section.flags & 4UL) == 0UL || symbol.value >= section.size || section.kind != 1U) {
+    if ((section.flags & 4UL) == 0UL || symbol.value >= section.size || section.kind != SHT_PROGBITS) {
         return ElfImageResult(message="ELF entry must belong to initialized executable storage");
     }
 
@@ -231,14 +233,11 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
     message = elf_relocate(objects, selection, layout, ref names, got, bytes, machine);
     if (message.length() != 0) { return ElfImageResult(message=message); }
 
-    bytes[0] = Byte(127);
-    bytes[1] = Byte('E');
-    bytes[2] = Byte('L');
-    bytes[3] = Byte('F');
+    elf_put(bytes, 0, 4, UInt64(ELF_MAGIC));
     bytes[4] = Byte(2);
     bytes[5] = Byte(1);
     bytes[6] = Byte(1);
-    elf_put(bytes, 16, 2, 2UL);
+    elf_put(bytes, 16, 2, UInt64(ET_EXEC));
     elf_put(bytes, 18, 2, UInt64(machine));
     elf_put(bytes, 20, 4, 1UL);
     elf_put(bytes, 24, 8, start.value);
@@ -249,11 +248,11 @@ func write_elf(objects: Vector(ElfObject), entry: String = "_start", base: UInt6
 
     for (let p = 0; p < layout.segments.length(); p++) {
         let segment = layout.segments[p];
-        elf_program_header(bytes, 64 + p * 56, 1U, segment.flags, UInt64(segment.offset), segment.address,
+        elf_program_header(bytes, 64 + p * 56, PT_LOAD, segment.flags, UInt64(segment.offset), segment.address,
             UInt64(segment.filesz), segment.memsz, page);
     }
 
-    elf_program_header(bytes, 64 + layout.segments.length() * 56, 0x6474E551U, 6U, 0UL, 0UL, 0UL, 0UL, 16UL);
+    elf_program_header(bytes, 64 + layout.segments.length() * 56, PT_GNU_STACK, 6U, 0UL, 0UL, 0UL, 0UL, 16UL);
 
     return ElfImageResult(image=ElfImage(bytes, start.value));
 }

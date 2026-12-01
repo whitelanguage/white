@@ -3,6 +3,8 @@
 import * from "shared_model.wl"
 import ElfSpan, ElfSymbol, ElfError from "model.wl"
 import elf_range, elf_read_u16, elf_read_u32, elf_read_u64, elf_read_i64, elf_name from "reader.wl"
+import * from "format.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func elf_shared_error(at: Int, message: String, unsupported: Bool = false) -> ElfSharedResult {
@@ -55,7 +57,7 @@ func elf_shared_tag(library: ElfShared, tag: Long) -> UInt64 {
 func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
     let bytes = library.bytes;
     if (bytes.length() < 64) { return elf_shared_error(0, "Truncated ELF64 shared header"); }
-    if (bytes[0] != Byte(127) || bytes[1] != Byte(69) || bytes[2] != Byte(76) || bytes[3] != Byte(70)) {
+    if (!elf_has_magic(bytes)) {
         return elf_shared_error(0, "Invalid ELF magic");
     }
     if (bytes[4] != Byte(2) || bytes[5] != Byte(1)) {
@@ -65,7 +67,7 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
         return elf_shared_error(6, "Invalid ELF64 shared header");
     }
 
-    if (elf_read_u16(bytes, 16) != 3U) { return elf_shared_error(16, "Expected an ELF shared library", true); }
+    if (elf_read_u16(bytes, 16) != ET_DYN) { return elf_shared_error(16, "Expected an ELF shared library", true); }
 
     library.machine = elf_read_u16(bytes, 18);
     if (library.machine != 62U && library.machine != 183U) {
@@ -102,7 +104,7 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
             return elf_shared_error(at, "Invalid ELF program segment");
         }
 
-        if (kind == 1U) {
+        if (kind == PT_LOAD) {
             if (have_load && address < last_address) { return elf_shared_error(at, "ELF load segments must follow virtual address order"); }
 
             // reject overlapping PT_LOAD segments that map different file offsets.
@@ -120,7 +122,7 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
         }
 
         // allow PT_INTERP inside DSOs (e.g. libc.so itself carries one)
-        if (kind == 3U) {
+        if (kind == PT_INTERP) {
             if (library.interpreter.size != 0 || filesz < 2UL || bytes[Int(offset + filesz - 1UL)] != Byte(0)) {
                 return elf_shared_error(at, "Invalid ELF interpreter path");
             }
@@ -132,7 +134,7 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
             library.interpreter = ElfSpan(Int(offset), Int(filesz) - 1);
         }
 
-        if (kind == 2U) {
+        if (kind == PT_DYNAMIC) {
             if (dynamic.offset >= 0 || filesz == 0UL || filesz % 16UL != 0UL) {
                 return elf_shared_error(at, "Invalid ELF dynamic segment");
             }
@@ -151,35 +153,35 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
     for (let at = dynamic.offset; at < dynamic.offset + dynamic.size; at += 16) {
         let tag = elf_read_i64(bytes, at);
         let value = elf_read_u64(bytes, at + 8);
-        if (tag == 0L) {
+        if (tag == DT_NULL) {
             terminated = true;
             break;
         }
 
-        if (tag == 1L) {
+        if (tag == DT_NEEDED) {
             dependencies.append(value);
             continue;
         }
 
         // reject duplicate singleton DT_* tags we consume
-        if (tag == 4L || tag == 5L || tag == 6L || tag == 10L || tag == 11L || tag == 14L ||
-            tag == 1879047925L || tag == 1879048176L || tag == 1879048188L || tag == 1879048189L ||
-            tag == 1879048190L || tag == 1879048191L || tag == 1879048187L) {
+        if (tag == DT_HASH || tag == DT_STRTAB || tag == DT_SYMTAB || tag == DT_STRSZ || tag == DT_SYMENT || tag == DT_SONAME ||
+            tag == DT_GNU_HASH || tag == DT_VERSYM || tag == DT_VERDEF || tag == DT_VERDEFNUM ||
+            tag == DT_VERNEED || tag == DT_VERNEEDNUM || tag == DT_FLAGS_1) {
             if (library.tags.contains_key(tag)) { return elf_shared_error(at, "Duplicate ELF dynamic table tag"); }
             library.tags.put(tag, value);
         }
     }
 
     if (!terminated) { return elf_shared_error(dynamic.offset, "ELF dynamic table has no DT_NULL terminator"); }
-    if ((elf_shared_tag(library, 1879048187L) & 134217728UL) != 0UL) {
+    if ((elf_shared_tag(library, DT_FLAGS_1) & DF_1_PIE) != 0UL) {
         return elf_shared_error(dynamic.offset, "An ELF PIE is not a shared library input", true);
     }
-    if (!library.tags.contains_key(5L) || !library.tags.contains_key(10L) || !library.tags.contains_key(6L) ||
-        elf_shared_tag(library, 11L) != 24UL) {
+    if (!library.tags.contains_key(DT_STRTAB) || !library.tags.contains_key(DT_STRSZ) || !library.tags.contains_key(DT_SYMTAB) ||
+        elf_shared_tag(library, DT_SYMENT) != 24UL) {
         return elf_shared_error(dynamic.offset, "ELF dynamic symbols require DT_STRTAB, DT_STRSZ, DT_SYMTAB and DT_SYMENT");
     }
 
-    let strings = elf_shared_span(library, elf_shared_tag(library, 5L), elf_shared_tag(library, 10L));
+    let strings = elf_shared_span(library, elf_shared_tag(library, DT_STRTAB), elf_shared_tag(library, DT_STRSZ));
     if (strings.offset < 0 || strings.size == 0 || bytes[strings.offset] != Byte(0) || bytes[strings.offset + strings.size - 1] != Byte(0)) {
         return elf_shared_error(dynamic.offset, "Invalid ELF dynamic string table");
     }
@@ -190,8 +192,8 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
         if (bytes[str_at] == Byte(0)) { library.string_ends.append(str_at); }
     }
 
-    if (library.tags.contains_key(14L)) {
-        let offset = elf_shared_tag(library, 14L);
+    if (library.tags.contains_key(DT_SONAME)) {
+        let offset = elf_shared_tag(library, DT_SONAME);
         if (offset >= UInt64(strings.size)) { return elf_shared_error(dynamic.offset, "Invalid ELF SONAME"); }
 
         library.soname = elf_name(UInt32(offset), strings, library.string_ends);
@@ -212,7 +214,7 @@ func elf_shared_headers(ref library: ElfShared) -> ElfSharedResult {
 
 func elf_shared_sysv_count(library: ElfShared) -> Int {
     // validate SysV DT_HASH table and derive .dynsym symbol count from nchain
-    let tail = elf_shared_tail(library, elf_shared_tag(library, 4L));
+    let tail = elf_shared_tail(library, elf_shared_tag(library, DT_HASH));
     if (tail.offset < 0 || tail.size < 8) { return -1; }
 
     let buckets = UInt64(elf_read_u32(library.bytes, tail.offset));
@@ -254,13 +256,13 @@ func elf_shared_sysv_count(library: ElfShared) -> Int {
 
 func elf_shared_gnu_count(library: ElfShared) -> Int {
     // validate DT_GNU_HASH and derive .dynsym symbol count from the highest chain
-    let tail = elf_shared_tail(library, elf_shared_tag(library, 1879047925L));
+    let tail = elf_shared_tail(library, elf_shared_tag(library, DT_GNU_HASH));
     if (tail.offset < 0 || tail.size < 16) { return -1; }
 
     let buckets = UInt64(elf_read_u32(library.bytes, tail.offset));
     let first = UInt64(elf_read_u32(library.bytes, tail.offset + 4));
     let bloom = UInt64(elf_read_u32(library.bytes, tail.offset + 8));
-    if (buckets == 0UL || bloom == 0UL || (bloom & (bloom - 1UL)) != 0UL || first == 0UL || first > 2147483647UL ||
+    if (buckets == 0UL || bloom == 0UL || (bloom & (bloom - 1UL)) != 0UL || first == 0UL || first > UInt64(LINK_BUFFER_MAX) ||
         !elf_range(tail.size, 16UL, bloom, 8)) { return -1; }
 
     let bucket_start = 16UL + bloom * 8UL;
@@ -290,7 +292,7 @@ func elf_shared_gnu_count(library: ElfShared) -> Int {
 
     if (end == 0 || !elf_range(tail.size, UInt64(chain_start), UInt64(end), 4) ||
         (elf_read_u32(library.bytes, tail.offset + chain_start + (end - 1) * 4) & 1U) == 0U ||
-        first + UInt64(end) > 2147483647UL) { return -1; }
+        first + UInt64(end) > UInt64(LINK_BUFFER_MAX)) { return -1; }
 
     // ensure GNU hash bucket chains cover contiguous symbol runs without gaps.
     let starts: Vector(Bool) = [];
@@ -321,12 +323,12 @@ func elf_shared_gnu_count(library: ElfShared) -> Int {
 
 func elf_shared_symbols(ref library: ElfShared) -> ElfSharedResult {
     let count = -1;
-    if (library.tags.contains_key(4L)) {
+    if (library.tags.contains_key(DT_HASH)) {
         count = elf_shared_sysv_count(library);
         if (count < 0) { return elf_shared_error(0, "Invalid ELF SysV hash table"); }
     }
 
-    if (library.tags.contains_key(1879047925L)) {
+    if (library.tags.contains_key(DT_GNU_HASH)) {
         let gnu = elf_shared_gnu_count(library);
         if (gnu < 0 || (count >= 0 && count != gnu)) { return elf_shared_error(0, "Invalid ELF GNU hash symbol count"); }
 
@@ -335,7 +337,7 @@ func elf_shared_symbols(ref library: ElfShared) -> ElfSharedResult {
 
     if (count < 1) { return elf_shared_error(0, "ELF dynamic symbols require a SysV or GNU hash table"); }
 
-    let table = elf_shared_span(library, elf_shared_tag(library, 6L), UInt64(count) * 24UL);
+    let table = elf_shared_span(library, elf_shared_tag(library, DT_SYMTAB), UInt64(count) * 24UL);
     if (table.offset < 0) { return elf_shared_error(0, "Truncated ELF dynamic symbol table"); }
 
     for (let i = 0; i < count; i++) {

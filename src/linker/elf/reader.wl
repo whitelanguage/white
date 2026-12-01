@@ -2,6 +2,7 @@
 // format reference: https://refspecs.linuxfoundation.org/elf/gabi4+/contents.html
 import * from "model.wl"
 import link_read_u16, link_read_u32, link_read_u64 from "../bytes.wl"
+import * from "format.wl"
 
 
 func elf_range(size: Int, offset: UInt64, count: UInt64, width: Int) -> Bool {
@@ -148,14 +149,14 @@ func elf_read_symbols(ref object: ElfObject, strings: Vector(Vector(Int))) -> El
 // parse ELF64 symbol tables
     for (let table = 1; table < object.sections.length(); table++) {
         let section = object.sections[table];
-        if (section.kind != 2U) { continue; }
+        if (section.kind != SHT_SYMTAB) { continue; }
         if (section.entsize != 24UL || section.size % 24UL != 0UL || section.size == 0UL) {
             return elf_invalid(section.header + 56, "Invalid ELF64 symbol table size");
         }
 
         let count = Int(section.size / 24UL);
         if (section.link == 0U || UInt64(section.link) >= UInt64(object.sections.length()) ||
-            object.sections[Int(section.link)].kind != 3U) {
+            object.sections[Int(section.link)].kind != SHT_STRTAB) {
             return elf_invalid(section.header + 40, "ELF symbol table requires a string table");
         }
 
@@ -243,13 +244,13 @@ func elf_read_relocs(ref object: ElfObject) -> ElfResult {
 // parse ELF64 RELA relocation tables
     for (let index = 1; index < object.sections.length(); index++) {
         let section = object.sections[index];
-        if (section.kind == 9U) { return elf_unsupported(section.header + 4, "ELF REL relocations are not supported yet"); }
-        if (section.kind != 4U) { continue; }
+        if (section.kind == SHT_REL) { return elf_unsupported(section.header + 4, "ELF REL relocations are not supported yet"); }
+        if (section.kind != SHT_RELA) { continue; }
         if (section.entsize != 24UL || section.size % 24UL != 0UL) {
             return elf_invalid(section.header + 56, "Invalid ELF64 RELA table size");
         }
         if (section.link == 0U || UInt64(section.link) >= UInt64(object.sections.length()) ||
-            object.sections[Int(section.link)].kind != 2U) {
+            object.sections[Int(section.link)].kind != SHT_SYMTAB) {
             return elf_invalid(section.header + 40, "ELF relocation requires a symbol table");
         }
 
@@ -283,13 +284,13 @@ func elf_read_groups(ref object: ElfObject) -> ElfResult {
 // parse ELF64 SHT_GROUP section memberships
     for (let index = 1; index < object.sections.length(); index++) {
         let section = object.sections[index];
-        if (section.kind != 17U) { continue; }
+        if (section.kind != SHT_GROUP) { continue; }
         if (section.flags != 0UL) { return elf_invalid(section.header + 8, "ELF section group has nonzero section flags"); }
         if (section.entsize != 4UL || section.size < 4UL || section.size % 4UL != 0UL) {
             return elf_invalid(section.header + 32, "Invalid ELF section group size");
         }
         if (section.link == 0U || UInt64(section.link) >= UInt64(object.sections.length()) ||
-            object.sections[Int(section.link)].kind != 2U) {
+            object.sections[Int(section.link)].kind != SHT_SYMTAB) {
             return elf_invalid(section.header + 40, "ELF group requires a symbol table");
         }
 
@@ -310,7 +311,7 @@ func elf_read_groups(ref object: ElfObject) -> ElfResult {
 
             let target = Int(number);
             if ((object.sections[target].flags & 512UL) == 0UL || object.sections[target].group >= 0 ||
-                object.sections[target].kind == 17U) {
+                object.sections[target].kind == SHT_GROUP) {
                 return elf_invalid(at, "Invalid or duplicate ELF section group ownership");
             }
 
@@ -331,7 +332,7 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
 // decode an ELF64 ET_REL object file with full bounds validation
     let size = bytes.length();
     if (size < 16) { return elf_invalid(0, "Truncated ELF identification"); }
-    if (bytes[0] != Byte(127) || bytes[1] != 'E' || bytes[2] != 'L' || bytes[3] != 'F') {
+    if (!elf_has_magic(bytes)) {
         return elf_invalid(0, "Invalid ELF signature");
     }
     if (bytes[4] != Byte(2) || bytes[5] != Byte(1)) {
@@ -339,7 +340,7 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
     }
     if (bytes[6] != Byte(1)) { return elf_invalid(6, "Invalid ELF identification version"); }
     if (size < 64) { return elf_invalid(16, "Truncated ELF64 header"); }
-    if (elf_read_u16(bytes, 16) != 1U) { return elf_unsupported(16, "Expected an ELF relocatable object"); }
+    if (elf_read_u16(bytes, 16) != ET_REL) { return elf_unsupported(16, "Expected an ELF relocatable object"); }
 
     let machine = elf_read_u16(bytes, 18);
     if (machine != 62U && machine != 183U) { return elf_unsupported(18, "Expected an x86-64 or AArch64 ELF object"); }
@@ -358,7 +359,7 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
     }
 
     let first = Int(offset);
-    if (elf_read_u32(bytes, first) != 0U || elf_read_u32(bytes, first + 4) != 0U ||
+    if (elf_read_u32(bytes, first) != 0U || elf_read_u32(bytes, first + 4) != SHT_NULL ||
         elf_read_u64(bytes, first + 8) != 0UL || elf_read_u64(bytes, first + 16) != 0UL ||
         elf_read_u64(bytes, first + 24) != 0UL || elf_read_u64(bytes, first + 48) != 0UL ||
         elf_read_u64(bytes, first + 56) != 0UL || elf_read_u32(bytes, first + 44) != 0U) {
@@ -390,7 +391,7 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
         }
 
         let data = ElfSpan();
-        if (kind != 0U && kind != 8U) {
+        if (kind != SHT_NULL && kind != SHT_NOBITS) {
             if (!elf_range(size, start, length, 1)) { return elf_invalid(at + 24, "Invalid ELF section data range"); }
 
             data = ElfSpan(Int(start), Int(length));
@@ -410,7 +411,7 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
 
     for (let table = 1; table < object.sections.length(); table++) {
         let section = object.sections[table];
-        if (section.kind != 3U || section.data.size == 0) { continue; }
+        if (section.kind != SHT_STRTAB || section.data.size == 0) { continue; }
         let data = section.data;
         if (bytes[data.offset] != Byte(0) || bytes[data.offset + data.size - 1] != Byte(0)) {
             return elf_invalid(data.offset, "ELF string table must begin and end with a null byte");
@@ -421,7 +422,7 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
         }
     }
 
-    if (names != 0U && object.sections[Int(names)].kind != 3U) {
+    if (names != 0U && object.sections[Int(names)].kind != SHT_STRTAB) {
         return elf_invalid(62, "ELF section names require a string table");
     }
 
@@ -434,9 +435,9 @@ func read_elf(bytes: Vector(Byte)) -> ElfResult {
         if (name.offset < 0) { return elf_invalid(section.header, "Invalid ELF section name"); }
 
         object.sections[sec].name = name;
-        if (section.kind == 18U) {
+        if (section.kind == SHT_SYMTAB_SHNDX) {
             if (section.link == 0U || UInt64(section.link) >= UInt64(object.sections.length()) ||
-                object.sections[Int(section.link)].kind != 2U || object.sections[Int(section.link)].extended_indices >= 0) {
+                object.sections[Int(section.link)].kind != SHT_SYMTAB || object.sections[Int(section.link)].extended_indices >= 0) {
                 return elf_invalid(section.header + 40, "Invalid or duplicate ELF extended index table link");
             }
 

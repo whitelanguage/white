@@ -4,6 +4,7 @@ import ElfLayout, ElfPlacement from "image_model.wl"
 import elf_read_u32, elf_read_u64, elf_range from "reader.wl"
 import elf_relocation_bits from "dynamic_relocs.wl"
 import elf_put from "writer.wl"
+import LINK_SIGNED_I32_MAX from "../limits.wl"
 
 
 func elf_sort_frames(entries: Vector(ElfFrameEntry)) -> Void {
@@ -67,7 +68,7 @@ func elf_frame_header(frames: ElfFrames, layout: ElfLayout, storage: ElfPlacemen
         if (fde.encoding == 27) {
             let bits = UInt64(elf_read_u32(bytes, field));
             pc = Int128(bits);
-            if (bits >= 2147483648UL) { pc -= Int128(4294967296UL); }
+            if (bits > UInt64(LINK_SIGNED_I32_MAX)) { pc -= Int128(4294967296UL); }
             pc += Int128(place.address) + Int128(fde.offset + 8);
         }
 

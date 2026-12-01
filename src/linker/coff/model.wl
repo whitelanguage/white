@@ -1,5 +1,8 @@
 // src/linker/coff/model.wl
 
+const COFF_MACHINE_AMD64: UInt32 = 0x8664U;
+const PE_DOS_SIGNATURE: UInt32 = 0x5A4DU;
+
 struct CoffSpan(offset: Int = 0, size: Int = 0)
 
 struct CoffReloc(offset: UInt32, symbol: Int, kind: UInt32)

@@ -2,6 +2,8 @@
 import * from "model.wl"
 import ElfSelection from "image_model.wl"
 import elf_name_matches from "reader.wl"
+import SHT_INIT_ARRAY, SHT_FINI_ARRAY, SHT_PREINIT_ARRAY from "format.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 struct ElfLifecyclePart(object: Int, section: Int, kind: Int, priority: Int, offset: Int = 0)
@@ -97,16 +99,16 @@ func elf_lifecycle(objects: Vector(ElfObject), selection: ElfSelection) -> ElfLi
                 return ElfLifecycle(message="Legacy ELF initializer sections are not supported yet");
             }
 
-            if (section.kind != 14U && section.kind != 15U && section.kind != 16U) { continue; }
+            if (section.kind != SHT_INIT_ARRAY && section.kind != SHT_FINI_ARRAY && section.kind != SHT_PREINIT_ARRAY) { continue; }
             // treat sh_entsize == 0 as 8-byte pointers (Clang omits entsize on init/fini arrays).
             if ((section.flags & 3UL) != 3UL || (section.flags & ~515UL) != 0UL || section.alignment > 8UL ||
-                (section.entsize != 0UL && section.entsize != 8UL) || section.size % 8UL != 0UL || section.size > 2147483647UL) {
+                (section.entsize != 0UL && section.entsize != 8UL) || section.size % 8UL != 0UL || section.size > UInt64(LINK_BUFFER_MAX)) {
                 return ElfLifecycle(message="Invalid ELF initializer array storage");
             }
 
             let kind = 0;
-            if (section.kind == 14U) { kind = 1; }
-            if (section.kind == 15U) { kind = 2; }
+            if (section.kind == SHT_INIT_ARRAY) { kind = 1; }
+            if (section.kind == SHT_FINI_ARRAY) { kind = 2; }
             let priority = elf_lifecycle_priority(object, section.name, kind);
             if (priority < 0) { return ElfLifecycle(message="Invalid ELF initializer array priority"); }
 
@@ -130,7 +132,7 @@ func elf_lifecycle(objects: Vector(ElfObject), selection: ElfSelection) -> ElfLi
     for (let p = 0; p < result.parts.length(); p++) {
         let part = result.parts[p];
         let size = objects[part.object].sections[part.section].size;
-        if (size > UInt64(2147483647 - result.sizes[part.kind])) {
+        if (size > UInt64(LINK_BUFFER_MAX - result.sizes[part.kind])) {
             return ElfLifecycle(message="ELF initializer arrays exceed the image size limit");
         }
 

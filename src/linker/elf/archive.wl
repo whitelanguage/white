@@ -3,6 +3,7 @@ import * from "model.wl"
 import * from "archive_model.wl"
 import elf_range from "reader.wl"
 import ArFrameError, ar_is_regular, ar_is_thin, ar_decimal, ar_read_frame, ar_next_frame from "../ar.wl"
+import LINK_BUFFER_MAX from "../limits.wl"
 
 
 func elf_archive_error(offset: Int, message: String, unsupported: Bool = false) -> ElfArchiveResult {
@@ -41,7 +42,7 @@ func elf_archive_directory(ref archive: ElfArchive, table: ElfSpan, width: Int) 
     let cursor = width + Int(count) * width;
     for (let s = 0; s < Int(count); s++) {
         let offset = elf_archive_be(archive.bytes, table.offset + width + s * width, width);
-        if (offset > 2147483647UL) { return "ELF archive member offset exceeds the file size limit"; }
+        if (offset > UInt64(LINK_BUFFER_MAX)) { return "ELF archive member offset exceeds the file size limit"; }
 
         let member = archive.offsets.lookup(Int(offset));
         if (member is null) { return "ELF archive directory does not point to an object member header"; }
