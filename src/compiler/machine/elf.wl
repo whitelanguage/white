@@ -116,6 +116,30 @@ func elf_reloc_data(
     return out;
 }
 
+func elf_write_symbol(ref table: Vector(Byte), symbol: MachineSymbol, names: Dict(String, Int),
+    sections: Dict(String, Int)) -> Void {
+    let section = sections.lookup(symbol.section);
+    let name = names.lookup(symbol.name);
+    let type = UInt32(Int(symbol.elf_type));
+    if (symbol.elf_type == MachineElfSymbolType.Inferred) {
+        if (symbol.section == ".text" || symbol.section.starts_with(".text.")) { type = 2U; }
+        else if (symbol.section.length() != 0) { type = 1U; }
+    }
+    let visibility: Byte = Byte(0);
+    if (symbol.hidden) { visibility = Byte(2); }
+
+    let name_offset = 0U;
+    if (name is !null) { name_offset = UInt32(name); }
+    let section_number = 0U;
+    if (section is !null) { section_number = UInt32(section); }
+    elf_u32(ref table, name_offset);
+    table.append(Byte((UInt32(Int(symbol.elf_binding)) << 4U) | type));
+    table.append(visibility);
+    elf_u16(ref table, section_number);
+    elf_u64(ref table, UInt64(symbol.offset));
+    elf_u64(ref table, 0UL);
+}
+
 func elf64_object(input: MachineObject) -> Vector(Byte)? {
 // serialize a target's sections and final ELF relocation numbers as ELF64
     // an empty relocatable object still carries the null symbol and section.
@@ -141,7 +165,8 @@ func elf64_object(input: MachineObject) -> Vector(Byte)? {
         let align: UInt64 = UInt64(source.alignment);
 
         if (align == 0UL) { align = 1UL; }
-        sections.append(ElfSection(name=source.name, kind=1U, flags=flags, align=align, data=source.bytes, link=0U, info=0U, entsize=0UL));
+        sections.append(ElfSection(name=source.name, kind=UInt32(Int(source.elf_kind)), flags=flags,
+            align=align, data=source.bytes, link=0U, info=0U, entsize=0UL));
         section_numbers.put(source.name, sections.length());
         i += 1;
     }
@@ -149,6 +174,7 @@ func elf64_object(input: MachineObject) -> Vector(Byte)? {
     let strtab: Vector(Byte) = [Byte(0)];
     let stroffsets: Dict(String, Int) = Dict();
     let sym_indices: Dict(String, Int) = Dict();
+    let locals = 0;
 
     for (i = 0; i < input.symbols.length(); i++) {
         let symbol: MachineSymbol = input.symbols[i];
@@ -159,6 +185,7 @@ func elf64_object(input: MachineObject) -> Vector(Byte)? {
 
         elf_add_string(ref strtab, symbol.name, ref stroffsets);
         sym_indices.put(symbol.name, i + 1);
+        if (symbol.elf_binding == MachineElfSymbolBinding.Local) { locals++; }
     }
 
     let reloc_names: Vector(String) = [];
@@ -199,7 +226,8 @@ func elf64_object(input: MachineObject) -> Vector(Byte)? {
     }
 
     let symtab_index: Int = sections.length();
-    sections.append(ElfSection(name=".symtab", kind=2U, flags=0UL, align=8UL, data=[], link=0U, info=1U, entsize=24UL));
+    sections.append(ElfSection(name=".symtab", kind=2U, flags=0UL, align=8UL, data=[], link=0U,
+        info=UInt32(locals + 1), entsize=24UL));
     section_numbers.put(".symtab", sections.length());
     let strtab_index: Int = sections.length();
 
@@ -217,30 +245,26 @@ func elf64_object(input: MachineObject) -> Vector(Byte)? {
         zero += 1;
     }
 
-    for (i = 0; i < input.symbols.length(); i++) {
-        let symbol: MachineSymbol = input.symbols[i];
-        let section: Int = 0;
-        section = section_numbers.get(symbol.section)?;
-        catch(err) { section = 0; }
+    // ELF requires STB_LOCAL symbols first; remap relocation indices if reordering changed them.
+    let symbol_index = 1;
+    if (locals != 0) {
+        for (let s = 0; s < input.symbols.length(); s++) {
+            let symbol = input.symbols[s];
+            if (symbol.elf_binding != MachineElfSymbolBinding.Local) { continue; }
+            elf_write_symbol(ref symtab, symbol, stroffsets, section_numbers);
+            sym_indices.put(symbol.name, symbol_index);
+            symbol_index++;
+        }
+    }
 
-        let bind_type: UInt32 = 16U;
-        let visibility: Byte = Byte(0);
-
-        if (symbol.section == ".text" || symbol.section.starts_with(".text.")) { bind_type += 2U; }
-        else if (symbol.section.length() != 0) { bind_type += 1U; }
-        if (symbol.hidden) { visibility = Byte(2); }
-
-        let name_offset = 0;
-
-        name_offset = stroffsets.get(symbol.name)?;
-        catch(err) { name_offset = 0; }
-
-        elf_u32(ref symtab, UInt32(name_offset));
-        symtab.append(Byte(bind_type));
-        symtab.append(visibility);
-        elf_u16(ref symtab, UInt32(section));
-        elf_u64(ref symtab, UInt64(symbol.offset));
-        elf_u64(ref symtab, 0UL);
+    for (let s = 0; s < input.symbols.length(); s++) {
+        let symbol = input.symbols[s];
+        if (symbol.elf_binding == MachineElfSymbolBinding.Local) { continue; }
+        elf_write_symbol(ref symtab, symbol, stroffsets, section_numbers);
+        if (locals != 0) {
+            sym_indices.put(symbol.name, symbol_index);
+            symbol_index++;
+        }
     }
 
     sections[symtab_index].data = symtab;

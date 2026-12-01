@@ -40,16 +40,27 @@ func main(argc: Int, ptr argv: String) -> Int {
     if (handle < 0 || callback < 0 || done < 0 || finalize < 0 || array < 0) { return 2; }
     if (object.symbols[handle].binding != 1 || object.symbols[handle].visibility != 2 ||
         object.symbols[callback].binding != 0 || object.symbols[done].binding != 0 ||
-        object.symbols[finalize].binding != 2 || object.symbols[finalize].kind != 2) { return 3; }
+        object.symbols[finalize].binding != 2 || object.symbols[finalize].kind != 2 ||
+        object.symbols[finalize].section != 0) { return 3; }
+
+    let symtab = object.sections[object.symbols[handle].table];
+    if (symtab.kind != 2U || symtab.info != 3U) { return 3; }
+
+    for (let index = 0; index < object.symbols.length(); index++) {
+        let symbol = object.symbols[index];
+        if ((UInt32(symbol.index) < symtab.info) != (symbol.binding == 0)) { return 3; }
+    }
 
     let data = object.sections[object.symbols[handle].section];
     if (data.size != 8UL || data.alignment != 8UL || data.relocs.length() != 1 ||
         data.relocs[0].symbol != handle || data.relocs[0].kind != absolute) { return 4; }
-    if (object.sections[array].kind != 15U || object.sections[array].relocs.length() != 1 ||
-        object.sections[array].relocs[0].symbol != callback) { return 5; }
+    if (object.sections[array].kind != 15U || object.sections[array].entsize != 0UL ||
+        object.sections[array].relocs.length() != 1 ||
+        object.sections[array].relocs[0].symbol != callback || object.sections[array].relocs[0].kind != absolute) {
+        return 5;
+    }
 
     let code = object.sections[object.symbols[callback].section];
-
     if (machine == 183U) {
         // retain the original instruction stream as a golden, the encoder must
         // preserve the loader return address and both jumps must reach the same ret.
@@ -71,10 +82,20 @@ func main(argc: Int, ptr argv: String) -> Int {
             if (reloc.offset != offsets[r] || reloc.kind != kinds[r] ||
                 reloc.symbol != symbols[r] || reloc.addend != 0L) { return 6; }
         }
-    } else if (code.size != 38UL || object.bytes[code.data.offset + 37] != Byte(195) ||
-        9 + Int(object.bytes[code.data.offset + 8]) != 37 ||
-        28 + Int(object.bytes[code.data.offset + 27]) != 37 ||
-        code.relocs[0].addend != -5L || code.relocs[1].addend != -5L) { return 6; }
+    } else {
+        if (code.size != 38UL || code.relocs.length() != 4 || object.bytes[code.data.offset + 37] != Byte(195) ||
+            9 + Int(object.bytes[code.data.offset + 8]) != 37 ||
+            28 + Int(object.bytes[code.data.offset + 27]) != 37) { return 6; }
+        let offsets: Vector(UInt64) = [2UL, 11UL, 19UL, 31UL];
+        let kinds: Vector(UInt32) = [2U, 2U, 9U, 2U];
+        let symbols: Vector(Int) = [done, done, finalize, handle];
+        let addends: Vector(Long) = [-5L, -5L, -4L, -4L];
+        for (let r = 0; r < code.relocs.length(); r++) {
+            let reloc = code.relocs[r];
+            if (reloc.offset != offsets[r] || reloc.kind != kinds[r] ||
+                reloc.symbol != symbols[r] || reloc.addend != addends[r]) { return 6; }
+        }
+    }
 
     let selection = elf_select_groups([object]);
     if (selection.message.length() != 0 || elf_start_needs_handle([object], selection)) { return 7; }

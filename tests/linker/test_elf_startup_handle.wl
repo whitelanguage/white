@@ -8,7 +8,9 @@ import read_elf from "../../src/linker/elf/reader.wl"
 
 
 func main() -> Int {
-    let source = elf_linux_start();
+    let source = elf_linux_start()?;
+    catch(err) { return 1; }
+
     let bytes = elf64_object(source)?;
     catch(err) { return 1; }
 
@@ -19,7 +21,7 @@ func main() -> Int {
     if (elf_start_needs_handle([object], elf_select_groups([object])) ||
         !elf_start_needs_handle([], ElfSelection())) { return 3; }
 
-    let bare = elf64_object(elf_linux_start(false))?;
+    let bare = elf64_object(elf_linux_start(false)?)?;
     catch(err) { return 4; }
 
     let entry = read_elf(bare);

@@ -45,6 +45,52 @@ func x86_got_symbol(ref output: X86CodeBuffer, destination: X86Register, symbol:
     return true;
 }
 
+func __x86_rip_disp32(ref output: X86CodeBuffer, kind: X86RelocationKind, symbol: String, tail: Int) -> Void {
+// the ELF adapter accounts for the four displacement bytes, add any immediate after them here.
+    output.relocations.append(X86Relocation(".text", UInt32(output.bytes.length()), kind, symbol, -Long(tail)));
+    x86_emit_u32(ref output, 0U);
+}
+
+func x86_load_qword_symbol(ref output: X86CodeBuffer, dest: X86Register, symbol: String) -> Bool {
+    let reg = x86_register_code(dest);
+    if (reg < 0 || symbol.length() == 0) { return false; }
+
+    x86_rex(ref output, true, dest, X86Register.None, X86Register.None);
+    x86_emit_byte(ref output, Byte(0x8b));
+    x86_emit_byte(ref output, Byte((reg << 3) | 5));
+    __x86_rip_disp32(ref output, X86RelocationKind.Rel32, symbol, 0);
+
+    return true;
+}
+
+func x86_call_got(ref output: X86CodeBuffer, symbol: String) -> Bool {
+    if (symbol.length() == 0) { return false; }
+
+    x86_emit_byte(ref output, Byte(0xff));
+    x86_emit_byte(ref output, Byte(0x15));
+    __x86_rip_disp32(ref output, X86RelocationKind.Got32, symbol, 0);
+
+    return true;
+}
+
+func x86_byte_symbol_imm(ref output: X86CodeBuffer, op: X86Opcode, symbol: String, value: Byte) -> Bool {
+    if (symbol.length() == 0) { return false; }
+    if (op == X86Opcode.Cmp) {
+        x86_emit_byte(ref output, Byte(0x80));
+        x86_emit_byte(ref output, Byte(0x3d)); // /7, RIP-relative
+    } else if (op == X86Opcode.Mov) {
+        x86_emit_byte(ref output, Byte(0xc6));
+        x86_emit_byte(ref output, Byte(0x05)); // /0, RIP-relative
+    } else {
+        return false;
+    }
+
+    __x86_rip_disp32(ref output, X86RelocationKind.Rel32, symbol, 1);
+    x86_emit_byte(ref output, value);
+
+    return true;
+}
+
 func x86_emit_byte(ref output: X86CodeBuffer, value: Byte) -> Void {
     output.bytes.append(value);
 }
@@ -214,6 +260,42 @@ func x86_lea(ref output: X86CodeBuffer, destination: X86Register, base: X86Regis
         x86_emit_byte(ref output, Byte((shift << 6) | (index_code << 3) | base_code));
     }
     x86_emit_i32(ref output, displacement);
+
+    return true;
+}
+
+func x86_qword_base(ref output: X86CodeBuffer, op: X86Opcode, reg: X86Register, base: X86Register,
+    displacement: Int, store: Bool = false) -> Bool {
+// startup uses short displacements, keep that separate from the fixed-width frame encodings.
+    let r = x86_register_code(reg);
+    let b = x86_register_code(base);
+    if (r < 0 || b < 0 || displacement < -128 || displacement > 127 ||
+        (op != X86Opcode.Mov && (op != X86Opcode.Lea || store))) {
+        return false;
+    }
+
+    x86_rex(ref output, true, reg, X86Register.None, base);
+    let opcode: Byte = Byte(0x8b);
+    if store { opcode = Byte(0x89); }
+    else if (op == X86Opcode.Lea) { opcode = Byte(0x8d); }
+    x86_emit_byte(ref output, opcode);
+
+    let has_disp = displacement != 0 || b == 5;
+    let mode = 0;
+    if has_disp { mode = 0x40; }
+    x86_emit_byte(ref output, Byte(mode | (r << 3) | b));
+    if (b == 4) { x86_emit_byte(ref output, Byte(0x24)); }
+    if has_disp { x86_emit_byte(ref output, Byte(displacement & 255)); }
+    return true;
+}
+
+func x86_and_imm8(ref output: X86CodeBuffer, reg: X86Register, value: Int) -> Bool {
+    if (x86_register_code(reg) < 0 || value < -128 || value > 127) { return false; }
+
+    x86_rex(ref output, true, X86Register.None, X86Register.None, reg);
+    x86_emit_byte(ref output, Byte(0x83));
+    x86_emit_byte(ref output, x86_modrm_group(4, reg));
+    x86_emit_byte(ref output, Byte(value & 255));
 
     return true;
 }
@@ -626,6 +708,40 @@ func x86_call_register(ref output: X86CodeBuffer, target: X86Register) -> Bool {
     x86_rex(ref output, false, X86Register.None, X86Register.None, target);
     x86_emit_byte(ref output, Byte(255));
     x86_emit_byte(ref output, x86_modrm_group(2, target));
+
+    return true;
+}
+
+func x86_jump_register(ref output: X86CodeBuffer, target: X86Register) -> Bool {
+    if (x86_register_code(target) < 0) { return false; }
+
+    x86_rex(ref output, false, X86Register.None, X86Register.None, target);
+    x86_emit_byte(ref output, Byte(0xff));
+    x86_emit_byte(ref output, x86_modrm_group(4, target));
+
+    return true;
+}
+
+func x86_jump_if_rel8(ref output: X86CodeBuffer, op: X86Opcode) -> Int {
+    if (op == X86Opcode.Je) { x86_emit_byte(ref output, Byte(0x74)); }
+    else if (op == X86Opcode.Jne) { x86_emit_byte(ref output, Byte(0x75)); }
+    else { return -1; }
+
+    let offset = output.bytes.length();
+
+    x86_emit_byte(ref output, Byte(0));
+    return offset;
+}
+
+func x86_patch_rel8(ref output: X86CodeBuffer, offset: Int, target: Int) -> Bool {
+    if (offset < 0 || offset >= output.bytes.length() || target < 0 || target >= output.bytes.length()) {
+        return false;
+    }
+
+    let delta = target - (offset + 1);
+    if (delta < -128 || delta > 127) { return false; }
+
+    output.bytes[offset] = Byte(delta & 255);
 
     return true;
 }

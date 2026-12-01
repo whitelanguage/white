@@ -73,7 +73,7 @@ func machine_split_text(input: MachineObject) -> MachineObject? {
     while (i < input.sections.length()) {
         let source: MachineSection = input.sections[i];
         if (source.name != ".text") {
-            sections.append(MachineSection(name=source.name, bytes=source.bytes, alignment=source.alignment, executable=source.executable, writable=source.writable));
+            sections.append(source);
             i++;
             continue;
         }
@@ -91,7 +91,8 @@ func machine_split_text(input: MachineObject) -> MachineObject? {
                 code.append(source.bytes[byte_index]);
             }
 
-            sections.append(MachineSection(name=".text." + function_index, bytes=code, alignment=source.alignment, executable=true, writable=false));
+            sections.append(MachineSection(name=".text." + function_index, bytes=code, alignment=source.alignment,
+                executable=true, writable=false, elf_kind=source.elf_kind));
         }
 
         i++;
@@ -109,7 +110,9 @@ func machine_split_text(input: MachineObject) -> MachineObject? {
             offset -= input.symbols[text_symbols[owner]].offset;
         }
 
-        symbols.append(MachineSymbol(name=source.name, section=section, offset=offset, external=source.external, hidden=source.hidden));
+        source.section = section;
+        source.offset = offset;
+        symbols.append(source);
     }
 
     for (i = 0; i < input.relocations.length(); i++) {

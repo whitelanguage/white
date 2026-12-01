@@ -61,7 +61,7 @@ func elf_a64_linux_start(with_handle: Bool = true) -> MachineObject? {
     return start;
 }
 
-func elf_a64_shared_start() -> MachineObject? {
+func elf_a64_shared_code() -> A64CodeBuffer? {
 // build the AArch64 __wl_dso_fini stub that tail-calls __cxa_finalize once
     let code = a64_new_code_buffer();
     if (!a64_symbol_address(ref code, A64Register.X1, "__wl_dso_done", 0L) ||
@@ -93,20 +93,5 @@ func elf_a64_shared_start() -> MachineObject? {
         throw Error.InvalidArgument;
     }
 
-    let relocs = elf_a64_code_relocs(code)?;
-    relocs.append(MachineRelocation(".data.__dso_handle", 0U, 257U, "__dso_handle", 0L));
-    relocs.append(MachineRelocation(".fini_array", 0U, 257U, "__wl_dso_fini", 0L));
-    let zero: Vector(Byte) = [Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)];
-
-    return MachineObject(183U, [
-        MachineSection(".text", code.bytes, 16, true, false),
-        MachineSection(".data.__dso_handle", zero, 8, false, true),
-        MachineSection(".data.__wl_dso_done", [Byte(0)], 1, false, true),
-        MachineSection(".fini_array", zero, 8, false, true)
-    ], [
-        MachineSymbol("__wl_dso_fini", ".text", 0U, true, true),
-        MachineSymbol("__wl_dso_done", ".data.__wl_dso_done", 0U, true, true),
-        MachineSymbol("__dso_handle", ".data.__dso_handle", 0U, true, true),
-        MachineSymbol("__cxa_finalize", "", 0U, true, false)
-    ], relocs);
+    return code;
 }

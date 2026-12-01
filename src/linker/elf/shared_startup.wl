@@ -1,48 +1,78 @@
 // src/linker/elf/shared_startup.wl
-import MachineObject, MachineSection, MachineSymbol, MachineRelocation from "../../compiler/machine/object.wl"
+import * from "../../compiler/machine/object.wl"
 import elf64_object from "../../compiler/machine/elf.wl"
+import X86Opcode, X86Register from "../../compiler/machine/x86_64/model.wl"
+import * from "../../compiler/machine/x86_64/encoder.wl"
 import ElfResult from "model.wl"
-import read_elf, elf_name_matches from "reader.wl"
-import elf_a64_shared_start from "aarch64_startup.wl"
+import read_elf from "reader.wl"
+import elf_a64_code_relocs, elf_a64_shared_code from "aarch64_startup.wl"
+import elf_x86_start_relocs from "startup.wl"
 
+
+func elf_x86_shared_code() -> X86CodeBuffer? {
+// tail-calls __cxa_finalize with no stack frame.
+    let code = x86_new_code_buffer();
+    let done_flag = "__wl_dso_done";
+    if (!x86_byte_symbol_imm(ref code, X86Opcode.Cmp, done_flag, Byte(0))) {
+        throw Error.InvalidArgument;
+    }
+
+    let already_done = x86_jump_if_rel8(ref code, X86Opcode.Jne);
+
+    // guard against re-entrant unload before calling __cxa_finalize.
+    if (!x86_byte_symbol_imm(ref code, X86Opcode.Mov, done_flag, Byte(1)) ||
+        !x86_got_symbol(ref code, X86Register.RAX, "__cxa_finalize", 0L)) {
+        throw Error.InvalidArgument;
+    }
+
+    x86_test_register_width(ref code, X86Register.RAX, X86Register.RAX, true);
+    let no_finalize = x86_jump_if_rel8(ref code, X86Opcode.Je);
+    if (!x86_load_qword_symbol(ref code, X86Register.RDI, "__dso_handle") ||
+        !x86_jump_register(ref code, X86Register.RAX)) {
+        throw Error.InvalidArgument;
+    }
+
+    let done = code.bytes.length();
+    x86_return(ref code);
+    if (!x86_patch_rel8(ref code, already_done, done) || !x86_patch_rel8(ref code, no_finalize, done)) {
+        throw Error.InvalidArgument;
+    }
+
+    return code;
+}
 
 func elf_shared_start_object(machine: UInt32) -> MachineObject? {
-    if (machine == 183U) { return elf_a64_shared_start()?; }
+// build the shared-library unload MachineObject for x86-64 or AArch64
+    let code_bytes: Vector(Byte) = [];
+    let relocs: Vector(MachineRelocation) = [];
+    let absolute = 1U;
+    if (machine == 183U) {
+        let arm_code = elf_a64_shared_code()?;
+        code_bytes = arm_code.bytes;
+        relocs = elf_a64_code_relocs(arm_code)?;
+        absolute = 257U;
+    } else {
+        let x86_code = elf_x86_shared_code()?;
+        code_bytes = x86_code.bytes;
+        relocs = elf_x86_start_relocs(x86_code)?;
+    }
 
-    // the callback tail-calls libc, so it needs neither a stack frame nor an FDE.
-    // set completed before entering foreign code, recursive finalization must not
-    // enter this callback again. libc owns the registration list and its locking.
-    let code: Vector(Byte) = [
-        Byte(0x80), Byte(0x3d), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), // cmp byte [done], 0
-        Byte(0x75), Byte(0x1c),                                           // jne return
-        Byte(0xc6), Byte(0x05), Byte(0), Byte(0), Byte(0), Byte(0), Byte(1), // mov byte [done], 1
-        Byte(0x48), Byte(0x8b), Byte(0x05), Byte(0), Byte(0), Byte(0), Byte(0), // mov rax, [finalize GOT]
-        Byte(0x48), Byte(0x85), Byte(0xc0),                                // test rax, rax
-        Byte(0x74), Byte(9),                                              // je return
-        Byte(0x48), Byte(0x8b), Byte(0x3d), Byte(0), Byte(0), Byte(0), Byte(0), // mov rdi, [handle]
-        Byte(0xff), Byte(0xe0),                                          // jmp rax
-        Byte(0xc3)
-    ];
-
+    relocs.append(MachineRelocation(".data.__dso_handle", 0U, absolute, "__dso_handle", 0L));
+    relocs.append(MachineRelocation(".fini_array", 0U, absolute, "__wl_dso_fini", 0L));
     let zero: Vector(Byte) = [Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0), Byte(0)];
-    return MachineObject(62U, [
-        MachineSection(".text", code, 16, true, false),
+
+    return MachineObject(machine, [
+        MachineSection(".text", code_bytes, 16, true, false),
         MachineSection(".data.__dso_handle", zero, 8, false, true),
         MachineSection(".data.__wl_dso_done", [Byte(0)], 1, false, true),
-        MachineSection(".fini_array", zero, 8, false, true)
+        MachineSection(".fini_array", zero, 8, false, true, elf_kind=MachineElfSectionKind.FiniArray)
     ], [
-        MachineSymbol("__wl_dso_fini", ".text", 0U, true, true),
-        MachineSymbol("__wl_dso_done", ".data.__wl_dso_done", 0U, true, true),
+        MachineSymbol("__wl_dso_fini", ".text", 0U, true, true, elf_binding=MachineElfSymbolBinding.Local),
+        MachineSymbol("__wl_dso_done", ".data.__wl_dso_done", 0U, true, true, elf_binding=MachineElfSymbolBinding.Local),
         MachineSymbol("__dso_handle", ".data.__dso_handle", 0U, true, true),
-        MachineSymbol("__cxa_finalize", "", 0U, true, false)
-    ], [
-        MachineRelocation(".text", 2U, 2U, "__wl_dso_done", -5L),
-        MachineRelocation(".text", 11U, 2U, "__wl_dso_done", -5L),
-        MachineRelocation(".text", 19U, 9U, "__cxa_finalize", -4L),
-        MachineRelocation(".text", 31U, 2U, "__dso_handle", -4L),
-        MachineRelocation(".data.__dso_handle", 0U, 1U, "__dso_handle", 0L),
-        MachineRelocation(".fini_array", 0U, 1U, "__wl_dso_fini", 0L)
-    ]);
+        MachineSymbol("__cxa_finalize", "", 0U, true, false, elf_binding=MachineElfSymbolBinding.Weak,
+            elf_type=MachineElfSymbolType.Func)
+    ], relocs);
 }
 
 func elf_shared_start(machine: UInt32 = 62U) -> ElfResult {
@@ -54,32 +84,6 @@ func elf_shared_start(machine: UInt32 = 62U) -> ElfResult {
 
     let bytes = elf64_object(input)?;
     catch(err) { return ElfResult(message="Cannot encode ELF shared startup"); }
-
-    let read = read_elf(bytes);
-    if (read.object is null) { return read; }
-
-    let object = read.object;
-
-    // machineObject describes backend globals, CRT helpers need local binding.
-    // patch the serialized records too; callers can write this object and read it
-    // back without losing the array type or the optional runtime reference.
-    for (let s = 0; s < object.symbols.length(); s++) {
-        let symbol = object.symbols[s];
-        if (elf_name_matches(object, symbol.name, "__cxa_finalize")) {
-            bytes[symbol.record + 4] = Byte(34); // STB_WEAK, STT_FUNC
-        } else if (elf_name_matches(object, symbol.name, "__wl_dso_fini") ||
-                   elf_name_matches(object, symbol.name, "__wl_dso_done")) {
-            bytes[symbol.record + 4] = Byte(symbol.kind);
-        }
-    }
-
-    for (let n = 0; n < object.sections.length(); n++) {
-        if (elf_name_matches(object, object.sections[n].name, ".fini_array")) {
-            bytes[object.sections[n].header + 4] = Byte(15); // SHT_FINI_ARRAY
-        } else if (object.sections[n].kind == 2U) {
-            bytes[object.sections[n].header + 44] = Byte(3); // null symbol and two local helpers
-        }
-    }
 
     return read_elf(bytes);
 }

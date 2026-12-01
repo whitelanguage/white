@@ -1,5 +1,8 @@
 // src/linker/elf/startup.wl
 import MachineObject, MachineSection, MachineSymbol, MachineRelocation from "../../compiler/machine/object.wl"
+import X86Register, X86Opcode from "../../compiler/machine/x86_64/model.wl"
+import * from "../../compiler/machine/x86_64/encoder.wl"
+import x86_elf_relocations from "../../compiler/machine/x86_64/elf.wl"
 import ElfObject from "model.wl"
 import ElfSelection from "image_model.wl"
 import elf_name_matches from "reader.wl"
@@ -23,40 +26,50 @@ func elf_start_needs_handle(objects: Vector(ElfObject), selection: ElfSelection)
     return true;
 }
 
-func elf_linux_start(with_handle: Bool = true) -> MachineObject {
+func elf_x86_start_relocs(code: X86CodeBuffer) -> Vector(MachineRelocation)? {
+// only emit ABS/REL/GOT relocations here, never direct PLT calls.
+    return x86_elf_relocations(code.relocations, [])?;
+}
+
+func elf_linux_start(with_handle: Bool = true) -> MachineObject? {
 // build the x86-64 _start stub passing argc/argv/rtld_fini to __libc_start_main
 
     // the kernel stack has argc followed by argv; this entry has no return address.
     // RDX belongs to the loader until it reaches __libc_start_main as argument six.
-    let code: Vector(Byte) = [
-        Byte(0x31), Byte(0xed),                                         // xor ebp, ebp
-        Byte(0x49), Byte(0x89), Byte(0xd1),                             // mov r9, rdx
-        Byte(0x48), Byte(0x8b), Byte(0x34), Byte(0x24),                 // mov rsi, [rsp]
-        Byte(0x48), Byte(0x8d), Byte(0x54), Byte(0x24), Byte(8),        // lea rdx, [rsp+8]
-        Byte(0x48), Byte(0x83), Byte(0xe4), Byte(0xf0),                 // and rsp, -16
-        Byte(0x48), Byte(0x83), Byte(0xec), Byte(16),                   // sub rsp, 16
-        Byte(0x48), Byte(0x8d), Byte(0x44), Byte(0x24), Byte(8),        // lea rax, [rsp+8]
-        Byte(0x48), Byte(0x89), Byte(0x04), Byte(0x24),                 // mov [rsp], rax
-        Byte(0x31), Byte(0xc9),                                         // xor ecx, ecx
-        Byte(0x45), Byte(0x31), Byte(0xc0),                             // xor r8d, r8d
-        Byte(0x48), Byte(0x8d), Byte(0x3d), Byte(0), Byte(0), Byte(0), Byte(0),
-        Byte(0xff), Byte(0x15), Byte(0), Byte(0), Byte(0), Byte(0),
-        Byte(0x0f), Byte(0x0b)                                        // ud2, libc must not return
-    ];
+    let code = x86_new_code_buffer();
+    x86_xor_register_width(ref code, X86Register.RBP, X86Register.RBP, false);
+    x86_mov_register64(ref code, X86Register.R9, X86Register.RDX);
+    if (!x86_qword_base(ref code, X86Opcode.Mov, X86Register.RSI, X86Register.RSP, 0) ||
+        !x86_qword_base(ref code, X86Opcode.Lea, X86Register.RDX, X86Register.RSP, 8) ||
+        !x86_and_imm8(ref code, X86Register.RSP, -16)) {
+        throw Error.InvalidArgument;
+    }
 
-    // keep main as a direct RIP-relative address and libc behind an eager GOT slot.
+    x86_sub_register_imm(ref code, X86Register.RSP, 16U, true);
+
     // the stack slot holds argument seven, with RSP aligned before the call.
+    if (!x86_qword_base(ref code, X86Opcode.Lea, X86Register.RAX, X86Register.RSP, 8) ||
+        !x86_qword_base(ref code, X86Opcode.Mov, X86Register.RAX, X86Register.RSP, 0, true)) {
+        throw Error.InvalidArgument;
+    }
+
     // zero init uses glibc's dynamic-table startup since 2.34. Older entry versions
     // expect an init callback, bind the matching version rather than letting an
     // older libc accept the symbol and fail after the executable has started.
-    let start = MachineObject(62U, [MachineSection(".text", code, 16, true, false)], [
+    x86_xor_register_width(ref code, X86Register.RCX, X86Register.RCX, false);
+    x86_xor_register_width(ref code, X86Register.R8, X86Register.R8, false);
+    let start_main = "__libc_start_main@GLIBC_2.34";
+    if (!x86_lea_symbol(ref code, X86Register.RDI, "main", 0L) || !x86_call_got(ref code, start_main)) {
+        throw Error.InvalidArgument;
+    }
+
+    x86_trap(ref code);
+
+    let start = MachineObject(62U, [MachineSection(".text", code.bytes, 16, true, false)], [
         MachineSymbol("_start", ".text", 0U, true, true),
         MachineSymbol("main", "", 0U, true, false),
-        MachineSymbol("__libc_start_main@GLIBC_2.34", "", 0U, true, false)
-    ], [
-        MachineRelocation(".text", 39U, 2U, "main", -4L),
-        MachineRelocation(".text", 45U, 9U, "__libc_start_main@GLIBC_2.34", -4L)
-    ]);
+        MachineSymbol(start_main, "", 0U, true, false)
+    ], elf_x86_start_relocs(code)?);
 
     if with_handle {
         // __dso_handle is passed to __cxa_atexit (0 in executables, self-address in DSOs).

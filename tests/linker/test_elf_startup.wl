@@ -35,7 +35,7 @@ func startup_bytes(machine: UInt32, with_handle: Bool = true) -> Vector(Byte)? {
         return elf64_object(elf_a64_linux_start(with_handle)?)?;
     }
 
-    return elf64_object(elf_linux_start(with_handle))?;
+    return elf64_object(elf_linux_start(with_handle)?)?;
 }
 
 func main(argc: Int, ptr argv: String) -> Int {

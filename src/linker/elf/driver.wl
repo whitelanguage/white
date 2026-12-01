@@ -130,7 +130,7 @@ func link_linux(bytes: Vector(Byte), extra_files: Vector(String), output: String
         if (machine == 183U) {
             startup = elf64_object(elf_a64_linux_start(with_handle)?)?;
         } else {
-            startup = elf64_object(elf_linux_start(with_handle))?;
+            startup = elf64_object(elf_linux_start(with_handle)?)?;
         }
         catch(err) {
             print("LinkError: Could not encode Linux startup.");
