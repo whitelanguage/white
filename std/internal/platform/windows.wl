@@ -14,6 +14,7 @@ extern "system" in "kernel32" {
     func GetProcessHeap() -> AnyPtr;
     func GetCurrentProcessId() -> Int;
     func GetCommandLineW() -> AnyPtr;
+    func lstrlenA(lpString: AnyPtr) -> Int;
     func LocalFree(hMem: AnyPtr) -> AnyPtr;
     func HeapAlloc(hHeap: AnyPtr, dwFlags: Int, dwBytes: UIntSize) -> AnyPtr;
     func HeapReAlloc(hHeap: AnyPtr, dwFlags: Int, lpMem: AnyPtr, dwBytes: UIntSize) -> AnyPtr;

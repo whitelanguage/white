@@ -329,7 +329,8 @@ func compile_print(ref c: Compiler, reg: String, type_id: Int, pos: Position, or
         } else {
             let hook_long: String = get_mangled_symbol(ref c, "print_long", pos);
             let p_to_i: String = next_reg(ref c);
-            write_ir(ref c, c.indent + p_to_i + " = ptrtoint i8* " + reg + " to i64\n");
+            let ptr_type: String = get_llvm_type_str(ref c, type_id);
+            write_ir(ref c, c.indent + p_to_i + " = ptrtoint " + ptr_type + " " + reg + " to i64\n");
             write_ir(ref c, c.indent + "call void @" + hook_long + "(i64 " + p_to_i + ")\n");
         }
 

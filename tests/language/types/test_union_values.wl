@@ -32,9 +32,16 @@ func widen(value: Optional(Int)) -> Mixed {
     return value;
 }
 
+func payload_offset(alignment: UIntSize) -> Int {
+// the payload follows the tag but its offset need not equal the size of its type
+    return Int((size_of(UInt32) + alignment - UIntSize(1)) / alignment * alignment);
+}
+
 func wide_payload(ref value: Optional(UInt128)) -> UInt128 {
-    let ptr words: UInt128 = AnyPtr(ref value);
-    return words[1];
+    let ptr bytes: Byte = AnyPtr(ref value);
+    let offset = payload_offset(align_of(UInt128));
+    let ptr payload: UInt128 = AnyPtr(ref bytes[offset]);
+    return deref payload;
 }
 
 func relay_wide(value: Optional(UInt128)) -> Optional(UInt128) {
@@ -42,8 +49,10 @@ func relay_wide(value: Optional(UInt128)) -> Optional(UInt128) {
 }
 
 func float_payload(ref value: Optional(Float)) -> Float {
-    let ptr words: Float = AnyPtr(ref value);
-    return words[1];
+    let ptr bytes: Byte = AnyPtr(ref value);
+    let offset = payload_offset(align_of(Float));
+    let ptr payload: Float = AnyPtr(ref bytes[offset]);
+    return deref payload;
 }
 
 func main() -> Int {

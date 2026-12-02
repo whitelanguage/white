@@ -1,7 +1,9 @@
 // std/builtin/print.wl
 import "internal/io" as standard_io
+import "internal/platform/windows"
 import "internal/runtime"
 import "internal/runtime/string" as runtime_string
+import "sys"
 
 
 @CompilerIntrinsic
@@ -32,10 +34,16 @@ func write_raw_string(data: AnyPtr) -> Void {
         write_bytes(nullptr, 0);
         return;
     }
-    let ptr bytes: Byte = data;
-    let length: Int = 0;
-    while (bytes[length] != 0) { length += 1; }
-    write_bytes(data, length);
+
+    if (sys.OS == sys.Os.Windows && sys.ARCH == sys.Arch.X86) {
+        // clang can turn the scan into a strlen call, which Win32 links without a CRT
+        write_bytes(data, windows.lstrlenA(data));
+    } else {
+        let ptr bytes: Byte = data;
+        let length: Int = 0;
+        while (bytes[length] != 0) { length += 1; }
+        write_bytes(data, length);
+    }
 }
 
 @CompilerLink("print_char")
