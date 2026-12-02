@@ -43,55 +43,61 @@ func extend_type_path(stack: Vector(Int), type_id: Int) -> Vector(Int) {
 }
 
 func value_struct_dependency(ref c: Compiler, type_id: Int) -> Int {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return value_struct_dependency(ref c, named.underlying_type);
     }
 
-    let array: ArrayInfo = c.array_info_map.lookup("" + type_id);
-    if (has_array_info(array)) {
+    let array: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((array is !null)) {
         if (array.size < 0) { return 0; }
+
         return value_struct_dependency(ref c, array.base_type);
     }
 
-    let fallible: SymbolInfo = c.fallible_base_map.lookup("" + type_id);
-    if (has_symbol(fallible)) {
+    let fallible: Optional(SymbolInfo) = c.fallible_base_map.lookup(type_id);
+    if ((fallible is !null)) {
         return value_struct_dependency(ref c, fallible.type);
     }
 
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    if (has_struct(info) && !info.is_class && !info.is_interface && !info.is_enum) {
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if ((info is !null) && !info.is_class && !info.is_interface && !info.is_enum) {
         return info.type_id;
     }
+
     return 0;
 }
 
 func resolve_struct_target(ref c: Compiler, target: TypeAnalysisTarget, targets: Vector(TypeAnalysisTarget), stack: Vector(Int)) -> Bool {
     set_module_context(ref c, target.module);
     let node: StructDefNode = get_struct_def_node(ref c.arena, target.node);
-    if (node.type_params is !null && node.type_params.length() > 0) { return true; }
+    if (node.type_params.length() > 0) { return true; }
 
     let struct_name: String = c.current_package_prefix + node.name_tok.value;
-    let info: StructInfo = c.struct_table.lookup(struct_name);
-    if (!has_struct(info)) {
+    let info: Optional(StructInfo) = c.struct_table.lookup(struct_name);
+    if (!(info is !null)) {
         throw_type_error(node.pos, "Struct info missing for '" + struct_name + "'.");
         return false;
     }
-    if ((info.ann_flags & FLAG_ANN_INTRINSIC) != 0 || info.fields is !null) { return true; }
 
-    let path: Vector(Int) = extend_type_path(stack, info.type_id);
+    let meta_info: StructInfo = info;
+    if ((meta_info.ann_flags & FLAG_ANN_INTRINSIC) != 0 || meta_info.layout_ready) { return true; }
+
+    let path: Vector(Int) = extend_type_path(stack, meta_info.type_id);
 
     let fields: Vector(Struct) = [];
     let names: Dict(String, StringConstant) = Dict();
     let parameters: Vector(ParamNode) = node.fields;
+
     let i: Int = 0;
-    while (parameters is !null && i < parameters.length()) {
+    for (; i < parameters.length(); i++) {
         let parameter: ParamNode = parameters[i];
         let name: String = parameter.name_tok.value;
         if (names.contains_key(name)) {
             throw_name_error(parameter.pos, "Field '" + name + "' is already defined in struct '" + struct_name + "'.");
             return false;
         }
+
         names.put(name, StringConstant(id=0, value=name));
 
         let type_id: Int = resolve_type(ref c, parameter.type_tok);
@@ -99,141 +105,155 @@ func resolve_struct_target(ref c: Compiler, target: TypeAnalysisTarget, targets:
             throw_type_error(parameter.pos, "Struct field '" + name + "' needs an explicit type.");
             return false;
         }
+
         if (type_id == TYPE_POISON) { return false; }
+
         let dependency_type: Int = value_struct_dependency(ref c, type_id);
         if (dependency_type != 0) {
             if (type_is_pending(path, dependency_type)) {
                 throw_type_error(parameter.pos, "Struct '" + struct_name + "' contains itself by value through field '" + name + "'. Use a pointer for recursive storage.");
                 return false;
             }
+
             let dependency_index: Int = type_target_index(targets, dependency_type);
             if (dependency_index >= 0) {
                 if (!resolve_struct_target(ref c, targets[dependency_index], targets, path)) {
                     return false;
                 }
+
                 set_module_context(ref c, target.module);
             }
         }
-        if (value_layout_contains(ref c, type_id, info.type_id, [])) {
+
+        if (value_layout_contains(ref c, type_id, meta_info.type_id, [])) {
             throw_type_error(parameter.pos, "Struct '" + struct_name + "' contains itself by value through field '" + name + "'. Use a pointer for recursive storage.");
             return false;
         }
 
-        fields.append(FieldInfo(name=name, type=type_id, llvm_type="", offset=i, is_const=false));
-        i++;
+        fields.append(FieldInfo(name=name, type=type_id, llvm_type="", offset=i, is_const=false, default_val=parameter.default_val));
     }
 
-    info.fields = fields;
-    store_struct(ref c, info);
+    meta_info.fields = fields;
+    let has_defaults = has_node(node.body);
+    for (i = 0; i < parameters.length(); i++) {
+        if (has_node(parameters[i].default_val)) { has_defaults = true; }
+    }
+
+    if has_defaults {
+        c.struct_contexts.put(meta_info.type_id, capture_type_context(ref c));
+    }
+
+    meta_info.layout_ready = true;
+    store_struct(ref c, meta_info);
+
     return true;
 }
 
-func find_interface_implementation(ref c: Compiler, class_info: StructInfo, interface_info: StructInfo, required: MethodDefNode) -> FuncInfo {
-    let i: Int = 0;
-    while (class_info.vtable is !null && i < class_info.vtable.length()) {
+func find_interface_implementation(ref c: Compiler, class_info: StructInfo, interface_info: StructInfo, required: MethodDefNode) -> Optional(FuncInfo) {
+    for (let i: Int = 0; i < class_info.vtable.length(); i++) {
         let candidate: FuncInfo = class_info.vtable[i];
         if (candidate.base_name == required.name_tok.value) {
             let matches: Bool = candidate.ret_type == interface_method_type_for(ref c, interface_info, required.return_type, class_info.type_id);
             let parameters: Vector(ParamNode) = required.params;
-            let parameter_count: Int = 0;
-            if (parameters is !null) { parameter_count = parameters.length(); }
-            let candidate_count: Int = 0;
-            if (candidate.arg_types is !null) { candidate_count = candidate.arg_types.length(); }
+            let parameter_count: Int = parameters.length();
+            let candidate_count: Int = candidate.arg_types.length();
             if (candidate_count != parameter_count + 1) { matches = false; }
 
-            let parameter_index: Int = 0;
-            while (matches && parameter_index < parameter_count) {
+            for (let parameter_index: Int = 0; matches && parameter_index < parameter_count; parameter_index++) {
                 let parameter: ParamNode = parameters[parameter_index];
                 let expected_type: Int = interface_method_type_for(ref c, interface_info, parameter.type_tok, class_info.type_id);
                 let actual: TypeListNode = candidate.arg_types[parameter_index + 1];
                 if (actual.type != expected_type || actual.pass_mode != parameter.pass_mode) {
                     matches = false;
                 }
-                parameter_index++;
             }
+
             if matches { return candidate; }
         }
-        i++;
     }
-    return FuncInfo();
+
+    return null;
 }
 
 func validate_class_interfaces(ref c: Compiler, info: StructInfo, pos: Position) -> Bool {
-    let interface_index: Int = 0;
-    while (info.interfaces is !null && interface_index < info.interfaces.length()) {
+    for (let interface_index: Int = 0; interface_index < info.interfaces.length(); interface_index++) {
         let interface_type: TypeListNode = info.interfaces[interface_index];
-        let interface_info: StructInfo = c.struct_id_map.lookup("" + interface_type.type);
-        if (!has_struct(interface_info) || !interface_info.is_interface) {
+        let interface_info: Optional(StructInfo) = c.struct_id_map.lookup(interface_type.type);
+        if (!(interface_info is !null) || !interface_info.is_interface) {
             throw_type_error(pos, "Type " + get_type_name(ref c, interface_type.type) + " is not an interface.");
             return false;
         }
 
-        let method_index: Int = 0;
-        while (interface_info.vtable is !null && method_index < interface_info.vtable.length()) {
-            let required: MethodDefNode = interface_info.vtable[method_index];
-            if (!has_func(find_interface_implementation(ref c, info, interface_info, required))) {
+        let meta_interface_info: StructInfo = interface_info;
+        for (let method_index: Int = 0; method_index < meta_interface_info.vtable.length(); method_index++) {
+            let required: MethodDefNode = meta_interface_info.vtable[method_index];
+            if (!(find_interface_implementation(ref c, info, meta_interface_info, required) is !null)) {
                 throw_name_error(pos, "Class '" + info.name + "' does not implement interface method '" + required.name_tok.value + "'.");
                 return false;
             }
-            method_index++;
         }
-        interface_index++;
     }
+
     return true;
 }
 
 func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: Vector(TypeAnalysisTarget), stack: Vector(Int)) -> Bool {
     set_module_context(ref c, target.module);
     let node: ClassDefNode = get_class_def_node(ref c.arena, target.node);
-    if (node.type_params is !null && node.type_params.length() > 0) { return true; }
+    if (node.type_params.length() > 0) { return true; }
 
     let class_name: String = c.current_package_prefix + node.name_tok.value;
-    let info: StructInfo = c.struct_table.lookup(class_name);
-    if (!has_struct(info) || !info.is_class) {
+    let info: Optional(StructInfo) = c.struct_table.lookup(class_name);
+    if (!(info is !null) || !info.is_class) {
         throw_type_error(node.pos, "Class info missing for '" + class_name + "'.");
         return false;
     }
-    if (info.fields is !null && info.vtable is !null && info.interfaces is !null) { return true; }
 
-    let path: Vector(Int) = extend_type_path(stack, info.type_id);
-    let parent_info: StructInfo = StructInfo();
+    let meta_info: StructInfo = info;
+    if (meta_info.layout_ready) { return true; }
+
+    let path: Vector(Int) = extend_type_path(stack, meta_info.type_id);
+    let parent_info: Optional(StructInfo) = null;
     if (has_node(node.parent_tok)) {
         let parent_type: Int = resolve_type(ref c, node.parent_tok);
-        parent_info = c.struct_id_map.lookup("" + parent_type);
-        if (!has_struct(parent_info) || !parent_info.is_class) {
+        parent_info = c.struct_id_map.lookup(parent_type);
+        if (!(parent_info is !null) || !parent_info.is_class) {
             throw_type_error(node.pos, "Type " + get_type_name(ref c, parent_type) + " is not a class.");
             return false;
         }
+
         if (type_is_pending(path, parent_type)) {
             throw_type_error(node.pos, "Class inheritance cycle involving '" + class_name + "'.");
             return false;
         }
+
         let parent_index: Int = type_target_index(targets, parent_type);
         if (parent_index >= 0) {
             if (!resolve_class_target(ref c, targets[parent_index], targets, path)) { return false; }
+
             set_module_context(ref c, target.module);
-            parent_info = c.struct_id_map.lookup("" + parent_type);
+            parent_info = c.struct_id_map.lookup(parent_type);
         }
-        info.parent_id = parent_type;
+
+        meta_info.parent_id = parent_type;
     }
 
     let interfaces: Vector(Struct) = [];
-    if (has_struct(parent_info)) {
-        let inherited_index: Int = 0;
-        while (parent_info.interfaces is !null && inherited_index < parent_info.interfaces.length()) {
-            let inherited: TypeListNode = parent_info.interfaces[inherited_index];
+    if ((parent_info is !null)) {
+        let meta_parent_info: StructInfo = parent_info;
+        for (let inherited_index: Int = 0; inherited_index < meta_parent_info.interfaces.length(); inherited_index++) {
+            let inherited: TypeListNode = meta_parent_info.interfaces[inherited_index];
             if (!add_interface_type(ref c, interfaces, inherited.type, node.pos)) { return false; }
-            inherited_index++;
         }
     }
-    let declared_index: Int = 0;
-    while (node.interfaces is !null && declared_index < node.interfaces.length()) {
+
+    for (let declared_index: Int = 0; declared_index < node.interfaces.length(); declared_index++) {
         if (!add_interface(ref c, interfaces, node.interfaces[declared_index], node.pos)) {
             return false;
         }
-        declared_index++;
     }
-    info.interfaces = interfaces;
+
+    meta_info.interfaces = interfaces;
 
     check_class_initialization(ref c, class_name, node, parent_info);
 
@@ -241,35 +261,34 @@ func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: 
     let methods: Vector(Struct) = [];
     let names: Dict(String, StringConstant) = Dict();
     let offset: Int = 0;
-    if (has_struct(parent_info)) {
+
+    if ((parent_info is !null)) {
+        let meta_parent_info: StructInfo = parent_info;
         let i: Int = 0;
-        while (parent_info.fields is !null && i < parent_info.fields.length()) {
-            let field: FieldInfo = parent_info.fields[i];
-            fields.append(FieldInfo(name=field.name, type=field.type, llvm_type="", offset=field.offset, is_const=field.is_const));
+        for (; i < meta_parent_info.fields.length(); i++) {
+            let field: FieldInfo = meta_parent_info.fields[i];
+            fields.append(FieldInfo(name=field.name, type=field.type, llvm_type="", offset=field.offset, is_const=field.is_const, default_val=NodeID(0U)));
             names.put(field.name, StringConstant(id=0, value=field.name));
             offset++;
-            i++;
         }
-        i = 0;
-        while (parent_info.vtable is !null && i < parent_info.vtable.length()) {
-            methods.append(parent_info.vtable[i]);
-            i++;
+        for (i = 0; i < meta_parent_info.vtable.length(); i++) {
+            methods.append(meta_parent_info.vtable[i]);
         }
     } else {
-        fields.append(FieldInfo(name="_vptr", type=TYPE_VOID, llvm_type="", offset=0, is_const=true));
+        fields.append(FieldInfo(name="_vptr", type=TYPE_VOID, llvm_type="", offset=0, is_const=true, default_val=NodeID(0U)));
         names.put("_vptr", StringConstant(id=0, value="_vptr"));
         offset = 1;
     }
 
-    let field_index: Int = 0;
-    while (node.fields is !null && field_index < node.fields.length()) {
+    for (let field_index: Int = 0; field_index < node.fields.length(); field_index++) {
         let declaration: VarDeclareNode = get_var_decl_node(ref c.arena, node.fields[field_index]);
         let field_name: String = declaration.name_tok.value;
         if (names.contains_key(field_name)) {
             throw_name_error(declaration.pos, "Field '" + field_name + "' is already defined in class '" + class_name + "'.");
             return false;
         }
-        if (has_func(find_method(methods, field_name))) {
+
+        if ((find_method(methods, field_name) is !null)) {
             throw_name_error(declaration.pos, "Class '" + class_name + "' cannot use '" + field_name + "' as both a field and a method.");
             return false;
         }
@@ -280,60 +299,67 @@ func resolve_class_target(ref c: Compiler, target: TypeAnalysisTarget, targets: 
                 throw_type_error(declaration.pos, "Field '" + field_name + "' needs an explicit type when it has no initializer.");
                 return false;
             }
+
             field_type = get_expr_type(ref c, declaration.value);
             if (field_type == 0 || field_type == TYPE_AUTO || field_type == TYPE_POISON) {
                 throw_type_error(declaration.pos, "Cannot infer the type of class field '" + field_name + "'.");
                 return false;
             }
         }
+
         names.put(field_name, StringConstant(id=0, value=field_name));
-        fields.append(FieldInfo(name=field_name, type=field_type, llvm_type="", offset=offset, is_const=declaration.is_const));
+        fields.append(FieldInfo(name=field_name, type=field_type, llvm_type="", offset=offset, is_const=declaration.is_const, default_val=NodeID(0U)));
         offset++;
-        field_index++;
     }
 
-    let method_index: Int = 0;
-    while (node.methods is !null && method_index < node.methods.length()) {
+    for (let method_index: Int = 0; method_index < node.methods.length(); method_index++) {
         let method_node: MethodDefNode = get_method_def_node(ref c.arena, node.methods[method_index]);
         let method_name: String = method_base_name(ref c, method_node);
         if (!method_name.starts_with("$") && names.contains_key(method_name)) {
             throw_name_error(method_node.pos, "Class '" + class_name + "' cannot use '" + method_name + "' as both a field and a method.");
             return false;
         }
-        if ((method_node.type_params is null || method_node.type_params.length() == 0) && method_name != "$init" && method_name != "$field_init") {
-            let method_info: FuncInfo = c.func_table.lookup(class_name + "_" + method_name);
-            if (!has_func(method_info)) {
+
+        if ((method_node.type_params.length() == 0) && method_name != "$init" && method_name != "$field_init") {
+            let method_info: Optional(FuncInfo) = c.func_table.lookup(class_name + "_" + method_name);
+            if (!(method_info is !null)) {
                 throw_internal_compiler_error(method_node.pos, "Method '" + class_name + "_" + method_name + "' was not registered.");
                 return false;
             }
-            if (method_info.compiler_link_name is null || method_info.compiler_link_name.length() == 0) {
+
+            let meta_method_info: FuncInfo = method_info;
+            if (meta_method_info.compiler_link_name.length() == 0) {
                 let inherited_index: Int = 0;
                 let overridden: Bool = false;
                 while (inherited_index < methods.length()) {
                     let inherited: FuncInfo = methods[inherited_index];
                     if (inherited.base_name == method_name) {
-                        if (!same_method_signature(inherited, method_info)) {
+                        if (!same_method_signature(inherited, meta_method_info)) {
                             throw_type_error(method_node.pos, "Override of '" + method_name + "' does not match the parent method signature");
                             return false;
                         }
-                        methods[inherited_index] = method_info;
+
+                        methods[inherited_index] = meta_method_info;
                         overridden = true;
                         break;
                     }
+
                     inherited_index++;
                 }
+
                 if (!overridden) {
-                    methods.append(method_info);
+                    methods.append(meta_method_info);
                 }
             }
         }
-        method_index++;
     }
 
-    info.fields = fields;
-    info.vtable = methods;
-    store_struct(ref c, info);
-    return validate_class_interfaces(ref c, info, node.pos);
+    meta_info.fields = fields;
+    meta_info.vtable = methods;
+    meta_info.layout_ready = true;
+    store_struct(ref c, meta_info);
+
+    return validate_class_interfaces(ref c, meta_info, node.pos);
 }
 
 func analyze_body_flow(ref c: Compiler, body: NodeID, result_node: NodeID, pos: Position) -> Void {
@@ -354,91 +380,79 @@ func analyze_body_flow(ref c: Compiler, body: NodeID, result_node: NodeID, pos: 
 }
 
 func analyze_function_bodies(ref c: Compiler) -> Void {
-    let module_index: Int = 0;
-    while (module_index < c.all_modules.length()) {
+    for (let module_index: Int = 0; module_index < c.all_modules.length(); module_index++) {
         let module: ParsedModule = c.all_modules[module_index];
         set_module_context(ref c, module);
 
         let root: BlockNode = get_block_node(ref c.arena, module.ast);
-        let i: Int = 0;
-        while (root.stmts is !null && i < root.stmts.length()) {
+        for (let i: Int = 0; i < root.stmts.length(); i++) {
             let node: NodeID = root.stmts[i];
             let kind: Int = node_tag(node);
 
             if (kind == NODE_FUNC_DEF) {
                 let function: FunctionDefNode = get_func_def_node(ref c.arena, node);
-                if (function.type_params is null || function.type_params.length() == 0) {
+                if (function.type_params.length() == 0) {
                     analyze_body_flow(ref c, function.body, function.ret_type_tok, function.pos);
                 }
             } else if (kind == NODE_CLASS_DEF) {
                 let class_node: ClassDefNode = get_class_def_node(ref c.arena, node);
-                if (class_node.type_params is !null && class_node.type_params.length() != 0) {
-                    i++;
+                if (class_node.type_params.length() != 0) {
                     continue;
                 }
-                let method_index: Int = 0;
-                while (class_node.methods is !null && method_index < class_node.methods.length()) {
+                for (let method_index: Int = 0; method_index < class_node.methods.length(); method_index++) {
                     let method_node: MethodDefNode = get_method_def_node(ref c.arena, class_node.methods[method_index]);
-                    if (method_node.type_params is null || method_node.type_params.length() == 0) {
+                    if (method_node.type_params.length() == 0) {
                         analyze_body_flow(ref c, method_node.body, method_node.return_type, method_node.pos);
                     }
-                    method_index++;
                 }
             }
-            i++;
         }
-        module_index++;
     }
 }
 
 func analyze_declarations(ref c: Compiler) -> Void {
     let struct_targets: Vector(TypeAnalysisTarget) = [];
     let class_targets: Vector(TypeAnalysisTarget) = [];
-    let module_index: Int = 0;
-    while (module_index < c.all_modules.length()) {
+    for (let module_index: Int = 0; module_index < c.all_modules.length(); module_index++) {
         let module: ParsedModule = c.all_modules[module_index];
         set_module_context(ref c, module);
         let root: BlockNode = get_block_node(ref c.arena, module.ast);
-        let i: Int = 0;
-        while (root.stmts is !null && i < root.stmts.length()) {
+        for (let i: Int = 0; i < root.stmts.length(); i++) {
             let node: NodeID = root.stmts[i];
             if (node_tag(node) == NODE_STRUCT_DEF) {
                 let definition: StructDefNode = get_struct_def_node(ref c.arena, node);
-                if (definition.type_params is null || definition.type_params.length() == 0) {
-                    let info: StructInfo = c.struct_table.lookup(module.prefix + definition.name_tok.value);
-                    if (has_struct(info) && (info.ann_flags & FLAG_ANN_INTRINSIC) == 0) {
+                if (definition.type_params.length() == 0) {
+                    let info: Optional(StructInfo) = c.struct_table.lookup(module.prefix + definition.name_tok.value);
+                    if ((info is !null) && (info.ann_flags & FLAG_ANN_INTRINSIC) == 0) {
                         struct_targets.append(TypeAnalysisTarget(node=node, module=module, type_id=info.type_id));
                     }
                 }
             } else if (node_tag(node) == NODE_CLASS_DEF) {
                 let definition: ClassDefNode = get_class_def_node(ref c.arena, node);
-                if (definition.type_params is null || definition.type_params.length() == 0) {
-                    let info: StructInfo = c.struct_table.lookup(module.prefix + definition.name_tok.value);
-                    if (has_struct(info)) {
+                if (definition.type_params.length() == 0) {
+                    let info: Optional(StructInfo) = c.struct_table.lookup(module.prefix + definition.name_tok.value);
+                    if ((info is !null)) {
                         class_targets.append(TypeAnalysisTarget(node=node, module=module, type_id=info.type_id));
                     }
                 }
             }
-            i++;
         }
-        module_index++;
     }
 
     let i: Int = 0;
-    while (i < struct_targets.length()) {
+    for (; i < struct_targets.length(); i++) {
         let target: TypeAnalysisTarget = struct_targets[i];
         if (!resolve_struct_target(ref c, target, struct_targets, [])) {
             return;
         }
-        i++;
     }
-    i = 0;
-    while (i < class_targets.length()) {
+
+    for (i = 0; i < class_targets.length(); i++) {
         let target: TypeAnalysisTarget = class_targets[i];
         if (!resolve_class_target(ref c, target, class_targets, [])) {
             return;
         }
-        i++;
     }
+
     analyze_function_bodies(ref c);
 }

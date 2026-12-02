@@ -7,6 +7,10 @@ const PI: Float = 3.14159265358979323846;
 const HALF_PI: Float = PI / 2;
 const SCALE: Int = 2;
 const OFFSET: Int = SCALE + 3;
+const LOW: Int = -2147483647 - 1;
+const ABOVE_LOW: Int = LOW + 1;
+const HIGH_BIT: UInt32 = 1U << 31U;
+const MASK: UInt32 = HIGH_BIT | 3U;
 const WIDE_BASE: Int128 = 170141183460469231731687303715884105720LL;
 const WIDE_NEXT: Int128 = WIDE_BASE + 1;
 const ENABLED: Bool = true;
@@ -27,6 +31,12 @@ func main() -> Int {
         print("FAIL: global constant expressions");
         return 1;
     }
+
+    if (ABOVE_LOW != -2147483647 || MASK != 2147483651U) {
+        print("FAIL: narrow global constant expressions");
+        return 1;
+    }
+
     print("PASS: global constant expressions");
     return 0;
 }

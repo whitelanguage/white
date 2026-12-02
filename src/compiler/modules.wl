@@ -15,18 +15,15 @@ func precompile_ast(ref c: Compiler, node: NodeID, final_path: String, import_pr
 // imports must be bound before this module publishes its declarations
     let block: BlockNode = get_block_node(ref c.arena, node);
     let stmts: Vector(NodeID) = block.stmts;
-    let len: Int = 0;
-    if (stmts is !null) { len = stmts.length(); }
+    let len: Int = stmts.length();
 
     let imports: Vector(NodeID) = [];
-    let i: Int = 0;
-    while (i < len) {
+    for (let i: Int = 0; i < len; i++) {
         let base: Int = node_tag(stmts[i]);
         if (base == NODE_IMPORT) {
             compile_import(ref c, get_import_node(ref c.arena, stmts[i]));
             imports.append(stmts[i]);
         }
-        i += 1;
     }
 
     bind_module_prelude(ref c, Position(idx=0, ln=0, col=0, text="", fn=final_path));
@@ -71,8 +68,8 @@ func reserve_module_prefix(ref c: Compiler, canonical_name: String, final_path: 
 // readable prefixes are kept when possible, colliding file stems get a stable module id
     let stem: String = module_symbol_stem(canonical_name);
     let prefix: String = stem + ".";
-    let owner: StringConstant = c.module_prefix_owners.lookup(prefix);
-    if (!has_string_constant(owner) || owner.value == final_path) {
+    let owner: Optional(StringConstant) = c.module_prefix_owners.lookup(prefix);
+    if (!(owner is !null) || owner.value == final_path) {
         c.module_prefix_owners.put(prefix, StringConstant(id=0, value=final_path));
         return prefix;
     }
@@ -81,26 +78,28 @@ func reserve_module_prefix(ref c: Compiler, canonical_name: String, final_path: 
         prefix = stem + "__m" + c.module_id + ".";
         c.module_id += 1;
         owner = c.module_prefix_owners.lookup(prefix);
-        if (!has_string_constant(owner) || owner.value == final_path) {
+        if (!(owner is !null) || owner.value == final_path) {
             c.module_prefix_owners.put(prefix, StringConstant(id=0, value=final_path));
             return prefix;
         }
     }
-    return "";
 }
 
 func bind_loaded_prelude(ref c: Compiler, path: String, pos: Position) -> Void {
     let final_path: String = resolve_import_path(ref c, path, pos);
-    if (final_path is null || final_path.length() == 0) {
+    if (final_path.length() == 0) {
         return;
     }
-    let loaded: StringConstant = c.imported_modules.lookup(final_path);
-    if (!has_string_constant(loaded)) {
+
+    let loaded: Optional(StringConstant) = c.imported_modules.lookup(final_path);
+    if (!(loaded is !null)) {
         return;
     }
+
     let star: Token = Token(type=TOK_MUL, value="*", line=pos.ln, col=pos.col);
     let symbols: Vector(ImportSymbolNode) = [ImportSymbolNode(name_tok=star, alias_tok=Token())];
     let path_tok: Token = Token(type=TOK_STR_LIT, value=path, line=pos.ln, col=pos.col);
+
     bind_import_symbols(ref c, ImportNode(type=NODE_IMPORT, path_tok=path_tok, symbols=symbols, alias_tok=Token(), pos=pos), loaded.value, false, true);
 }
 
@@ -115,25 +114,25 @@ func bind_module_imports(ref c: Compiler, module: ParsedModule) -> Void {
     set_module_context(ref c, module);
 
     let imports: Vector(NodeID) = module.imports;
-    let i: Int = 0;
-    while (imports is !null && i < imports.length()) {
+    for (let i: Int = 0; i < imports.length(); i++) {
         let node: ImportNode = get_import_node(ref c.arena, imports[i]);
-        if (node.symbols is !null) {
+        if (node.symbols.length() != 0) {
             let final_path: String = resolve_import_path(ref c, node.path_tok.value, node.pos);
-            if (final_path is !null && final_path.length() > 0) {
-                let loaded: StringConstant = c.imported_modules.lookup(final_path);
-                if (has_string_constant(loaded)) {
-                    bind_import_symbols(ref c, node, loaded.value, true, false);
+            if (final_path.length() > 0) {
+                let loaded: Optional(StringConstant) = c.imported_modules.lookup(final_path);
+                if ((loaded is !null)) {
+                    let meta_loaded: StringConstant = loaded;
+                    bind_import_symbols(ref c, node, meta_loaded.value, true, false);
                     let module_name: String = node.path_tok.value;
                     let end: Int = module_name.length();
                     if (module_name.ends_with(".wl")) { end -= 3; }
                     let start: Int = end - 1;
                     while (start >= 0 && module_name[start] != '/' && module_name[start] != '\\') { start--; }
+
                     unbind_namespace(ref c, module_name.slice(start + 1, end));
                 }
             }
         }
-        i++;
     }
 }
 
@@ -154,14 +153,14 @@ func validate_module_imports(ref c: Compiler, module: ParsedModule) -> Void {
     c.current_file_global_aliases = Dict();
 
     let imports: Vector(NodeID) = module.imports;
-    let i: Int = 0;
-    while (imports is !null && i < imports.length()) {
+    for (let i: Int = 0; i < imports.length(); i++) {
         let node: ImportNode = get_import_node(ref c.arena, imports[i]);
         let final_path: String = resolve_import_path(ref c, node.path_tok.value, node.pos);
 
-        if (final_path is !null && final_path.length() > 0) {
-            let loaded: StringConstant = c.imported_modules.lookup(final_path);
-            if (has_string_constant(loaded)) {
+        if (final_path.length() > 0) {
+            let loaded: Optional(StringConstant) = c.imported_modules.lookup(final_path);
+            if ((loaded is !null)) {
+                let meta_loaded: StringConstant = loaded;
                 let raw_path: String = node.path_tok.value;
                 let end: Int = raw_path.length();
                 if (raw_path.ends_with(".wl")) { end -= 3; }
@@ -172,24 +171,23 @@ func validate_module_imports(ref c: Compiler, module: ParsedModule) -> Void {
                 }
 
                 let module_name: String = raw_path.slice(start + 1, end);
-                if (node.alias_tok.value is !null) {
+                if (node.alias_tok.value.length() != 0) {
                     module_name = node.alias_tok.value;
                 }
 
-                if (node.symbols is null) {
-                    let old_prefix: String = c.current_file_visible_prefixes.lookup(module_name);
-                    if (old_prefix is !null && old_prefix != loaded.value) {
+                if (node.symbols.length() == 0) {
+                    let old_prefix: Optional(String) = c.current_file_visible_prefixes.lookup(module_name);
+                    if (old_prefix is !null && old_prefix != meta_loaded.value) {
                         throw_import_error(node.pos, "Module name '" + module_name + "' is already bound to another module.");
                     } else {
-                        c.current_file_visible_prefixes.put(module_name, loaded.value);
+                        c.current_file_visible_prefixes.put(module_name, meta_loaded.value);
                     }
                 } else {
                     unbind_namespace(ref c, module_name);
-                    bind_import_symbols(ref c, node, loaded.value, true, false);
+                    bind_import_symbols(ref c, node, meta_loaded.value, true, false);
                 }
             }
         }
-        i++;
     }
 
     bind_module_prelude(ref c, Position(idx=0, ln=0, col=0, text="", fn=module.path));
@@ -204,7 +202,7 @@ func validate_module_imports(ref c: Compiler, module: ParsedModule) -> Void {
 func compile_import(ref c: Compiler, node: ImportNode) -> Void {
     let raw_path: String = node.path_tok.value;
     let final_path: String = resolve_import_path(ref c, raw_path, node.pos);
-    if (final_path is null || final_path.length() == 0) {
+    if (final_path.length() == 0) {
         return;
     }
 
@@ -213,6 +211,7 @@ func compile_import(ref c: Compiler, node: ImportNode) -> Void {
     let len: Int = raw_path.length();
     let end_idx: Int = len;
     if (raw_path.ends_with(".wl")) { end_idx = len - 3; }
+
     let start_idx: Int = 0;
     let i: Int = len - 1;
     while (i >= 0) {
@@ -221,38 +220,43 @@ func compile_import(ref c: Compiler, node: ImportNode) -> Void {
             start_idx = i + 1;
             break;
         }
+
         i -= 1;
     }
+
     let canonical_name: String = raw_path.slice(start_idx, end_idx);
 
     let module_name: String = canonical_name;
-    if (node.alias_tok.value is !null) { module_name = node.alias_tok.value; }
+    if (node.alias_tok.value.length() != 0) { module_name = node.alias_tok.value; }
 
-    if (node.symbols is !null) {
+    if (node.symbols.length() != 0) {
         unbind_namespace(ref c, module_name);
     }
 
-    let loaded_module: StringConstant = c.imported_modules.lookup(final_path);
+    let loaded_module: Optional(StringConstant) = c.imported_modules.lookup(final_path);
     let import_prefix: String = "";
-    if (has_string_constant(loaded_module)) {
+    if ((loaded_module is !null)) {
         import_prefix = loaded_module.value;
     } else {
         import_prefix = reserve_module_prefix(ref c, canonical_name, final_path);
     }
-    if (node.symbols is null) {
+
+    if (node.symbols.length() == 0) {
         if (c.current_file_namespaces.contains_key(module_name)) {
             unbind_namespace(ref c, module_name);
         }
-        let existing_prefix: String = c.current_file_visible_prefixes.lookup(module_name);
+
+        let existing_prefix: Optional(String) = c.current_file_visible_prefixes.lookup(module_name);
         if (existing_prefix is !null && existing_prefix != import_prefix) {
             throw_import_error(node.pos, "Module name '" + module_name + "' is already bound to another module.");
             return;
         }
+
         c.current_file_visible_prefixes.put(module_name, import_prefix);
     }
 
-    if (has_string_constant(loaded_module)) {
-        if (node.symbols is !null) {
+    if ((loaded_module is !null)) {
+        if (node.symbols.length() != 0) {
             bind_import_symbols(ref c, node, import_prefix, true, false);
             unbind_namespace(ref c, module_name);
             let s_len: Int = node.symbols.length();
@@ -274,6 +278,7 @@ func compile_import(ref c: Compiler, node: ImportNode) -> Void {
         } else {
             export_module_symbols(ref c, import_prefix, true, module_name);
         }
+
         return;
     }
 
@@ -282,12 +287,15 @@ func compile_import(ref c: Compiler, node: ImportNode) -> Void {
         throw_import_error(node.pos, "Failed to open module '" + final_path + "' (error " + Int(err) + ").");
         return;
     }
+
     let source: String = f.read_all()?;
     catch(err) {
         f.close();
         throw_import_error(node.pos, "Failed to read module '" + final_path + "' (error " + Int(err) + ").");
+
         return;
     }
+
     f.close();
 
     let marker: StringConstant = StringConstant(id=0, value=import_prefix);
@@ -306,6 +314,7 @@ func compile_import(ref c: Compiler, node: ImportNode) -> Void {
     let backup_types: Dict(String, String) = c.current_file_type_aliases;
     let backup_funcs: Dict(String, String) = c.current_file_func_aliases;
     let backup_globals: Dict(String, String) = c.current_file_global_aliases;
+
     c.current_file_visible_prefixes = Dict();
     c.current_file_namespaces       = Dict();
     c.current_file_type_aliases     = Dict();
@@ -328,7 +337,7 @@ func compile_import(ref c: Compiler, node: ImportNode) -> Void {
     c.current_module_is_package = old_is_package;
     c.current_dir = old_dir;
 
-    if (node.symbols is !null) {
+    if (node.symbols.length() != 0) {
         bind_import_symbols(ref c, node, import_prefix, true, false);
         let s_len: Int = node.symbols.length();
         let i: Int = 0;

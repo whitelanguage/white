@@ -11,5 +11,6 @@ class Box<T> {
 func main() -> Int {
     let box: Box(Int) = Box(1);
     let same = box == box;
+
     return 0;
 }

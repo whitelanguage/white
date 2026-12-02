@@ -4,7 +4,10 @@ import * from "../builder.wl"
 import wir_layout_type, wir_invalid_type_layout from "../layout.wl"
 import * from "../../context.wl"
 import PARAM_VALUE, PARAM_REF from "../../../frontend/ast.wl"
+import throw_type_error from "../../../frontend/diagnostics.wl"
 
+
+struct WirDllGlobal(global: WirGlobalID, initial: WirGlobalID, source_type: Int)
 
 struct WirTypeMap(
     cache: Vector(WirTypeID),
@@ -17,9 +20,11 @@ struct WirTypeMap(
     string_record: WirTypeID,
     string_object: WirTypeID,
     string_values: Dict(String, WirValueID),
+    static_values: Dict(String, WirValueID),
     string_count: Int,
     error_type: WirTypeID,
-    enum_values: Dict(String, WirEnumValue)
+    enum_values: Dict(String, WirEnumValue),
+    dll_globals: Vector(WirDllGlobal) = []
 )
 
 struct WirEnumValue(source_type: Int, value: Long)
@@ -29,7 +34,7 @@ func new_wir_type_map() -> WirTypeMap {
         cache=[], layout_states=[], layouts=[], layout_revision=-1, errors=[],
         opaque_pointer=NO_WIR_TYPE, string_type=NO_WIR_TYPE,
         string_record=NO_WIR_TYPE, string_object=NO_WIR_TYPE,
-        string_values=Dict(), string_count=0,
+        string_values=Dict(), static_values=Dict(), string_count=0,
         error_type=NO_WIR_TYPE, enum_values=Dict()
     );
 }
@@ -85,6 +90,7 @@ func wir_callable_signature(ref types: WirTypeMap, ref source: Compiler, ref pro
         types.errors.append("Callable type " + source_type + " has no resolved return type during WIR lowering");
         return NO_WIR_TYPE;
     }
+
     let result: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, signature.type);
     if (result == NO_WIR_TYPE) { return NO_WIR_TYPE; }
 
@@ -92,13 +98,14 @@ func wir_callable_signature(ref types: WirTypeMap, ref source: Compiler, ref pro
     if with_context {
         parameters.append(wir_opaque_pointer(ref types, ref program));
     }
-    let i: Int = 0;
-    while (signature.func_arg_types is !null && i < signature.func_arg_types.length()) {
+
+    for (let i: Int = 0; i < signature.func_arg_types.length(); i++) {
         let parameter: TypeListNode = signature.func_arg_types[i];
         if (parameter.type <= 0) {
             types.errors.append("Parameter " + i + " of callable type " + source_type + " has no resolved type during WIR lowering");
             return NO_WIR_TYPE;
         }
+
         let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, parameter.type);
         if (type_id == NO_WIR_TYPE) { return NO_WIR_TYPE; }
         if (parameter.pass_mode == PARAM_REF) {
@@ -107,9 +114,10 @@ func wir_callable_signature(ref types: WirTypeMap, ref source: Compiler, ref pro
             types.errors.append("Unknown parameter passing mode " + parameter.pass_mode + " in callable type " + source_type);
             return NO_WIR_TYPE;
         }
+
         parameters.append(type_id);
-        i++;
     }
+
     return wir_function_type(ref program, parameters, result, false, WirABI.White);
 }
 
@@ -176,17 +184,14 @@ func wir_lower_struct_type(ref types: WirTypeMap, ref source: Compiler, ref prog
     let fields: Vector(WirTypeID) = [];
     if (info.is_interface) {
         fields.append(wir_opaque_pointer(ref types, ref program));
-        let method_count: Int = 0;
-        if (info.vtable is !null) { method_count = info.vtable.length(); }
+        let method_count: Int = info.vtable.length();
         fields.append(wir_pointer_type(ref program, wir_dispatch_table_type(ref types, ref program, method_count)));
     } else {
-        let i: Int = 0;
-        while (info.fields is !null && i < info.fields.length()) {
+        for (let i: Int = 0; i < info.fields.length(); i++) {
             let field: FieldInfo = info.fields[i];
             let field_type: WirTypeID = NO_WIR_TYPE;
             if (field.name == "_vptr" && field.type == TYPE_VOID) {
-                let method_count: Int = 0;
-                if (info.vtable is !null) { method_count = info.vtable.length(); }
+                let method_count: Int = info.vtable.length();
                 field_type = wir_pointer_type(ref program, wir_dispatch_table_type(ref types, ref program, method_count));
             } else {
                 if (field.type <= 0) {
@@ -197,12 +202,12 @@ func wir_lower_struct_type(ref types: WirTypeMap, ref source: Compiler, ref prog
             }
             if (field_type == NO_WIR_TYPE) { return result; }
             fields.append(field_type);
-            i++;
         }
         if (fields.length() == 0) {
             fields.append(wir_unsigned_int_type(ref program, 8));
         }
     }
+
     wir_define_struct(ref program, record, fields);
     return result;
 }
@@ -221,12 +226,32 @@ func wir_lower_array_type(ref types: WirTypeMap, ref source: Compiler, ref progr
     return wir_cache_type(ref types, source_type, wir_pointer_type(ref program, record));
 }
 
+func wir_union_storage(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, source_type: Int) -> WirTypeID {
+// use an aligned integer array so payload addresses work for every member
+    let layout: UnionLayout = get_union_layout(ref source, source_type);
+    if (!layout.valid) { return NO_WIR_TYPE; }
+
+    let tag: WirTypeID = wir_unsigned_int_type(ref program, 32);
+    let carrier: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, layout.payload_type);
+    if (carrier == NO_WIR_TYPE) { return NO_WIR_TYPE; }
+
+    let payload: WirTypeID = wir_array_type(ref program, carrier, UIntSize(layout.payload_count));
+
+    return wir_struct_type(ref program, [tag, payload]);
+}
+
 func wir_lower_source_type(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, source_type: Int) -> WirTypeID {
     if (source_type <= 0) {
         return wir_type_failure(ref types, source_type, "module '" + source.current_package_prefix + "'");
     }
+
     let cached: WirTypeID = wir_cached_type(ref types, source_type);
     if (cached != NO_WIR_TYPE) { return cached; }
+
+    let union: Bool = is_union_type(ref source, source_type);
+    if (union) {
+        return wir_cache_type(ref types, source_type, wir_union_storage(ref types, ref source, ref program, source_type));
+    }
 
     let result: WirTypeID = NO_WIR_TYPE;
     if (source_type == TYPE_VOID) { result = program.void_type; }
@@ -288,74 +313,70 @@ func wir_lower_source_type(ref types: WirTypeMap, ref source: Compiler, ref prog
     else if (source_type == TYPE_GENERIC_STRUCT || source_type == TYPE_GENERIC_CLASS || source_type == TYPE_GENERIC_FUNCTION || source_type == TYPE_GENERIC_METHOD) {
         result = wir_opaque_pointer(ref types, ref program);
     }
+
     if (result != NO_WIR_TYPE) {
         return wir_cache_type(ref types, source_type, result);
     }
 
-    let key: String = "" + source_type;
-    if (source.named_type_ids is !null) {
-        let named: NamedTypeInfo = source.named_type_ids.lookup(key);
-        if (has_named_type(named)) {
-            result = wir_lower_source_type(ref types, ref source, ref program, named.underlying_type);
-            if (result != NO_WIR_TYPE) {
-                return wir_cache_type(ref types, source_type, result);
-            }
-            return NO_WIR_TYPE;
+    let named: Optional(NamedTypeInfo) = source.named_type_ids.lookup(source_type);
+    if ((named is !null)) {
+        result = wir_lower_source_type(ref types, ref source, ref program, named.underlying_type);
+        if (result != NO_WIR_TYPE) {
+            return wir_cache_type(ref types, source_type, result);
         }
+
+        return NO_WIR_TYPE;
     }
-    if (source.ptr_base_map is !null) {
-        let pointer: SymbolInfo = source.ptr_base_map.lookup(key);
-        if (has_symbol(pointer)) {
-            let element: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, pointer.type);
-            if (element == NO_WIR_TYPE) { return NO_WIR_TYPE; }
-            return wir_cache_type(ref types, source_type, wir_pointer_type(ref program, element));
+
+    let pointer: Optional(SymbolInfo) = source.ptr_base_map.lookup(source_type);
+    if ((pointer is !null)) {
+        let element: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, pointer.type);
+        if (element == NO_WIR_TYPE) { return NO_WIR_TYPE; }
+
+        return wir_cache_type(ref types, source_type, wir_pointer_type(ref program, element));
+    }
+
+    let array: Optional(ArrayInfo) = source.array_info_map.lookup(source_type);
+    if ((array is !null)) {
+        return wir_lower_array_type(ref types, ref source, ref program, source_type, array);
+    }
+
+    let vector: Optional(SymbolInfo) = source.vector_base_map.lookup(source_type);
+    if ((vector is !null)) {
+        let element: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, vector.type);
+        if (element == NO_WIR_TYPE) { return NO_WIR_TYPE; }
+
+        let size_type: WirTypeID = wir_unsigned_int_type(ref program, program.pointer_bits);
+        let record: WirTypeID = wir_struct_type(ref program, [size_type, size_type, wir_pointer_type(ref program, element)]);
+
+        return wir_cache_type(ref types, source_type, wir_pointer_type(ref program, record));
+    }
+
+    let fallible: Optional(SymbolInfo) = source.fallible_base_map.lookup(source_type);
+    if ((fallible is !null)) {
+        let fields: Vector(WirTypeID) = [program.bool_type, wir_error_layout(ref types, ref program)];
+        if (fallible.type != TYPE_VOID) {
+            let value: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, fallible.type);
+            if (value == NO_WIR_TYPE) { return NO_WIR_TYPE; }
+
+            fields.append(value);
         }
+
+        return wir_cache_type(ref types, source_type, wir_struct_type(ref program, fields));
     }
-    if (source.array_info_map is !null) {
-        let array: ArrayInfo = source.array_info_map.lookup(key);
-        if (has_array_info(array)) {
-            return wir_lower_array_type(ref types, ref source, ref program, source_type, array);
-        }
-    }
-    if (source.vector_base_map is !null) {
-        let vector: SymbolInfo = source.vector_base_map.lookup(key);
-        if (has_symbol(vector)) {
-            let element: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, vector.type);
-            if (element == NO_WIR_TYPE) { return NO_WIR_TYPE; }
-            let size_type: WirTypeID = wir_unsigned_int_type(ref program, program.pointer_bits);
-            let record: WirTypeID = wir_struct_type(ref program, [size_type, size_type, wir_pointer_type(ref program, element)]);
-            return wir_cache_type(ref types, source_type, wir_pointer_type(ref program, record));
-        }
-    }
-    if (source.fallible_base_map is !null) {
-        let fallible: SymbolInfo = source.fallible_base_map.lookup(key);
-        if (has_symbol(fallible)) {
-            let fields: Vector(WirTypeID) = [program.bool_type, wir_error_layout(ref types, ref program)];
-            if (fallible.type != TYPE_VOID) {
-                let value: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, fallible.type);
-                if (value == NO_WIR_TYPE) { return NO_WIR_TYPE; }
-                fields.append(value);
-            }
-            return wir_cache_type(ref types, source_type, wir_struct_type(ref program, fields));
-        }
-    }
-    if (source.func_ret_map is !null) {
-        let function: SymbolInfo = source.func_ret_map.lookup(key);
-        if (has_symbol(function)) {
-            return wir_cache_type(ref types, source_type, wir_opaque_pointer(ref types, ref program));
-        }
-    }
-    if (source.method_ret_map is !null && has_symbol(source.method_ret_map.lookup(key))) {
+
+    let function: Optional(SymbolInfo) = source.func_ret_map.lookup(source_type);
+    if ((function is !null)) {
         return wir_cache_type(ref types, source_type, wir_opaque_pointer(ref types, ref program));
     }
-    if (source.struct_id_map is !null) {
-        let info: StructInfo = source.struct_id_map.lookup(key);
-        if (has_struct(info)) {
-            return wir_lower_struct_type(ref types, ref source, ref program, source_type, info);
-        }
+    if ((source.method_ret_map.lookup(source_type) is !null)) {
+        return wir_cache_type(ref types, source_type, wir_opaque_pointer(ref types, ref program));
     }
-    if (source_type == TYPE_AUTO || source_type == TYPE_POISON) {
-        return wir_type_failure(ref types, source_type);
+
+    let info: Optional(StructInfo) = source.struct_id_map.lookup(source_type);
+    if ((info is !null)) {
+        return wir_lower_struct_type(ref types, ref source, ref program, source_type, info);
     }
+
     return wir_type_failure(ref types, source_type);
 }

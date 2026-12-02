@@ -10,14 +10,18 @@ import * from "../../../src/compiler/wir/backend/llvm.wl"
 
 func check(target: String, bits: Int, expected: String) -> Bool {
     if (llvm_target_data_layout(target) != expected) { return false; }
+
     let program = new_wir_module(target, bits);
     let type = wir_signed_int_type(ref program, 32);
     let function = wir_add_function(ref program, "value", [], type, false, WirLinkage.Exported, WirABI.White);
     let entry = wir_add_block(ref program, function, "entry", []);
+
     wir_return(ref program, entry, wir_const_int(ref program, type, UInt128(0U)), no_wir_location());
     let emitted = emit_wir_llvm(program)?;
     catch(err) { return false; }
+
     let header: String = "target datalayout = \"" + expected + "\"\ntarget triple = \"" + target + "\"\n";
+
     return emitted.errors.length() == 0 && emitted.text.starts_with(header) && llvm_header_end(emitted.text) == header.length();
 }
 
@@ -33,10 +37,12 @@ func main() -> Int {
         print("FAIL: LLVM target data layout");
         return 1;
     }
+
     if (llvm_header_end("target triple = \"test\"\n\n%record = type { i32 }\n") != 23) {
         print("FAIL: legacy LLVM header boundary");
         return 1;
     }
+
     print("PASS: LLVM target data layout");
     return 0;
 }

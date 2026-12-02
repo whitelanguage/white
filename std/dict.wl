@@ -52,6 +52,7 @@ class Dict {
                 runtime.panic_capacity_overflow("Dict");
                 return;
             }
+
             actual_cap <<= 1;
         }
 
@@ -59,11 +60,13 @@ class Dict {
         let ptr new_keys: Variant = runtime.mem_alloc_zeroed(UIntSize(actual_cap) * slot_size);
         let ptr new_values: Variant = runtime.mem_alloc_zeroed(UIntSize(actual_cap) * slot_size);
         let ptr new_hashes: Int = runtime.mem_alloc_zeroed(UIntSize(actual_cap) * UIntSize(4));
+
         if (new_keys is nullptr || new_values is nullptr || new_hashes is nullptr) {
             runtime.mem_dealloc(new_keys);
             runtime.mem_dealloc(new_values);
             runtime.mem_dealloc(new_hashes);
             runtime.panic_out_of_memory("Dict");
+
             return;
         }
 
@@ -79,17 +82,16 @@ class Dict {
             runtime.panic("Dict key is not hashable");
             return 2;
         }
+
         return hash;
     }
 
     func __release_slots(ptr slot_keys: Variant, ptr slot_values: Variant, ptr slot_hashes: Int, cap: Int) -> Void {
-        let i: Int = 0;
-        while (i < cap) {
+        for (let i: Int = 0; i < cap; i++) {
             if (slot_hashes[i] >= 2) {
                 slot_keys[i] = null;
                 slot_values[i] = null;
             }
-            i += 1;
         }
     }
 
@@ -102,11 +104,13 @@ class Dict {
         let ptr new_keys: Variant = runtime.mem_alloc_zeroed(UIntSize(new_cap) * slot_size);
         let ptr new_values: Variant = runtime.mem_alloc_zeroed(UIntSize(new_cap) * slot_size);
         let ptr new_hashes: Int = runtime.mem_alloc_zeroed(UIntSize(new_cap) * UIntSize(4));
+
         if (new_keys is nullptr || new_values is nullptr || new_hashes is nullptr) {
             runtime.mem_dealloc(new_keys);
             runtime.mem_dealloc(new_values);
             runtime.mem_dealloc(new_hashes);
             runtime.panic_out_of_memory("Dict");
+
             return;
         }
 
@@ -117,17 +121,16 @@ class Dict {
         self.tombstones = 0;
 
         let mask: Int = new_cap - 1;
-        let i: Int = 0;
-        while (i < old_cap) {
+        for (let i: Int = 0; i < old_cap; i++) {
             let hash: Int = old_hashes[i];
             if (hash >= 2) {
                 let idx: Int = hash & mask;
                 while (new_hashes[idx] != 0) { idx = (idx + 1) & mask; }
+
                 new_hashes[idx] = hash;
                 new_keys[idx] = old_keys[i];
                 new_values[idx] = old_values[i];
             }
-            i++;
         }
 
         self.__release_slots(old_keys, old_values, old_hashes, old_cap);
@@ -142,10 +145,12 @@ class Dict {
             self.__rehash(self.capacity);
             return true;
         }
+
         if (self.capacity >= 1073741824) {
             runtime.panic_capacity_overflow("Dict");
             return false;
         }
+
         self.__rehash(self.capacity << 1);
         return true;
     }
@@ -164,48 +169,57 @@ class Dict {
                     self.put(key, value);
                     return;
                 }
+
                 if (first_tombstone != -1) {
                     idx = first_tombstone;
                     self.tombstones--;
                 }
+
                 self.hashes[idx] = hash;
                 self.keys[idx] = key;
                 self.values[idx] = value;
                 self.size++;
+
                 return;
             }
+
             if (current == 1) {
                 if (first_tombstone == -1) { first_tombstone = idx; }
             } else if (current == hash && __keys_equal(self.keys[idx], key)) {
                 self.values[idx] = value;
                 return;
             }
+
             idx = (idx + 1) & mask;
         }
     }
 
-    func get(key: Variant) -> Variant {
-    // return null when the key is absent, use contains_key when null is a stored value
-        if (self.size == 0) { return null; }
+    func get(key: Variant) -> Variant? {
+    // return stored value for key (may be null) or throw on missing key
+        if (self.size == 0) { throw Error.KeyNotFound; }
+
         let hash: Int = self.__hash(key);
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
+
         while true {
             let current: Int = self.hashes[idx];
-            if (current == 0) { return null; }
+            if (current == 0) { throw Error.KeyNotFound; }
             if (current == hash && __keys_equal(self.keys[idx], key)) { return self.values[idx]; }
+
             idx = (idx + 1) & mask;
         }
-        return null;
     }
 
     func remove(key: Variant) -> Void {
         if (self.size == 0) {
             return;
         }
+
         let hash: Int = self.__hash(key);
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
+
         while true {
             let current: Int = self.hashes[idx];
             if (current == 0) {
@@ -217,24 +231,28 @@ class Dict {
                 self.values[idx] = null;
                 self.size--;
                 self.tombstones++;
+
                 return;
             }
+
             idx = (idx + 1) & mask;
         }
     }
 
     func contains_key(key: Variant) -> Bool {
         if (self.size == 0) { return false; }
+
         let hash: Int = self.__hash(key);
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
+
         while true {
             let current: Int = self.hashes[idx];
             if (current == 0) { return false; }
             if (current == hash && __keys_equal(self.keys[idx], key)) { return true; }
+
             idx = (idx + 1) & mask;
         }
-        return false;
     }
 
     func length() -> Int {
@@ -261,10 +279,12 @@ class Dict {
             runtime.mem_dealloc(self.keys);
             self.keys = nullptr;
         }
+
         if (self.values is !nullptr) {
             runtime.mem_dealloc(self.values);
             self.values = nullptr;
         }
+
         if (self.hashes is !nullptr) {
             runtime.mem_dealloc(self.hashes);
             self.hashes = nullptr;
@@ -292,6 +312,7 @@ class Dict<K: Hash, V> {
             runtime.mem_dealloc(new_values);
             runtime.mem_dealloc(new_hashes);
             runtime.panic_out_of_memory("Dict");
+
             return;
         }
 
@@ -322,13 +343,11 @@ class Dict<K: Hash, V> {
     }
 
     func __clear_slots(ptr slot_keys: K, ptr slot_values: V, ptr slot_hashes: Int, cap: Int) -> Void {
-        let i: Int = 0;
-        while (i < cap) {
+        for (let i: Int = 0; i < cap; i++) {
             if (slot_hashes[i] >= 2) {
                 slot_keys[i] = self.__zero_key();
                 slot_values[i] = self.__zero_value();
             }
-            i++;
         }
     }
 
@@ -346,6 +365,7 @@ class Dict<K: Hash, V> {
             runtime.mem_dealloc(new_values);
             runtime.mem_dealloc(new_hashes);
             runtime.panic_out_of_memory("Dict");
+
             return;
         }
 
@@ -356,17 +376,16 @@ class Dict<K: Hash, V> {
         self.tombstones = 0;
 
         let mask: Int = new_cap - 1;
-        let i: Int = 0;
-        while (i < old_cap) {
+        for (let i: Int = 0; i < old_cap; i++) {
             let hash: Int = old_hashes[i];
             if (hash >= 2) {
                 let idx: Int = hash & mask;
                 while (new_hashes[idx] != 0) { idx = (idx + 1) & mask; }
+
                 new_hashes[idx] = hash;
                 new_keys[idx] = old_keys[i];
                 new_values[idx] = old_values[i];
             }
-            i++;
         }
 
         self.__clear_slots(old_keys, old_values, old_hashes, old_cap);
@@ -381,6 +400,7 @@ class Dict<K: Hash, V> {
             self.__rehash(self.capacity);
             return true;
         }
+
         if (self.capacity >= 1073741824) {
             runtime.panic_capacity_overflow("Dict");
             return false;
@@ -401,6 +421,7 @@ class Dict<K: Hash, V> {
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
         let first_tombstone: Int = -1;
+
         while true {
             let current: Int = self.hashes[idx];
             if (current == 0) {
@@ -408,6 +429,7 @@ class Dict<K: Hash, V> {
                     self.put(key, value);
                     return;
                 }
+
                 if (first_tombstone != -1) {
                     idx = first_tombstone;
                     self.tombstones--;
@@ -417,8 +439,10 @@ class Dict<K: Hash, V> {
                 self.keys[idx] = key;
                 self.values[idx] = value;
                 self.size++;
+
                 return;
             }
+
             if (current == 1) {
                 if (first_tombstone == -1) { first_tombstone = idx; }
             }
@@ -440,6 +464,7 @@ class Dict<K: Hash, V> {
         let hash: Int = self.__hash(key);
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
+
         while true {
             let current: Int = self.hashes[idx];
             if (current == 0) {
@@ -448,31 +473,32 @@ class Dict<K: Hash, V> {
             if (current == hash && self.__equal(self.keys[idx], key)) {
                 return self.values[idx];
             }
+
             idx = (idx + 1) & mask;
         }
-        throw Error.KeyNotFound;
     }
 
-    func lookup(key: K) -> V {
-    // return the zero value when absent, compiler tables use this for cheap probes
+    func lookup(key: K) -> Optional(V) {
+    // probe slot without allocating or constructing a value
         if (self.size == 0) {
-            return self.__zero_value();
+            return null;
         }
 
         let hash: Int = self.__hash(key);
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
+
         while true {
             let current: Int = self.hashes[idx];
             if (current == 0) {
-                return self.__zero_value();
+                return null;
             }
             if (current == hash && self.__equal(self.keys[idx], key)) {
                 return self.values[idx];
             }
+
             idx = (idx + 1) & mask;
         }
-        return self.__zero_value();
     }
 
     func remove(key: K) -> Bool {
@@ -481,6 +507,7 @@ class Dict<K: Hash, V> {
         let hash: Int = self.__hash(key);
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
+
         while true {
             let current: Int = self.hashes[idx];
             if (current == 0) { return false; }
@@ -491,12 +518,12 @@ class Dict<K: Hash, V> {
                 self.values[idx] = self.__zero_value();
                 self.size--;
                 self.tombstones++;
+
                 return true;
             }
 
             idx = (idx + 1) & mask;
         }
-        return false;
     }
 
     func contains_key(key: K) -> Bool {
@@ -505,13 +532,14 @@ class Dict<K: Hash, V> {
         let hash: Int = self.__hash(key);
         let mask: Int = self.capacity - 1;
         let idx: Int = hash & mask;
+
         while true {
             let current: Int = self.hashes[idx];
             if (current == 0) { return false; }
             if (current == hash && self.__equal(self.keys[idx], key)) { return true; }
+
             idx = (idx + 1) & mask;
         }
-        return false;
     }
 
     func length() -> Int {
@@ -536,14 +564,17 @@ class Dict<K: Hash, V> {
             self.hashes is !nullptr) {
             self.__clear_slots(self.keys, self.values, self.hashes, self.capacity);
         }
+
         if (self.keys is !nullptr) {
             runtime.mem_dealloc(self.keys);
             self.keys = nullptr;
         }
+
         if (self.values is !nullptr) {
             runtime.mem_dealloc(self.values);
             self.values = nullptr;
         }
+
         if (self.hashes is !nullptr) {
             runtime.mem_dealloc(self.hashes);
             self.hashes = nullptr;

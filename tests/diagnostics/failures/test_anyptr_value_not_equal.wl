@@ -7,5 +7,6 @@ func main() -> Int {
     let value: Int = 1;
     let pointer: AnyPtr = ref value;
     let different = pointer != pointer;
+
     return 0;
 }

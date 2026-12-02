@@ -650,17 +650,14 @@ func wir_eliminate_repeated_checks(ref program: WirModule, ref removed: Vector(B
     let null_generation: Vector(Int) = [];
     let bounds_generation: Dict(UInt64, Int) = Dict();
     let i = 0;
-    while (i < program.arena.values.length()) {
+    for (; i < program.arena.values.length(); i++) {
         null_generation.append(0);
-        i++;
     }
 
-    i = 0;
-    while (i < program.arena.blocks.length()) {
+    for (i = 0; i < program.arena.blocks.length(); i++) {
         let generation = i + 1;
         let block = program.arena.blocks[i];
-        let j = 0;
-        while (j < block.instructions.length()) {
+        for (let j = 0; j < block.instructions.length(); j++) {
             let id = block.instructions[j];
             let index = wir_id_index(UInt32(id));
             if (!removed[index]) {
@@ -678,7 +675,14 @@ func wir_eliminate_repeated_checks(ref program: WirModule, ref removed: Vector(B
                     let checked = wir_resolve_alias(instruction.operands[0], ref aliases);
                     let length = wir_resolve_alias(instruction.operands[1], ref aliases);
                     let key = wir_check_pair(checked, length);
-                    if (wir_known_bounds_pass(ref program, checked, length) || bounds_generation.lookup(key) == generation) {
+                    let covered = wir_known_bounds_pass(ref program, checked, length);
+                    if (!covered) {
+                        let previous = 0;
+                        previous = bounds_generation.get(key)?;
+                        catch(err) { previous = 0; }
+                        covered = previous == generation;
+                    }
+                    if covered {
                         removed[index] = true;
                         stats.checks++;
                     } else {
@@ -686,9 +690,7 @@ func wir_eliminate_repeated_checks(ref program: WirModule, ref removed: Vector(B
                     }
                 }
             }
-            j++;
         }
-        i++;
     }
 }
 

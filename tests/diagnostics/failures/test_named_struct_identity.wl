@@ -9,5 +9,6 @@ type Location = Point;
 func main() -> Int {
     let location: Location = Location(Point(1));
     let same: Bool = location is location;
+
     return 0;
 }

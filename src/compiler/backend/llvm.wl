@@ -20,6 +20,7 @@ func llvm_target_data_layout(target: String) -> String {
     if (target == "x86_64-unknown-linux-gnu") {
         return "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
     }
+
     if (target == "aarch64-unknown-linux-gnu") {
         return "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32";
     }
@@ -29,6 +30,7 @@ func llvm_target_data_layout(target: String) -> String {
     if (target == "arm64-apple-darwin" || target == "aarch64-apple-darwin") {
         return "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32";
     }
+
     return "";
 }
 
@@ -48,8 +50,10 @@ func llvm_header_end(text: String) -> Int {
             !llvm_line_starts_with(text, end, next, "target datalayout = ")) {
             break;
         }
+
         end = next;
     }
+
     return end;
 }
 

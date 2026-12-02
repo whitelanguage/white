@@ -131,6 +131,19 @@ func wir_write_constant(output: strings.Builder, program: WirModule, constant: W
         }
 
         output.write("}")?;
+    } else if (constant.kind == WirConstKind.Storage) {
+        output.write("storage { ")?;
+        let i = 0;
+        while (i < constant.elements.length()) {
+            if (i != 0) { output.write(", ")?; }
+            output.write(String(constant.offsets[i]) + ": ")?;
+            let value = program.arena.values[wir_id_index(UInt32(constant.elements[i]))];
+            wir_write_type(output, program, value.type_id)?;
+            output.write(" ")?;
+            wir_write_value(output, program, constant.elements[i])?;
+            i++;
+        }
+        output.write(" }")?;
     } else if (constant.kind == WirConstKind.Address) {
         output.write("addr ")?;
 
@@ -148,6 +161,7 @@ func wir_write_constant(output: strings.Builder, program: WirModule, constant: W
     } else {
         throw Error.InvalidData;
     }
+
     return;
 }
 
@@ -165,7 +179,12 @@ func wir_write_value(output: strings.Builder, program: WirModule, value_id: WirV
                 output.write(String(value.integer))?;
             }
         } else if (type.kind == WirTypeKind.SignedInt) {
-            output.write(String(Int128(value.integer)))?;
+            if ((value.integer & (UInt128(1U) << UInt128(127))) != UInt128(0U)) {
+                output.write("-")?;
+                output.write(String((~value.integer) + UInt128(1U)))?;
+            } else {
+                output.write(String(value.integer))?;
+            }
         } else {
             output.write(String(value.integer))?;
         }
@@ -197,6 +216,7 @@ func wir_write_value(output: strings.Builder, program: WirModule, value_id: WirV
             output.write_int(wir_id_index(UInt32(value_id)))?;
         }
     }
+
     return;
 }
 

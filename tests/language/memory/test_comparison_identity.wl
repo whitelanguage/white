@@ -46,6 +46,7 @@ func main() -> Int {
     let ptr first: Point = ref point;
     let ptr same: Point = ref point;
     let ptr second: Point = ref copy;
+
     if (first is !same || first is second) {
         print("FAIL: Struct pointer identity");
         return 1;

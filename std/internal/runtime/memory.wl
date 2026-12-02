@@ -11,11 +11,11 @@ func pointer_size() -> UIntSize {
 }
 
 func __win32_alloc(size: UIntSize, flags: Int) -> AnyPtr {
-    // HeapAlloc only promises eight-byte alignment on Win32, LLVM expects
-    // sixteen for i128 and records containing it. Keep the heap address and
-    // requested size just before the aligned payload for free and resize.
+    // Win32 HeapAlloc only guarantees 8-byte alignment, while LLVM assumes 16 for i128.
+    // stash the raw base pointer and requested size right before the aligned payload.
     let extra: UIntSize = UIntSize(23);
     if (size > ~UIntSize(0) - extra) { return nullptr; }
+
     let raw: AnyPtr = windows.HeapAlloc(windows.GetProcessHeap(), flags, size + extra);
     if (raw is nullptr) { return nullptr; }
 
@@ -34,8 +34,10 @@ func mem_alloc(size: UIntSize) -> AnyPtr {
         if (size_of(AnyPtr) == UIntSize(4)) {
             return __win32_alloc(size, 0);
         }
+
         return windows.HeapAlloc(windows.GetProcessHeap(), 0, size);
     }
+
     return posix.malloc(size);
 }
 
@@ -46,8 +48,10 @@ func mem_alloc_zeroed(size: UIntSize) -> AnyPtr {
         if (size_of(AnyPtr) == UIntSize(4)) {
             return __win32_alloc(size, windows.HEAP_ZERO_MEMORY);
         }
+
         return windows.HeapAlloc(windows.GetProcessHeap(), windows.HEAP_ZERO_MEMORY, size);
     }
+
     return posix.calloc(UIntSize(1), size);
 }
 
@@ -70,8 +74,10 @@ func mem_resize(block: AnyPtr, size: UIntSize) -> AnyPtr {
 
             return next;
         }
+
         return windows.HeapReAlloc(windows.GetProcessHeap(), 0, block, size);
     }
+
     return posix.realloc(block, size);
 }
 
@@ -82,11 +88,14 @@ func mem_dealloc(block: AnyPtr) -> Void {
         if (size_of(AnyPtr) == UIntSize(4)) {
             let ptr header: UIntSize = AnyPtr(UIntSize(block) - UIntSize(8));
             windows.HeapFree(windows.GetProcessHeap(), 0, AnyPtr(header[0]));
+
             return;
         }
+
         windows.HeapFree(windows.GetProcessHeap(), 0, block);
         return;
     }
+
     posix.free(block);
 }
 

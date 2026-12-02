@@ -2,6 +2,18 @@
 // File: tests/integration/ffi/test_lib_export.wl
 // Focus: Shared library symbol exporting, recursive stack frame integrity, and float ABI stability.
 
+const DEFAULT_COUNT: Optional(Int) = 42;
+
+@ExportLib
+let exported_count: Optional(Int) = DEFAULT_COUNT;
+
+@ExportLib
+func read_count() -> Int {
+    if (exported_count is null) { return -1; }
+
+    return exported_count;
+}
+
 @ExportLib
 // basic i32 addition for export validation
 func add(a: Int, b: Int) -> Int {

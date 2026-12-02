@@ -1,7 +1,7 @@
 // src/compiler/wir/verify.wl
 import * from "model.wl"
 import wir_value_type from "builder.wl"
-import wir_type_layouts from "layout.wl"
+import wir_type_layouts, wir_type_layout from "layout.wl"
 
 
 func wir_type_valid(ref program: WirModule, id: WirTypeID) -> Bool {
@@ -252,10 +252,14 @@ func wir_check_constant(ref program: WirModule, constant_id: WirConstID, states:
     if (!wir_type_valid(ref program, constant.type_id)) {
         wir_report(errors, "constant has an unknown type");
         states[index] = 2;
+
         return;
     }
 
     let type: WirType = program.arena.types[wir_id_index(UInt32(constant.type_id))];
+    if (constant.kind != WirConstKind.Storage && constant.offsets.length() != 0) {
+        wir_report(errors, "constant contains unused storage offsets");
+    }
     if (constant.kind == WirConstKind.Zero) {
         if (constant.elements.length() != 0 || constant.bytes.length() != 0 ||
             constant.target != NO_WIR_VALUE || constant.addend != 0L) {
@@ -318,6 +322,37 @@ func wir_check_constant(ref program: WirModule, constant_id: WirConstID, states:
                 wir_report(errors, "byte constant length does not match its array type");
             }
         }
+    } else if (constant.kind == WirConstKind.Storage) {
+        if (constant.bytes.length() != 0 || constant.target != NO_WIR_VALUE || constant.addend != 0L) {
+            wir_report(errors, "storage constant contains unused payload data");
+        }
+        let layout = wir_type_layout(program, constant.type_id);
+        if (!layout.valid || (type.kind != WirTypeKind.Struct && type.kind != WirTypeKind.Array)) {
+            wir_report(errors, "storage constant requires a sized aggregate type");
+        }
+        if (constant.offsets.length() != constant.elements.length()) {
+            wir_report(errors, "storage constant has the wrong offset count");
+        } else {
+            let end: UInt64 = 0UL;
+            for (let i = 0; i < constant.elements.length(); i++) {
+                let element_id = constant.elements[i];
+                if (!wir_is_constant_value(ref program, element_id)) {
+                    wir_report(errors, "storage constant contains a non-constant value");
+                } else {
+                    let element = program.arena.values[wir_id_index(UInt32(element_id))];
+                    let member = wir_type_layout(program, element.type_id);
+                    let offset = constant.offsets[i];
+                    if (!member.valid || offset < end || offset > layout.size || member.size > layout.size - offset) {
+                        wir_report(errors, "storage constant members overlap or exceed their storage");
+                    } else {
+                        end = offset + member.size;
+                    }
+                    if (element.kind == WirValueKind.Constant && wir_const_valid(ref program, WirConstID(element.owner))) {
+                        wir_check_constant(ref program, WirConstID(element.owner), states, errors);
+                    }
+                }
+            }
+        }
     } else if (constant.kind == WirConstKind.Address) {
         if (constant.elements.length() != 0 || constant.bytes.length() != 0) {
             wir_report(errors, "address constant contains unused payload data");
@@ -338,6 +373,7 @@ func wir_check_constant(ref program: WirModule, constant_id: WirConstID, states:
     } else {
         wir_report(errors, "constant table contains an invalid constant");
     }
+
     states[index] = 2;
 }
 
@@ -528,10 +564,15 @@ func wir_check_atomic_pointer(ref program: WirModule, instruction: WirInstructio
 
 func wir_constant_index(ref program: WirModule, value_id: WirValueID) -> Int {
     if (!wir_value_valid(ref program, value_id)) { return -1; }
+
     let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
     if (value.kind != WirValueKind.Integer || !wir_is_integer_type(ref program, value.type_id)) {
         return -1;
     }
+    if (value.integer > UInt128(2147483647U)) {
+        return -1;
+    }
+
     return Int(value.integer);
 }
 
@@ -637,19 +678,39 @@ func wir_check_aggregate_value(ref program: WirModule, instruction: WirInstructi
     }
 }
 
+func wir_static_operand(ref program: WirModule, value_id: WirValueID, depth: Int) -> Bool {
+// storage has a physical initializer layout; it cannot be materialized as an SSA aggregate
+    if (!wir_value_valid(ref program, value_id)) { return false; }
+
+    let value = program.arena.values[wir_id_index(UInt32(value_id))];
+    if (value.kind != WirValueKind.Constant || !wir_const_valid(ref program, WirConstID(value.owner))) { return false; }
+
+    let constant = program.arena.constants[wir_id_index(value.owner)];
+    if (constant.kind == WirConstKind.Storage) { return true; }
+    if (constant.kind != WirConstKind.Aggregate) { return false; }
+    if (depth >= 128) { return true; }
+
+    for (let i = 0; i < constant.elements.length(); i++) {
+        if (wir_static_operand(ref program, constant.elements[i], depth + 1)) { return true; }
+    }
+
+    return false;
+}
+
 func wir_check_instruction(ref program: WirModule, instruction_id: WirInstID, block_id: WirBlockID, layouts: Vector(WirTypeLayout), errors: Vector(String)) -> Void {
     let instruction: WirInstruction = program.arena.instructions[wir_id_index(UInt32(instruction_id))];
     wir_check_location(ref program, instruction.location, errors);
 
     let i: Int = 0;
-    while (i < instruction.operands.length()) {
+    for (; i < instruction.operands.length(); i++) {
         if (!wir_value_valid(ref program, instruction.operands[i])) {
             wir_report(errors, "instruction uses an unknown value");
+        } else if (wir_static_operand(ref program, instruction.operands[i], 0)) {
+            wir_report(errors, "static storage constant cannot be used as an instruction operand");
         }
-        i++;
     }
-    i = 0;
-    while (i < instruction.edges.length()) {
+
+    for (i = 0; i < instruction.edges.length(); i++) {
         let edge: WirEdge = instruction.edges[i];
         if (!wir_block_valid(ref program, edge.target)) {
             wir_report(errors, "instruction branches to an unknown block");
@@ -661,21 +722,20 @@ func wir_check_instruction(ref program: WirModule, instruction_id: WirInstID, bl
             if (edge.arguments.length() != target.parameters.length()) {
                 wir_report(errors, "branch argument count does not match the target block");
             }
-            let argument_index: Int = 0;
-            while (argument_index < edge.arguments.length() && argument_index < target.parameters.length()) {
+            for (let argument_index: Int = 0; argument_index < edge.arguments.length() && argument_index < target.parameters.length(); argument_index++) {
                 let argument_id: WirValueID = edge.arguments[argument_index];
                 let parameter_id: WirValueID = target.parameters[argument_index];
                 if (!wir_value_valid(ref program, argument_id)) {
                     wir_report(errors, "branch passes an unknown value");
+                } else if (wir_static_operand(ref program, argument_id, 0)) {
+                    wir_report(errors, "static storage constant cannot be used as a branch argument");
                 } else if (!wir_value_valid(ref program, parameter_id)) {
                     wir_report(errors, "target block contains an unknown parameter");
                 } else if (program.arena.values[wir_id_index(UInt32(argument_id))].type_id != program.arena.values[wir_id_index(UInt32(parameter_id))].type_id) {
                     wir_report(errors, "branch argument type does not match the target block");
                 }
-                argument_index++;
             }
         }
-        i++;
     }
 
     if (instruction.result == NO_WIR_VALUE) {
@@ -920,8 +980,7 @@ func wir_check_instruction(ref program: WirModule, instruction_id: WirInstID, bl
                     }
                     wir_report(errors, callee_name + " in " + caller_name + " expects " + signature.parameters.length() + " arguments, got " + argument_count);
                 }
-                let argument_index: Int = 0;
-                while (argument_index < signature.parameters.length() && argument_index < argument_count) {
+                for (let argument_index: Int = 0; argument_index < signature.parameters.length() && argument_index < argument_count; argument_index++) {
                     let argument_id: WirValueID = instruction.operands[argument_index + 1];
                     if (wir_value_valid(ref program, argument_id)) {
                         let argument: WirValue = program.arena.values[wir_id_index(UInt32(argument_id))];
@@ -950,7 +1009,6 @@ func wir_check_instruction(ref program: WirModule, instruction_id: WirInstID, bl
                             wir_report(errors, callee_name + " argument " + argument_index + " in " + caller_name + " has WIR type " + Int(argument.type_id) + "/" + actual_element + ", expected " + Int(signature.parameters[argument_index]) + "/" + expected_element);
                         }
                     }
-                    argument_index++;
                 }
                 if (instruction.type_id != signature.result) {
                     wir_report(errors, "call result does not match the function return type");
@@ -1042,13 +1100,11 @@ func wir_check_instruction(ref program: WirModule, instruction_id: WirInstID, bl
 func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout), errors: Vector(String)) -> Void {
     let seen_instructions: Vector(Bool) = [];
     let i: Int = 0;
-    while (i < program.arena.instructions.length()) {
+    for (; i < program.arena.instructions.length(); i++) {
         seen_instructions.append(false);
-        i++;
     }
 
-    i = 0;
-    while (i < program.arena.functions.length()) {
+    for (i = 0; i < program.arena.functions.length(); i++) {
         let function_id: WirFuncID = WirFuncID(UInt32(i + 1));
         let function: WirFunction = program.arena.functions[i];
         if (function.name.length() == 0) {
@@ -1056,7 +1112,6 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
         }
         if (!wir_type_valid(ref program, function.type_id) || program.arena.types[wir_id_index(UInt32(function.type_id))].kind != WirTypeKind.Function) {
             wir_report(errors, "function does not have a function type");
-            i++;
             continue;
         }
 
@@ -1069,6 +1124,7 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                 wir_report(errors, "function address has invalid ownership metadata");
             }
         }
+
         if (function.parameters.length() != function_type.parameters.length()) {
             wir_report(errors, "function parameter count does not match its type");
         }
@@ -1081,8 +1137,9 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
         if (function_type.variadic && function.abi != WirABI.C) {
             wir_report(errors, "variadic function does not use the C ABI");
         }
+
         let j: Int = 0;
-        while (j < function.parameters.length()) {
+        for (; j < function.parameters.length(); j++) {
             if (!wir_value_valid(ref program, function.parameters[j])) {
                 wir_report(errors, "function contains an unknown parameter value");
             } else {
@@ -1094,30 +1151,29 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                     wir_report(errors, "function parameter type does not match its signature");
                 }
             }
-            j++;
         }
 
         if (function.linkage == WirLinkage.External) {
             if (function.blocks.length() != 0 || function.entry != NO_WIR_BLOCK) {
                 wir_report(errors, "external function contains a body");
             }
-            i++;
+
             continue;
         }
+
         if (function.blocks.length() == 0 || function.entry == NO_WIR_BLOCK) {
             wir_report(errors, "defined function '" + function.name + "' has no entry block");
         }
 
         let entry_found: Bool = false;
-        j = 0;
-        while (j < function.blocks.length()) {
+        for (j = 0; j < function.blocks.length(); j++) {
             let block_id: WirBlockID = function.blocks[j];
             if (block_id == function.entry) { entry_found = true; }
             if (!wir_block_valid(ref program, block_id)) {
                 wir_report(errors, "function contains an unknown block");
-                j++;
                 continue;
             }
+
             let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(block_id))];
             if (block.function != function_id) {
                 wir_report(errors, "block belongs to a different function");
@@ -1126,8 +1182,7 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                 wir_report(errors, "block has no terminator");
             }
 
-            let parameter_index: Int = 0;
-            while (parameter_index < block.parameters.length()) {
+            for (let parameter_index: Int = 0; parameter_index < block.parameters.length(); parameter_index++) {
                 let parameter_id: WirValueID = block.parameters[parameter_index];
                 if (!wir_value_valid(ref program, parameter_id)) {
                     wir_report(errors, "block contains an unknown parameter value");
@@ -1137,46 +1192,42 @@ func wir_check_functions(ref program: WirModule, layouts: Vector(WirTypeLayout),
                         wir_report(errors, "block parameter has invalid ownership metadata");
                     }
                 }
-                parameter_index++;
             }
 
-            let k: Int = 0;
-            while (k < block.instructions.length()) {
+            for (let k: Int = 0; k < block.instructions.length(); k++) {
                 let instruction_id: WirInstID = block.instructions[k];
                 if (!wir_inst_valid(ref program, instruction_id)) {
                     wir_report(errors, "block contains an unknown instruction");
-                    k++;
                     continue;
                 }
+
                 let instruction_index: Int = wir_id_index(UInt32(instruction_id));
                 if (seen_instructions[instruction_index]) {
                     wir_report(errors, "instruction is attached to more than one block");
                 }
+
                 seen_instructions[instruction_index] = true;
                 let terminator: Bool = wir_is_terminator(program.arena.instructions[instruction_index].opcode);
                 if (terminator && k + 1 != block.instructions.length()) {
-                    wir_report(errors, "terminator is not the last instruction in its block");
+                    wir_report(errors, "terminator is not the last instruction in block '" + block.name + "' of function '" + function.name + "'");
                 }
                 if (!terminator && k + 1 == block.instructions.length()) {
-                    wir_report(errors, "block does not end in a terminator");
+                    wir_report(errors, "block '" + block.name + "' of function '" + function.name + "' does not end in a terminator");
                 }
+
                 wir_check_instruction(ref program, instruction_id, block_id, layouts, errors);
-                k++;
             }
-            j++;
         }
+
         if (!entry_found) {
             wir_report(errors, "entry block is not part of function '" + function.name + "'");
         }
-        i++;
     }
 
-    i = 0;
-    while (i < seen_instructions.length()) {
+    for (i = 0; i < seen_instructions.length(); i++) {
         if (!seen_instructions[i]) {
             wir_report(errors, "instruction is not attached to a block");
         }
-        i++;
     }
 }
 

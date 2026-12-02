@@ -50,7 +50,8 @@ enum WirConstKind {
     Zero,
     Aggregate,
     Bytes,
-    Address
+    Address,
+    Storage
 }
 
 enum WirOpcode {
@@ -195,6 +196,7 @@ struct WirConstant(
     kind: WirConstKind,
     type_id: WirTypeID,
     elements: Vector(WirValueID),
+    offsets: Vector(UInt64),
     bytes: String,
     target: WirValueID,
     addend: Long
@@ -272,6 +274,8 @@ struct WirArena(
     type_revision: Int,
     pointer_types: Vector(WirTypeID),
     scalar_types: Vector(WirTypeID),
+    shape_heads: Dict(UInt64, WirTypeID),
+    shape_links: Vector(WirTypeID),
     values: Vector(WirValue),
     instructions: Vector(WirInstruction),
     blocks: Vector(WirBlock),

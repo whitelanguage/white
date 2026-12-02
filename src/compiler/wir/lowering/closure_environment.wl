@@ -16,57 +16,57 @@ import throw_type_error from "../../../frontend/diagnostics.wl"
 
 func wir_reference_parameter(program: WirModule, binding: WirBinding) -> Bool {
     if (!binding.is_reference || binding.address == NO_WIR_VALUE) { return false; }
+
     return program.arena.values[wir_id_index(UInt32(binding.address))].kind == WirValueKind.FunctionParameter;
 }
 
 func wir_capture_binding(ref state: WirFunctionLowering, name: String) -> WirBinding? {
-    let i: Int = state.bindings.length() - 1;
-    while (i >= 0) {
-        if (state.bindings[i].name == name) {
-            return state.bindings[i];
-        }
-        i--;
-    }
+    let index = wir_local_index(ref state, name);
+    if (index >= 0) { return state.bindings[index]; }
+
     throw Error.InvalidData;
 }
 
-func wir_closure_captures(ref state: WirFunctionLowering, ref source: Compiler, ref program: WirModule, node: FunctionDefNode) -> Vector(WirBinding) {
+func wir_closure_captures(ref state: WirFunctionLowering, ref source: Compiler, ref program: WirModule, node: FunctionDefNode) -> Optional(Vector(WirBinding)) {
     let scope: CaptureScope = CaptureScope(local_vars=Dict(), captured_vars=Dict(), captured_list=[]);
     let i: Int = 0;
-    while (node.params is !null && i < node.params.length()) {
+    for (; i < node.params.length(); i++) {
         let parameter: ParamNode = node.params[i];
         if (has_node(parameter.default_val)) {
             state.errors.append("Local function '" + node.name_tok.value + "' cannot declare default parameters");
             return null;
         }
+
         scope.local_vars.put(parameter.name_tok.value, true);
-        i++;
     }
+
     if (node.name_tok.value.length() != 0) {
         scope.local_vars.put(node.name_tok.value, true);
     }
+
     analyze_captures(source.arena, node.body, scope);
 
     let captures: Vector(WirBinding) = [];
-    i = 0;
-    while (i < scope.captured_list.length()) {
+    for (i = 0; i < scope.captured_list.length(); i++) {
         let name: String = scope.captured_list[i];
         let binding: WirBinding = wir_capture_binding(ref state, name)?;
         catch(err) {
-            i++;
             continue;
         }
+
         if (binding.is_reference) {
             if (wir_reference_parameter(program, binding)) {
                 throw_type_error(node.pos, "Cannot capture reference parameter '" + name + "'.");
             } else {
                 throw_type_error(node.pos, "Cannot capture reference binding '" + name + "'.");
             }
+
             return null;
         }
+
         captures.append(binding);
-        i++;
     }
+
     return captures;
 }
 
@@ -78,11 +78,14 @@ func wir_closure_environment_type(ref types: WirTypeMap, ref source: Compiler, r
     while (i < captures.length()) {
         let field: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, captures[i].source_type);
         if (field == NO_WIR_TYPE) { return NO_WIR_TYPE; }
+
         fields.append(field);
         i++;
     }
+
     let type_id: WirTypeID = wir_declare_struct(ref program, name);
     wir_define_struct(ref program, type_id, fields);
+
     return type_id;
 }
 
@@ -109,7 +112,10 @@ func wir_closure_environment_drop(
         owned_values=[],
         errors=[],
         terminated=false,
-        next_block=0
+        next_block=0,
+        binding_indices=null,
+        indexed_bindings=0,
+        reference_checked=false
     );
     let environment: WirValueID = wir_cast(ref program, entry, function.parameters[0], wir_pointer_type(ref program, env_type), "environment", no_wir_location());
 
@@ -118,7 +124,7 @@ func wir_closure_environment_drop(
         let capture: WirBinding = captures[i];
         if (wir_value_needs_drop(ref source, capture.source_type)) {
             let address: WirValueID = wir_field_address(ref program, state.block, environment, i + 2, "", no_wir_location());
-            wir_emit_ownership_slot(ref state, ref source, ref program, address, capture.source_type, false);
+            wir_emit_ownership_slot(ref state, ref types, ref source, ref program, address, capture.source_type, false);
         }
         i++;
     }
@@ -146,14 +152,15 @@ func wir_alloc_closure_environment(
         state.errors.append("Closure environment is too large for the target address space");
         return NO_WIR_VALUE;
     }
-    let allocator: FuncInfo = wir_compiler_link_function(ref source, "memory_alloc");
-    if (!has_func(allocator)) {
+    let allocator: Optional(FuncInfo) = wir_compiler_link_function(ref source, "memory_alloc");
+    if (!(allocator is !null)) {
         state.errors.append("Closure construction requires the memory_alloc compiler link");
         return NO_WIR_VALUE;
     }
-    let allocator_id: WirFuncID = wir_find_function(program, allocator.name);
+    let meta_allocator: FuncInfo = allocator;
+    let allocator_id: WirFuncID = wir_find_function(program, meta_allocator.name);
     if (allocator_id == NO_WIR_FUNC) {
-        allocator_id = wir_lower_function_decl(ref types, ref source, ref program, allocator);
+        allocator_id = wir_lower_function_decl(ref types, ref source, ref program, meta_allocator);
     }
     if (allocator_id == NO_WIR_FUNC) { return NO_WIR_VALUE; }
 
@@ -185,7 +192,7 @@ func wir_alloc_closure_environment(
         let capture: WirBinding = captures[i];
         let value: WirValueID = wir_load(ref program, state.block, capture.address, capture.name, no_wir_location());
         if (wir_value_needs_drop(ref source, capture.source_type)) {
-            wir_emit_ownership_value(ref state, ref source, ref program, value, capture.source_type, true);
+            wir_emit_ownership_value(ref state, ref types, ref source, ref program, value, capture.source_type, true);
         }
         let address: WirValueID = wir_field_address(ref program, state.block, environment, i + 2, "", no_wir_location());
         wir_store(ref program, state.block, value, address, no_wir_location());

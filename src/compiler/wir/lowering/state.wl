@@ -44,13 +44,40 @@ struct WirFunctionLowering(
     entry: WirBlockID,
     block: WirBlockID,
     bindings: Vector(WirBinding),
+    binding_indices: Optional(Dict(String, Int)),
+    indexed_bindings: Int,
     loops: Vector(WirLoop),
     error_targets: Vector(WirErrorTarget),
     owned_values: Vector(WirOwnedValue),
     errors: Vector(String),
     terminated: Bool,
-    next_block: Int
+    next_block: Int,
+    reference_checked: Bool
 )
+
+func wir_local_index(ref state: WirFunctionLowering, name: String) -> Int {
+// append-only scopes can extend the index, restoring a scope invalidates it
+    if (state.binding_indices is null || state.indexed_bindings > state.bindings.length()) {
+        state.binding_indices = Dict();
+        state.indexed_bindings = 0;
+    }
+
+    let found = state.binding_indices;
+    if (found is null) { return -1; }
+
+    let indices: Dict(String, Int) = found;
+
+    while (state.indexed_bindings < state.bindings.length()) {
+        let index = state.indexed_bindings;
+        indices.put(state.bindings[index].name, index + 1);
+        state.indexed_bindings++;
+    }
+
+    let index = indices.lookup(name);
+    if (index is !null) { return index - 1; }
+
+    return -1;
+}
 
 func wir_no_expr() -> WirExpr {
     return WirExpr(value=NO_WIR_VALUE, source_type=TYPE_POISON);

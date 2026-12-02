@@ -8,5 +8,6 @@ struct Box<T>(value: T)
 func main() -> Int {
     let box: Box(Int) = Box(1);
     let same: Bool = box is box;
+
     return 0;
 }

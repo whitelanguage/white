@@ -9,5 +9,6 @@ func main() -> Int {
     let value: Int = 1;
     let pointer: Address = Address(ref value);
     let same: Bool = pointer == pointer;
+
     return 0;
 }

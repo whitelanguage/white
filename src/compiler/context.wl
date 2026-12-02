@@ -81,7 +81,7 @@ struct TypeListNode(
 )
 
 struct Scope(
-    table: Dict(String, SymbolInfo), // symbol table of the current level
+    table: Optional(Dict(String, SymbolInfo)), // inactive scopes do not allocate a symbol table
     parent: Int,  // parent scope index, or -1 at the root
     gc_vars: Vector(Struct),
     depth: Int
@@ -117,8 +117,13 @@ struct FuncInfo(
     abi_name: String,
     mutates_self: Bool,
     variadic_param: Int,
-    default_args: Vector(NodeID)
+    default_args: Vector(NodeID),
+    ref_body: NodeID,
+    ref_context: Optional(GenericTemplate),
+    ref_bindings: Optional(Dict(String, SymbolInfo))
 )
+
+struct ExternLibrary(symbol: String, library: String)
 
 struct VariadicSource(
     value: CompileResult,
@@ -140,7 +145,8 @@ struct FieldInfo(
     type: Int,
     llvm_type: String,
     offset: Int,
-    is_const: Bool
+    is_const: Bool,
+    default_val: NodeID
 )
 struct StructInfo(
     name: String,
@@ -157,7 +163,8 @@ struct StructInfo(
     is_error: Bool,
     is_interface: Bool,
     interfaces: Vector(Struct),
-    compiler_link_name: String
+    compiler_link_name: String,
+    layout_ready: Bool
 )
 
 struct GenericTemplate(
@@ -172,6 +179,8 @@ struct GenericTemplate(
     funcs: Dict(String, String),
     globals: Dict(String, String)
 )
+
+struct StaticConstant(node: NodeID, source_type: Int, context: GenericTemplate)
 
 struct GenericFuncInstance(
     template: GenericTemplate,
@@ -212,6 +221,21 @@ struct NamedTypeInfo(
     resolved        : Bool
 )
 
+struct UnionInfo(
+    members: Vector(Int),
+    key: String,
+    pos: Position
+)
+
+struct UnionLayout(
+    valid: Bool,
+    size: Int,
+    alignment: Int,
+    payload_offset: Int,
+    payload_type: Int,
+    payload_count: Int
+)
+
 struct SliceParts(
     start: String,
     length: String,
@@ -227,10 +251,14 @@ struct CaptureScope(
     captured_list: Vector(String)
 )
 
+struct FlowType(path: String, type: Int, unstable: Bool)
+
+struct DllGlobal(slot: String, initial: String, type: Int)
+
 struct Compiler(
     // shared state for discovery, checking and lowering, per-function state stays in Scope
     arena: AstArena,
-    output_file: file.File,
+    output_file: Optional(file.File),
     reg_count: Int,
     symbol_table: Scope,
     scope_stack: Vector(Scope),
@@ -238,11 +266,19 @@ struct Compiler(
     constant_nums: Dict(String, Float),
     constant_integers: Dict(String, Long),
     constant_wide_integers: Dict(String, UInt128),
+    static_constants: Dict(String, StaticConstant),
     func_table: Dict(String, FuncInfo),
     struct_table: Dict(String, StructInfo),
-    struct_id_map: Dict(String, StructInfo),
+    struct_id_map: Dict(Int, StructInfo),
     named_types: Dict(String, NamedTypeInfo),
-    named_type_ids: Dict(String, NamedTypeInfo),
+    named_type_ids: Dict(Int, NamedTypeInfo),
+    union_types: Dict(Int, UnionInfo),
+    union_cache: Dict(String, SymbolInfo),
+    flow_types: Vector(FlowType),
+    flow_exposed: Vector(String),
+    flow_skip: NodeID,
+    type_revision: Int,
+    drop_cache: Vector(Int),
     indent: String,
     ptr loop_stack: LoopScope,
     scope_depth: Int,
@@ -252,14 +288,16 @@ struct Compiler(
     str_count: Int,
     type_counter: Int, // custom type
     ptr_cache: Dict(String, SymbolInfo),       // Key: "ptr_ID", Value: SymbolInfo(reg="", type=ptr_id)
-    ptr_base_map: Dict(String, SymbolInfo),    // Key: "ID", Value: SymbolInfo(reg="", type=base_id)
+    ptr_base_map: Dict(Int, SymbolInfo),    // type ID -> pointee
     vector_cache: Dict(String, SymbolInfo),    // Key: "vec_baseID", Value: SymbolInfo(type=new_id)
-    vector_base_map: Dict(String, SymbolInfo), // Key: "ID", Value: SymbolInfo(type=baseID)
-    array_info_map: Dict(String, ArrayInfo),
+    vector_base_map: Dict(Int, SymbolInfo), // type ID -> element
+    array_info_map: Dict(Int, ArrayInfo),
     array_type_cache: Dict(String, SymbolInfo),
-    func_ret_map: Dict(String, SymbolInfo),
-    method_ret_map: Dict(String, SymbolInfo),
+    func_ret_map: Dict(Int, SymbolInfo),
+    method_ret_map: Dict(Int, SymbolInfo),
     declared_externs: Dict(String, StringConstant),
+    extern_libraries: Vector(ExternLibrary),
+    native_adapters: Dict(String, FuncInfo),
     imported_modules: Dict(String, StringConstant),
     module_prefix_owners: Dict(String, StringConstant),
     module_id: Int,
@@ -276,7 +314,7 @@ struct Compiler(
     global_func_aliases: Dict(String, String),
     global_var_aliases: Dict(String, String),
     compiler_link: Dict(String, String),
-    curr_func: FuncInfo,
+    curr_func: Optional(FuncInfo),
     expected_type: Int,
     hoist_scope: Scope,
     hoist_scope_stack: Vector(Scope),
@@ -288,7 +326,7 @@ struct Compiler(
     all_modules: Vector(Struct),
     is_precompile_phase: Bool,
     fallible_cache: Dict(String, SymbolInfo),
-    fallible_base_map: Dict(String, SymbolInfo),
+    fallible_base_map: Dict(Int, SymbolInfo),
     current_catch_label: String,
     current_catch_err_ptr: String,
     current_catch_scope: Scope,
@@ -303,6 +341,7 @@ struct Compiler(
     generic_type_names: Dict(String, StringConstant),
     generic_instance_bindings: Dict(String, Dict(String, SymbolInfo)),
     generic_instance_templates: Dict(String, GenericTemplate),
+    struct_contexts: Dict(Int, GenericTemplate),
     generic_type_defs: String,
     generic_vtables: Vector(Struct),
     generic_worklist: Vector(Struct),
@@ -318,7 +357,15 @@ struct Compiler(
     generic_method_key: String,
     generic_class_type: Int,
     erased_checks: Dict(String, StringConstant),
-    hash_types: Dict(String, StringConstant)
+    hash_types: Dict(String, StringConstant),
+    ref_targets: Dict(UInt32, Bool),
+    ref_files: Dict(String, Bool),
+    ref_scan: Int,
+    ref_call_scan: Int,
+    ref_callees: Dict(String, Bool),
+    ref_index_ready: Bool,
+    // typed LLVM slot addresses, WIR keeps its own global IDs in the lowering map
+    dll_globals: Vector(DllGlobal) = []
 )
 
 struct ParsedModule(
@@ -353,62 +400,87 @@ struct LoopScope(
     loop_scope: Scope
 )
 
-func has_symbol(info: SymbolInfo) -> Bool {
-    return info.type != 0 || info.reg is !null;
-}
 func has_func(info: FuncInfo) -> Bool {
-    return info.name is !null;
-}
-func has_field(info: FieldInfo) -> Bool {
-    return info.name is !null;
+    return info.name.length() != 0;
 }
 func has_struct(info: StructInfo) -> Bool {
     return info.type_id != 0;
 }
 func has_template(info: GenericTemplate) -> Bool {
-    return info.name is !null;
-}
-func has_array_info(info: ArrayInfo) -> Bool {
-    return info.llvm_name is !null;
+    return info.name.length() != 0;
 }
 func has_named_type(info: NamedTypeInfo) -> Bool {
-    return info.name is !null;
-}
-func has_slice_parts(info: SliceParts) -> Bool {
-    return info.data is !null || info.owner is !null;
+    return info.name.length() != 0;
 }
 func has_bound_args(info: BoundCallArgs) -> Bool {
-    return info.ordered is !null;
-}
-func has_string_constant(info: StringConstant) -> Bool {
-    return info.value is !null;
+    return info.valid;
 }
 func has_result(info: CompileResult) -> Bool {
-    return info.type != 0 || info.reg is !null;
+    return info.type != 0 || info.reg.length() != 0;
+}
+
+func scope_lookup(scope: Scope, name: String) -> Optional(SymbolInfo) {
+    let table = scope.table;
+    if (table is null) { return null; }
+
+    return table.lookup(name);
+}
+
+func scope_put(scope: Scope, name: String, info: SymbolInfo) -> Void {
+    let table = scope.table;
+    if (table is null) {
+        throw_internal_compiler_error(no_position(), "Cannot bind a symbol in an inactive scope.");
+        return;
+    }
+
+    table.put(name, info);
 }
 
 func store_struct(ref c: Compiler, info: StructInfo) -> Void {
     if (!has_struct(info)) {
         return;
     }
+
     c.struct_table.put(info.name, info);
-    c.struct_id_map.put("" + info.type_id, info);
+    c.struct_id_map.put(info.type_id, info);
+    c.type_revision++;
 }
 
 func store_named_type(ref c: Compiler, info: NamedTypeInfo) -> Void {
     if (!has_named_type(info)) {
         return;
     }
+
     c.named_types.put(info.name, info);
     if (!info.is_alias) {
-        c.named_type_ids.put("" + info.type_id, info);
+        c.named_type_ids.put(info.type_id, info);
+        c.type_revision++;
     }
 }
 
 // compiler init & state utils
+func write_ir(ref c: Compiler, text: String) -> Void {
+// machine emission has no text file, reaching this path without one is a driver error
+    let output = c.output_file;
+    if (output is null) {
+        throw_internal_compiler_error(no_position(), "LLVM output file is not open.");
+        abort_and_clean(1);
+
+        return;
+    }
+
+    output.write(text);
+}
+
+func close_ir(ref c: Compiler) -> Void {
+    let output = c.output_file;
+    if (output is !null) { output.close(); }
+}
+
 func new_compiler(out_path: String, is_shared: Bool, emit_source_context: Bool, arena: AstArena) -> Compiler? {
-    let f: file.File = null;
-    if (out_path is !null && out_path.length() != 0) { f = file.create(out_path)?; }
+    let f: Optional(file.File) = null;
+    if (out_path.length() != 0) { f = file.create(out_path)?; }
+
     // initialize empty scope
     let root_scope: Scope = Scope(table=Dict(), parent=-1, gc_vars=[], depth=0);
 
@@ -422,11 +494,16 @@ func new_compiler(out_path: String, is_shared: Bool, emit_source_context: Bool, 
         constant_nums = Dict(),
         constant_integers = Dict(),
         constant_wide_integers = Dict(),
+        static_constants = Dict(),
         func_table = Dict(),
         struct_table = Dict(),
         struct_id_map = Dict(),
         named_types = Dict(),
         named_type_ids = Dict(),
+        union_types = Dict(),
+        union_cache = Dict(),
+        type_revision = 0,
+        drop_cache = [],
         indent = "  ",
         loop_stack = nullptr,
         scope_depth = 0,
@@ -442,6 +519,8 @@ func new_compiler(out_path: String, is_shared: Bool, emit_source_context: Bool, 
         func_ret_map=Dict(),
         method_ret_map=Dict(),
         declared_externs=Dict(),
+        extern_libraries=[],
+        native_adapters=Dict(),
         imported_modules=Dict(),
         module_prefix_owners=Dict(),
         module_id=0,
@@ -458,9 +537,9 @@ func new_compiler(out_path: String, is_shared: Bool, emit_source_context: Bool, 
         global_var_aliases = Dict(),
         compiler_link = Dict(),
         current_package_prefix = "",
-        curr_func = FuncInfo(),
+        curr_func = null,
         expected_type = 0,
-        hoist_scope = Scope(table=null, parent=-1, gc_vars=null, depth=0),
+        hoist_scope = Scope(table=null, parent=-1, gc_vars=[], depth=0),
         hoist_scope_stack = [],
         type_drop_list = [],
         global_buffer = "",
@@ -475,7 +554,7 @@ func new_compiler(out_path: String, is_shared: Bool, emit_source_context: Bool, 
         fallible_base_map = Dict(),
         current_catch_label = "",
         current_catch_err_ptr = "",
-        current_catch_scope = Scope(table=null, parent=-1, gc_vars=null, depth=0),
+        current_catch_scope = Scope(table=null, parent=-1, gc_vars=[], depth=0),
         extra_libs = [],
         error_types = [],
         generic_structs = Dict(),
@@ -502,11 +581,22 @@ func new_compiler(out_path: String, is_shared: Bool, emit_source_context: Bool, 
         generic_method_key = "",
         generic_class_type = 0,
         erased_checks = Dict(),
-        hash_types = Dict()
+        hash_types = Dict(),
+        flow_types=[],
+        flow_exposed=[],
+        flow_skip=NodeID(0U),
+        ref_targets=Dict(),
+        ref_files=Dict(),
+        ref_scan=0,
+        ref_call_scan=0,
+        ref_callees=Dict(),
+        ref_index_ready=false,
+        struct_contexts=Dict()
     );
 
-    comp.type_drop_list.append(TypeListNode(type=TYPE_GENERIC_FUNCTION));
-    comp.type_drop_list.append(TypeListNode(type=TYPE_STRING));
+    comp.type_drop_list.append(TypeListNode(type=TYPE_GENERIC_FUNCTION, pass_mode=0));
+    comp.type_drop_list.append(TypeListNode(type=TYPE_STRING, pass_mode=0));
+
     return comp;
 }
 
@@ -523,7 +613,7 @@ func next_label(ref c: Compiler) -> String {
 }
 
 func void_result() -> CompileResult {
-    return CompileResult(reg="", type=TYPE_VOID);
+    return CompileResult(reg="", type=TYPE_VOID, origin_type=0, owns_ref=false, is_const_access=false);
 }
 
 func module_member_name(prefix: String, path_parts: Vector(String), field_name: String) -> String {
@@ -589,111 +679,112 @@ func unbind_namespace(ref c: Compiler, name: String) -> Void {
 }
 
 // symbol & field lookup utils
-func find_symbol(ref c: Compiler, name: String) -> SymbolInfo {
+func find_symbol(ref c: Compiler, name: String) -> Optional(SymbolInfo) {
     let curr: Scope = c.symbol_table;
     while true {
         if (curr.table is !null) {
-            let info: SymbolInfo = curr.table.lookup(name);
-            if (has_symbol(info)) { return info; }
+            let info: Optional(SymbolInfo) = scope_lookup(curr, name);
+            if ((info is !null)) { return info; }
         }
-        if (curr.parent < 0 || c.scope_stack is null || curr.parent >= c.scope_stack.length()) {
+
+        if (curr.parent < 0 || curr.parent >= c.scope_stack.length()) {
             break;
         }
+
         curr = c.scope_stack[curr.parent];
     }
 
-    if (c.global_symbol_table is null) {
-        return SymbolInfo();
-    }
     if (c.current_package_prefix != "") {
-        let fallback: SymbolInfo = c.global_symbol_table.lookup(c.current_package_prefix + name);
-        if (has_symbol(fallback)) { return fallback; }
+        let fallback: Optional(SymbolInfo) = c.global_symbol_table.lookup(c.current_package_prefix + name);
+        if ((fallback is !null)) { return fallback; }
     }
 
-    let g_info: SymbolInfo = c.global_symbol_table.lookup(name);
-    if (has_symbol(g_info)) { return g_info; }
+    let g_info: Optional(SymbolInfo) = c.global_symbol_table.lookup(name);
+    if ((g_info is !null)) { return g_info; }
 
-    let mapped_global: String = null;
-    if (c.current_file_global_aliases is !null) {
-        mapped_global = c.current_file_global_aliases.lookup(name);
-    }
+    let mapped_global: Optional(String) = c.current_file_global_aliases.lookup(name);
     if (mapped_global is !null) {
-        let alias_info: SymbolInfo = c.global_symbol_table.lookup(mapped_global);
-        if (has_symbol(alias_info)) { return alias_info; }
+        let alias_info: Optional(SymbolInfo) = c.global_symbol_table.lookup(mapped_global);
+        if ((alias_info is !null)) { return alias_info; }
     }
 
-    let g_alias: String = null;
-    if (c.global_var_aliases is !null) { g_alias = c.global_var_aliases.lookup(name); }
+    let g_alias: Optional(String) = c.global_var_aliases.lookup(name);
     if (g_alias is !null) {
-        let alias_info: SymbolInfo = c.global_symbol_table.lookup(g_alias);
-        if (has_symbol(alias_info)) { return alias_info; }
+        let alias_info: Optional(SymbolInfo) = c.global_symbol_table.lookup(g_alias);
+        if ((alias_info is !null)) { return alias_info; }
     }
 
-    return c.global_symbol_table.lookup(name);
+    return null;
 }
 
 func update_symbol(ref c: Compiler, name: String, info: SymbolInfo) -> Void {
     let curr: Scope = c.symbol_table;
     while true {
-        if (has_symbol(curr.table.lookup(name))) {
-            curr.table.put(name, info);
+        if ((scope_lookup(curr, name) is !null)) {
+            scope_put(curr, name, info);
             return;
         }
+
         if (curr.parent < 0) {
             break;
         }
+
         curr = c.scope_stack[curr.parent];
     }
 
     if (c.current_package_prefix != "") {
         let qualified: String = c.current_package_prefix + name;
-        if (has_symbol(c.global_symbol_table.lookup(qualified))) {
+        if ((c.global_symbol_table.lookup(qualified) is !null)) {
             c.global_symbol_table.put(qualified, info);
             return;
         }
     }
 
-    if (has_symbol(c.global_symbol_table.lookup(name))) {
+    if ((c.global_symbol_table.lookup(name) is !null)) {
         c.global_symbol_table.put(name, info);
         return;
     }
 
-    let mapped_global: String = c.current_file_global_aliases.lookup(name);
-    if (mapped_global is !null && has_symbol(c.global_symbol_table.lookup(mapped_global))) {
+    let mapped_global: Optional(String) = c.current_file_global_aliases.lookup(name);
+    if (mapped_global is !null && (c.global_symbol_table.lookup(mapped_global) is !null)) {
         c.global_symbol_table.put(mapped_global, info);
         return;
     }
 
-    let global_alias: String = c.global_var_aliases.lookup(name);
-    if (global_alias is !null && has_symbol(c.global_symbol_table.lookup(global_alias))) {
+    let global_alias: Optional(String) = c.global_var_aliases.lookup(name);
+    if (global_alias is !null && (c.global_symbol_table.lookup(global_alias) is !null)) {
         c.global_symbol_table.put(global_alias, info);
     }
 }
 
-func find_field(s_info: StructInfo, name: String) -> FieldInfo {
-    if (!has_struct(s_info)) {
-        return FieldInfo();
+func find_field(found: Optional(StructInfo), name: String) -> Optional(FieldInfo) {
+    if (found is null) {
+        return null;
     }
+
+    let s_info: StructInfo = found;
     let fields: Vector(Struct) = s_info.fields;
-    let len: Int = 0;
-    if (fields is !null) { len = fields.length(); }
-    let i: Int = 0;
-    while (i < len) {
+    let len: Int = fields.length();
+    for (let i: Int = 0; i < len; i++) {
         let curr: FieldInfo = fields[i];
         if (curr.name == name) { return curr; }
-        i += 1;
     }
-    return FieldInfo();
+
+    return null;
 }
 
-func get_field_by_index(s_info: StructInfo, index: Int) -> FieldInfo {
+func get_field_by_index(found: Optional(StructInfo), index: Int) -> Optional(FieldInfo) {
+    if (found is null) { return null; }
+
+    let s_info: StructInfo = found;
     let fields: Vector(Struct) = s_info.fields;
-    let len: Int = 0;
-    if (fields is !null) { len = fields.length(); }
+    let len: Int = fields.length();
     if (index >= 0 && index < len) {
-        return fields[index];
+        let field: FieldInfo = fields[index];
+        return field;
     }
-    return FieldInfo();
+
+    return null;
 }
 
 func export_module_symbols(ref c: Compiler, prefix: String, as_submodule: Bool, module_name: String) -> Void {
@@ -848,10 +939,8 @@ func is_direct_export(name: String) -> Bool {
 
 func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, include_submodules: Bool, keep_existing: Bool) -> Void {
     let symbols: Vector(ImportSymbolNode) = node.symbols;
-    let s_len: Int = 0;
-    if (symbols is !null) { s_len = symbols.length(); }
+    let s_len: Int = symbols.length();
     let i: Int = 0;
-
     while (i < s_len) {
         let curr_sym: ImportSymbolNode = symbols[i];
 
@@ -865,13 +954,13 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
 
             let f_cap: Int = c.func_table.capacity;
             let k: Int = 0;
-            while (k < f_cap) {
+            for (; k < f_cap; k++) {
                 if (c.func_table.hashes[k] >= 2) {
                     let f_key: String = c.func_table.keys[k];
                     if (f_key.starts_with(prefix)) {
                         let bare_name: String = f_key.slice(p_len, f_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_f: String = c.current_file_func_aliases.lookup(bare_name);
+                            let existing_f: Optional(String) = c.current_file_func_aliases.lookup(bare_name);
                             if (existing_f is !null && keep_existing) {
                             } else if (existing_f is !null && existing_f != f_key) {
                                 report_import_collision(ref c, node.pos, "function", bare_name);
@@ -881,18 +970,16 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let gf_cap: Int = c.generic_funcs.capacity;
-            k = 0;
-            while (k < gf_cap) {
+            for (k = 0; k < gf_cap; k++) {
                 if (c.generic_funcs.hashes[k] >= 2) {
                     let f_key: String = c.generic_funcs.keys[k];
                     if (f_key.starts_with(prefix)) {
                         let bare_name: String = f_key.slice(p_len, f_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_f: String = c.current_file_func_aliases.lookup(bare_name);
+                            let existing_f: Optional(String) = c.current_file_func_aliases.lookup(bare_name);
                             if (existing_f is !null && keep_existing) {
                                 /* pass */
                             } else if (existing_f is !null && existing_f != f_key) {
@@ -903,18 +990,16 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let s_cap: Int = c.struct_table.capacity;
-            k = 0;
-            while (k < s_cap) {
+            for (k = 0; k < s_cap; k++) {
                 if (c.struct_table.hashes[k] >= 2) {
                     let s_key: String = c.struct_table.keys[k];
                     if (s_key.starts_with(prefix)) {
                         let bare_name: String = s_key.slice(p_len, s_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_s: String = c.current_file_type_aliases.lookup(bare_name);
+                            let existing_s: Optional(String) = c.current_file_type_aliases.lookup(bare_name);
                             if (existing_s is !null && keep_existing) {
                             } else if (existing_s is !null && existing_s != s_key) {
                                 report_import_collision(ref c, node.pos, "type", bare_name);
@@ -924,18 +1009,16 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let nt_cap: Int = c.named_types.capacity;
-            k = 0;
-            while (k < nt_cap) {
+            for (k = 0; k < nt_cap; k++) {
                 if (c.named_types.hashes[k] >= 2) {
                     let type_key: String = c.named_types.keys[k];
                     if (type_key.starts_with(prefix)) {
                         let bare_name: String = type_key.slice(p_len, type_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_s: String = c.current_file_type_aliases.lookup(bare_name);
+                            let existing_s: Optional(String) = c.current_file_type_aliases.lookup(bare_name);
                             if (existing_s is !null && keep_existing) {
                             } else if (existing_s is !null && existing_s != type_key) {
                                 report_import_collision(ref c, node.pos, "type", bare_name);
@@ -945,18 +1028,16 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let gs_cap: Int = c.generic_structs.capacity;
-            k = 0;
-            while (k < gs_cap) {
+            for (k = 0; k < gs_cap; k++) {
                 if (c.generic_structs.hashes[k] >= 2) {
                     let s_key: String = c.generic_structs.keys[k];
                     if (s_key.starts_with(prefix)) {
                         let bare_name: String = s_key.slice(p_len, s_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_s: String = c.current_file_type_aliases.lookup(bare_name);
+                            let existing_s: Optional(String) = c.current_file_type_aliases.lookup(bare_name);
                             if (existing_s is !null && keep_existing) {
                                 /* pass */
                             } else if (existing_s is !null && existing_s != s_key) {
@@ -967,18 +1048,16 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let g_cap: Int = c.global_symbol_table.capacity;
-            k = 0;
-            while (k < g_cap) {
+            for (k = 0; k < g_cap; k++) {
                 if (c.global_symbol_table.hashes[k] >= 2) {
                     let g_key: String = c.global_symbol_table.keys[k];
                     if (g_key.starts_with(prefix)) {
                         let bare_name: String = g_key.slice(p_len, g_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_g: String = c.current_file_global_aliases.lookup(bare_name);
+                            let existing_g: Optional(String) = c.current_file_global_aliases.lookup(bare_name);
                             if (existing_g is !null && keep_existing) {
                             } else if (existing_g is !null && existing_g != g_key) {
                                 report_import_collision(ref c, node.pos, "global", bare_name);
@@ -988,19 +1067,17 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let g_f_cap: Int = c.global_func_aliases.capacity;
-            k = 0;
-            while (k < g_f_cap) {
+            for (k = 0; k < g_f_cap; k++) {
                 if (c.global_func_aliases.hashes[k] >= 2) {
                     let f_key: String = c.global_func_aliases.keys[k];
-                    if (f_key.starts_with(prefix) && !has_func(c.func_table.lookup(f_key))) {
+                    if (f_key.starts_with(prefix) && !(c.func_table.lookup(f_key) is !null)) {
                         let bare_name: String = f_key.slice(p_len, f_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_f: String = c.current_file_func_aliases.lookup(bare_name);
-                            let val: String = c.global_func_aliases.lookup(f_key);
+                            let existing_f: Optional(String) = c.current_file_func_aliases.lookup(bare_name);
+                            let val: String = c.global_func_aliases.values[k];
                             if (existing_f is !null && keep_existing) {
                             } else if (existing_f is !null && existing_f != val) {
                                 report_import_collision(ref c, node.pos, "function", bare_name);
@@ -1010,19 +1087,17 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let g_s_cap: Int = c.global_type_aliases.capacity;
-            k = 0;
-            while (k < g_s_cap) {
+            for (k = 0; k < g_s_cap; k++) {
                 if (c.global_type_aliases.hashes[k] >= 2) {
                     let s_key: String = c.global_type_aliases.keys[k];
-                    if (s_key.starts_with(prefix) && !has_struct(c.struct_table.lookup(s_key))) {
+                    if (s_key.starts_with(prefix) && !(c.struct_table.lookup(s_key) is !null)) {
                         let bare_name: String = s_key.slice(p_len, s_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_s: String = c.current_file_type_aliases.lookup(bare_name);
-                            let val: String = c.global_type_aliases.lookup(s_key);
+                            let existing_s: Optional(String) = c.current_file_type_aliases.lookup(bare_name);
+                            let val: String = c.global_type_aliases.values[k];
                             if (existing_s is !null && keep_existing) {
                             } else if (existing_s is !null && existing_s != val) {
                                 report_import_collision(ref c, node.pos, "type", bare_name);
@@ -1032,19 +1107,17 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             let g_v_cap: Int = c.global_var_aliases.capacity;
-            k = 0;
-            while (k < g_v_cap) {
+            for (k = 0; k < g_v_cap; k++) {
                 if (c.global_var_aliases.hashes[k] >= 2) {
                     let v_key: String = c.global_var_aliases.keys[k];
-                    if (v_key.starts_with(prefix) && !has_symbol(c.global_symbol_table.lookup(v_key))) {
+                    if (v_key.starts_with(prefix) && !(c.global_symbol_table.lookup(v_key) is !null)) {
                         let bare_name: String = v_key.slice(p_len, v_key.length());
                         if (!bare_name.starts_with("__") && (include_submodules || is_direct_export(bare_name))) {
-                            let existing_v: String = c.current_file_global_aliases.lookup(bare_name);
-                            let val: String = c.global_var_aliases.lookup(v_key);
+                            let existing_v: Optional(String) = c.current_file_global_aliases.lookup(bare_name);
+                            let val: String = c.global_var_aliases.values[k];
                             if (existing_v is !null && keep_existing) {
                             } else if (existing_v is !null && existing_v != val) {
                                 report_import_collision(ref c, node.pos, "global", bare_name);
@@ -1054,7 +1127,6 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                         }
                     }
                 }
-                k += 1;
             }
 
             if include_submodules {
@@ -1062,6 +1134,7 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
                 register_import_namespaces(ref c, c.current_file_type_aliases, node.pos);
                 register_import_namespaces(ref c, c.current_file_global_aliases, node.pos);
             }
+
             i += 1;
             continue;
         }
@@ -1075,7 +1148,7 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
 
         let target_name: String = orig_name;
 
-        if (curr_sym.alias_tok.value is !null) {
+        if (curr_sym.alias_tok.value.length() != 0) {
             let a_tok: WhitelangTokens.Token = curr_sym.alias_tok;
             target_name = a_tok.value;
         }
@@ -1083,8 +1156,8 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
         let lookup_name: String = prefix + orig_name;
         let found: Bool = false;
 
-        if (has_func(c.func_table.lookup(lookup_name)) || has_template(c.generic_funcs.lookup(lookup_name))) {
-            let existing_f: String = c.current_file_func_aliases.lookup(target_name);
+        if ((c.func_table.lookup(lookup_name) is !null) || (c.generic_funcs.lookup(lookup_name) is !null)) {
+            let existing_f: Optional(String) = c.current_file_func_aliases.lookup(target_name);
             if (existing_f is !null && keep_existing) { }
             else if (existing_f is !null && existing_f != lookup_name) {
                 report_import_collision(ref c, node.pos, "function", target_name);
@@ -1092,8 +1165,12 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             else { c.current_file_func_aliases.put(target_name, lookup_name); }
             found = true;
         } else if (c.global_func_aliases.lookup(lookup_name) is !null) {
-            let real_name: String = c.global_func_aliases.lookup(lookup_name);
-            let existing_f: String = c.current_file_func_aliases.lookup(target_name);
+            let real_name: Optional(String) = c.global_func_aliases.lookup(lookup_name);
+            if (real_name is null) {
+                i++;
+                continue;
+            }
+            let existing_f: Optional(String) = c.current_file_func_aliases.lookup(target_name);
             if (existing_f is !null && keep_existing) { }
             else if (existing_f is !null && existing_f != real_name) {
                 report_import_collision(ref c, node.pos, "function", target_name);
@@ -1101,8 +1178,9 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             else { c.current_file_func_aliases.put(target_name, real_name); }
             found = true;
         }
-        if (has_struct(c.struct_table.lookup(lookup_name)) || has_template(c.generic_structs.lookup(lookup_name)) || has_named_type(c.named_types.lookup(lookup_name))) {
-            let existing_s: String = c.current_file_type_aliases.lookup(target_name);
+
+        if ((c.struct_table.lookup(lookup_name) is !null) || (c.generic_structs.lookup(lookup_name) is !null) || (c.named_types.lookup(lookup_name) is !null)) {
+            let existing_s: Optional(String) = c.current_file_type_aliases.lookup(target_name);
             if (existing_s is !null && keep_existing) { }
             else if (existing_s is !null && existing_s != lookup_name) {
                 report_import_collision(ref c, node.pos, "type", target_name);
@@ -1110,8 +1188,12 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             else { c.current_file_type_aliases.put(target_name, lookup_name); }
             found = true;
         } else if (c.global_type_aliases.lookup(lookup_name) is !null) {
-            let real_name: String = c.global_type_aliases.lookup(lookup_name);
-            let existing_s: String = c.current_file_type_aliases.lookup(target_name);
+            let real_name: Optional(String) = c.global_type_aliases.lookup(lookup_name);
+            if (real_name is null) {
+                i++;
+                continue;
+            }
+            let existing_s: Optional(String) = c.current_file_type_aliases.lookup(target_name);
             if (existing_s is !null && keep_existing) { }
             else if (existing_s is !null && existing_s != real_name) {
                 report_import_collision(ref c, node.pos, "type", target_name);
@@ -1119,8 +1201,9 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             else { c.current_file_type_aliases.put(target_name, real_name); }
             found = true;
         }
-        if (has_symbol(c.global_symbol_table.lookup(lookup_name))) {
-            let existing_g: String = c.current_file_global_aliases.lookup(target_name);
+
+        if ((c.global_symbol_table.lookup(lookup_name) is !null)) {
+            let existing_g: Optional(String) = c.current_file_global_aliases.lookup(target_name);
             if (existing_g is !null && keep_existing) { }
             else if (existing_g is !null && existing_g != lookup_name) {
                 report_import_collision(ref c, node.pos, "global", target_name);
@@ -1128,8 +1211,12 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
             else { c.current_file_global_aliases.put(target_name, lookup_name); }
             found = true;
         } else if (c.global_var_aliases.lookup(lookup_name) is !null) {
-            let real_name: String = c.global_var_aliases.lookup(lookup_name);
-            let existing_g: String = c.current_file_global_aliases.lookup(target_name);
+            let real_name: Optional(String) = c.global_var_aliases.lookup(lookup_name);
+            if (real_name is null) {
+                i++;
+                continue;
+            }
+            let existing_g: Optional(String) = c.current_file_global_aliases.lookup(target_name);
             if (existing_g is !null && keep_existing) { }
             else if (existing_g is !null && existing_g != real_name) {
                 report_import_collision(ref c, node.pos, "global", target_name);
@@ -1147,34 +1234,32 @@ func bind_import_symbols(ref c: Compiler, node: ImportNode, prefix: String, incl
 }
 
 func export_named_imports(ref c: Compiler, node: ImportNode) -> Void {
-    if (!c.current_module_is_package || node.symbols is null) { return; }
+    if (!c.current_module_is_package || node.symbols.length() == 0) { return; }
 
-    let i: Int = 0;
-    while (i < node.symbols.length()) {
+    for (let i: Int = 0; i < node.symbols.length(); i++) {
         let symbol: ImportSymbolNode = node.symbols[i];
         if (symbol.name_tok.type == WhitelangTokens.TOK_MUL) {
             return;
         }
 
         let target_name: String = symbol.name_tok.value;
-        if (symbol.alias_tok.value is !null) { target_name = symbol.alias_tok.value; }
+        if (symbol.alias_tok.value.length() != 0) { target_name = symbol.alias_tok.value; }
         let export_name: String = c.current_package_prefix + target_name;
 
-        let mapped_func: String = c.current_file_func_aliases.lookup(target_name);
+        let mapped_func: Optional(String) = c.current_file_func_aliases.lookup(target_name);
         if (mapped_func is !null) {
             c.global_func_aliases.put(export_name, mapped_func);
         }
 
-        let mapped_type: String = c.current_file_type_aliases.lookup(target_name);
+        let mapped_type: Optional(String) = c.current_file_type_aliases.lookup(target_name);
         if (mapped_type is !null) {
             c.global_type_aliases.put(export_name, mapped_type);
         }
 
-        let mapped_global: String = c.current_file_global_aliases.lookup(target_name);
+        let mapped_global: Optional(String) = c.current_file_global_aliases.lookup(target_name);
         if (mapped_global is !null) {
             c.global_var_aliases.put(export_name, mapped_global);
         }
-        i += 1;
     }
 }
 
@@ -1212,6 +1297,12 @@ func target_i64_align() -> Int {
     return 8;
 }
 
+func target_i128_align() -> Int {
+    if (get_target_arch() == sys.Arch.Arm) { return 8; }
+
+    return 16;
+}
+
 func any_error_align() -> Int {
     return target_i64_align();
 }
@@ -1238,30 +1329,355 @@ func get_vector_llvm_type(ref c: Compiler, element_type: Int) -> String {
     return "{ " + size_ty + ", " + size_ty + ", " + element_ty + "* }";
 }
 
-func get_named_type(ref c: Compiler, type_id: Int) -> NamedTypeInfo {
-    if (type_id < 100 || c.named_type_ids is null) { return NamedTypeInfo(); }
-    return c.named_type_ids.lookup("" + type_id);
+func get_named_type(ref c: Compiler, type_id: Int) -> Optional(NamedTypeInfo) {
+    if (type_id < 100) { return null; }
+
+    return c.named_type_ids.lookup(type_id);
 }
 
 func get_repr_type(ref c: Compiler, type_id: Int) -> Int {
+    if (type_id < 100) { return type_id; }
+
     let current: Int = type_id;
-    let depth: Int = 0;
-    while (depth < 64) {
-        let info: NamedTypeInfo = get_named_type(ref c, current);
-        if (!has_named_type(info) || info.underlying_type == current) { return current; }
+    for (let depth: Int = 0; depth < 64; depth++) {
+        let info: Optional(NamedTypeInfo) = get_named_type(ref c, current);
+        if (!(info is !null) || info.underlying_type == current) { return current; }
+
         current = info.underlying_type;
-        depth += 1;
     }
+
     throw_internal_compiler_error(no_position(), "Named type representation is recursive.");
     return TYPE_POISON;
 }
 
-func same_repr_type(ref c: Compiler, left: Int, right: Int) -> Bool {
-    return get_repr_type(ref c, left) == get_repr_type(ref c, right);
+func is_union_type(ref c: Compiler, type_id: Int) -> Bool {
+// layout and conversion probes need only membership, avoid copying metadata there
+    return type_id >= 100 && c.union_types.contains_key(type_id);
 }
 
-func resolve_named_type(ref c: Compiler, info: NamedTypeInfo) -> Int {
-    if (!has_named_type(info)) { return TYPE_POISON; }
+func get_union_type(ref c: Compiler, type_id: Int) -> Optional(UnionInfo) {
+    if (type_id < 100 || c.union_types.length() == 0) {
+        return null;
+    }
+
+    let info: UnionInfo = c.union_types.get(type_id)?;
+    catch(err) { return null; }
+
+    return info;
+}
+
+func add_union_member(ref c: Compiler, members: Vector(Int), type_id: Int, pos: Position) -> Bool {
+// aliases have already resolved, distinct named types keep their own identity
+    if (type_id == TYPE_POISON) { return false; }
+    if (type_id == TYPE_AUTO || type_id == TYPE_VOID || is_fallible_type(ref c, type_id)) {
+        throw_type_error(pos, "Union members must be value types, got " + get_type_name(ref c, type_id) + ".");
+        return false;
+    }
+
+    let found_nested: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_nested is !null) {
+        let nested: UnionInfo = found_nested;
+        for (let i: Int = 0; i < nested.members.length(); i++) {
+            if (!add_union_member(ref c, members, nested.members[i], pos)) { return false; }
+        }
+
+        return true;
+    }
+
+    for (let i: Int = 0; i < members.length(); i++) {
+        if (members[i] == type_id) { return true; }
+    }
+
+    members.append(type_id);
+
+    return true;
+}
+
+func union_member_index(ref c: Compiler, union_type: Int, member_type: Int) -> Int {
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, union_type);
+    if (found_union is null) { return -1; }
+
+    let union: UnionInfo = found_union;
+    for (let i: Int = 0; i < union.members.length(); i++) {
+        if (union.members[i] == member_type) { return i; }
+    }
+
+    return -1;
+}
+
+func union_member_target(ref c: Compiler, target: Int, source: Int) -> Int {
+// prefer identity, then allow one ordinary class upcast, numeric and nominal conversions stay explicit
+    if (union_member_index(ref c, target, source) >= 0) { return source; }
+    if (get_named_type(ref c, source) is !null) { return 0; }
+
+    let origin = c.struct_id_map.lookup(source);
+    if (origin is null || !origin.is_class) { return 0; }
+
+    let found = get_union_type(ref c, target);
+    if (found is null) { return 0; }
+
+    let union: UnionInfo = found;
+    let candidate = 0;
+
+    for (let i = 0; i < union.members.length(); i++) {
+        let member = union.members[i];
+        let info = c.struct_id_map.lookup(member);
+        let accepts = false;
+        if (info is !null) {
+            accepts = (info.is_class && is_subclass(ref c, source, member)) ||
+                (info.is_interface && implements_interface(ref c, source, member));
+        }
+
+        if accepts {
+            if (candidate != 0) { return TYPE_POISON; }
+
+            candidate = member;
+        }
+    }
+
+    return candidate;
+}
+
+func union_accepts_type(ref c: Compiler, target_type: Int, source_type: Int) -> Bool {
+    if (target_type == source_type) { return true; }
+    if (!is_union_type(ref c, target_type)) { return false; }
+
+    let found_source: Optional(UnionInfo) = get_union_type(ref c, source_type);
+    if (found_source is null) {
+        let member = union_member_target(ref c, target_type, source_type);
+        return member != 0 && member != TYPE_POISON;
+    }
+
+    let source: UnionInfo = found_source;
+    for (let i: Int = 0; i < source.members.length(); i++) {
+        let member = union_member_target(ref c, target_type, source.members[i]);
+        if (member == 0 || member == TYPE_POISON) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+func union_vector_target(ref c: Compiler, target: Int, node: NodeID, pos: Position) -> Int {
+// one container arm supplies context for [], multiple arms need an exact match
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, target);
+    if (found_union is null) {
+        throw_type_error(pos, "Expected a union type.");
+        return TYPE_POISON;
+    }
+
+    let union: UnionInfo = found_union;
+    let candidate: Int = 0;
+    let count: Int = 0;
+    for (let i: Int = 0; i < union.members.length(); i++) {
+        let member: Int = union.members[i];
+        let array = c.array_info_map.lookup(member);
+        if ((c.vector_base_map.lookup(member) is !null) || ((array is !null) && array.size >= 0)) {
+            candidate = member;
+            count++;
+        }
+    }
+
+    if (count == 1) { return candidate; }
+
+    let inferred: Int = get_expr_type(ref c, node);
+    if (inferred != 0 && union_member_index(ref c, target, inferred) >= 0) {
+        return inferred;
+    }
+
+    throw_type_error(pos, "Cannot infer a container member for " + get_type_name(ref c, target) + ".");
+
+    return TYPE_POISON;
+}
+
+func union_map_target(ref c: Compiler, target: Int, node: NodeID, pos: Position) -> Int {
+// the annotated union chooses a typed dictionary before any keys are lowered
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, target);
+    if (found_union is null) {
+        throw_type_error(pos, "Expected a union type.");
+        return TYPE_POISON;
+    }
+
+    let union: UnionInfo = found_union;
+    let candidate = 0;
+    let count = 0;
+
+    for (let i = 0; i < union.members.length(); i++) {
+        let member = get_repr_type(ref c, union.members[i]);
+        let info = c.struct_id_map.lookup(member);
+        let template: Optional(GenericTemplate) = c.generic_instance_templates.lookup("" + member);
+        let dynamic = (info is !null) && (info.name == "Dict" || info.name == "dict.Dict");
+        let typed = (template is !null) && (template.name == "Dict" || template.name.ends_with(".Dict"));
+        if (dynamic || typed) {
+            candidate = union.members[i];
+            count++;
+        }
+    }
+
+    if (count == 1) { return candidate; }
+
+    let inferred = get_expr_type(ref c, node);
+    if (count > 1 && inferred != 0 && union_member_index(ref c, target, inferred) >= 0) { return inferred; }
+
+    throw_type_error(pos, "Cannot infer a dictionary member for " + get_type_name(ref c, target) + ".");
+
+    return TYPE_POISON;
+}
+
+func get_union_layout(ref c: Compiler, type_id: Int) -> UnionLayout {
+// the tag selects the live member; the payload reserves its size and alignment
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is null) { return UnionLayout(valid=false, size=0, alignment=0, payload_offset=0, payload_type=0, payload_count=0); }
+
+    let union: UnionInfo = found_union;
+
+    let payload_size: Int = 0;
+    let payload_align: Int = 1;
+    for (let i: Int = 0; i < union.members.length(); i++) {
+        let member: Int = union.members[i];
+        // Null has no payload, its tag distinguishes it from nullable members.
+        if (member != TYPE_NULL) {
+            let size: Int = get_type_size_bytes(ref c, member);
+            let alignment: Int = get_type_align_bytes(ref c, member);
+            if (size > payload_size) { payload_size = size; }
+            if (alignment > payload_align) { payload_align = alignment; }
+        }
+    }
+
+    let carrier: Int = TYPE_BYTE;
+    if (payload_align == 2) { carrier = TYPE_UINT16; }
+    else if (payload_align == 4) { carrier = TYPE_UINT32; }
+    else if (payload_align == 8) { carrier = TYPE_UINT64; }
+    else if (payload_align == 16) { carrier = TYPE_UINT128; }
+    else if (payload_align != 1) {
+        throw_type_error(union.pos, "Unsupported union payload alignment.");
+        return UnionLayout(valid=false, size=0, alignment=0, payload_offset=0, payload_type=0, payload_count=0);
+    }
+
+    let carrier_size: Int = get_type_size_bytes(ref c, carrier);
+    let alignment: Int = payload_align;
+    if (alignment < 4) { alignment = 4; }
+
+    let offset: Int = align_to(4, payload_align);
+    if (payload_size < 0 || payload_size > 2147483647 - carrier_size - offset - alignment) {
+        throw_type_error(union.pos, "Union storage exceeds the supported size.");
+        return UnionLayout(valid=false, size=0, alignment=0, payload_offset=0, payload_type=0, payload_count=0);
+    }
+
+    let count: Int = (payload_size + carrier_size - 1) / carrier_size;
+    let size: Int = align_to(offset + count * carrier_size, alignment);
+
+    return UnionLayout(valid=true, size=size, alignment=alignment,
+        payload_offset=offset, payload_type=carrier, payload_count=count);
+}
+
+func get_union_llvm_storage(ref c: Compiler, type_id: Int) -> String {
+    let layout: UnionLayout = get_union_layout(ref c, type_id);
+    if (!layout.valid) { return "void"; }
+
+    return "{ i32, [" + layout.payload_count + " x " + get_llvm_type_str(ref c, layout.payload_type) + "] }";
+}
+
+func type_key_before(left: String, right: String) -> Bool {
+    let count: Int = left.length();
+    if (right.length() < count) { count = right.length(); }
+    for (let i: Int = 0; i < count; i++) {
+        if (left[i] != right[i]) { return left[i] < right[i]; }
+    }
+
+    return left.length() < right.length();
+}
+
+func get_union_type_id(ref c: Compiler, members: Vector(Int), pos: Position) -> Int {
+// sort by type spelling in the ABI, discovery order must not change a union's tag order
+    if (members.length() == 0) {
+        throw_type_error(pos, "A union must contain a value type.");
+        return TYPE_POISON;
+    }
+
+    if (members.length() == 1) { return members[0]; }
+
+    let keys: Vector(String) = [];
+    let i: Int = 0;
+    for (; i < members.length(); i++) {
+        keys.append(mangle_type(ref c, members[i]));
+    }
+
+    for (i = 1; i < members.length(); i++) {
+        let member: Int = members[i];
+        let key: String = keys[i];
+        let j: Int = i;
+        while (j > 0 && type_key_before(key, keys[j - 1])) {
+            members[j] = members[j - 1];
+            keys[j] = keys[j - 1];
+            j--;
+        }
+
+        members[j] = member;
+        keys[j] = key;
+    }
+
+    let key: String = "U" + members.length() + "_";
+    for (i = 0; i < keys.length(); i++) {
+        key += "" + keys[i].length() + "_" + keys[i];
+    }
+
+    let cached: Optional(SymbolInfo) = c.union_cache.lookup(key);
+    if ((cached is !null)) { return cached.type; }
+
+    let type_id: Int = c.type_counter;
+    c.type_counter++;
+    c.union_types.put(type_id, UnionInfo(members=members, key=key, pos=pos));
+    c.union_cache.put(key, SymbolInfo(type=type_id, reg="", origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
+    c.type_revision++;
+
+    return type_id;
+}
+
+func instantiate_alias(ref c: Compiler, template: GenericTemplate, concrete: Vector(Struct), key: String, pos: Position) -> Int {
+// reuse the template's import context, T belongs to this alias even when its caller has a T
+    if (c.generic_depth >= 64) {
+        throw_type_error(pos, "Generic instantiation depth exceeds 64.");
+        return TYPE_POISON;
+    }
+
+    c.generic_instances.put(key, SymbolInfo(type=TYPE_POISON, reg="", origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
+    c.generic_depth++;
+    let bindings: Dict(String, SymbolInfo) = generic_bindings(template.type_params, concrete);
+    if (!check_generic_constraints(ref c, template, bindings, concrete, pos)) {
+        c.generic_depth--;
+        c.generic_instances.remove(key);
+
+        return TYPE_POISON;
+    }
+
+    let old_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
+    let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
+    let decl: TypeDeclNode = get_type_decl_node(ref c.arena, template.node);
+    let target: Int = resolve_type(ref c, decl.target_type);
+
+    c.generic_depth--;
+    restore_generic_context(ref c, previous, old_bindings);
+
+    if (target == TYPE_AUTO) {
+        throw_type_error(decl.pos, "A type declaration cannot use Auto as its underlying type.");
+        target = TYPE_POISON;
+    }
+
+    if (target == TYPE_POISON) {
+        c.generic_instances.remove(key);
+        return TYPE_POISON;
+    }
+
+    c.generic_instances.put(key, SymbolInfo(type=target, reg="", origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
+    return target;
+}
+
+func resolve_named_type(ref c: Compiler, found: Optional(NamedTypeInfo)) -> Int {
+    if (found is null) { return TYPE_POISON; }
+
+    let info: NamedTypeInfo = found;
     if (info.resolved) { return info.type_id; }
     if (info.resolving) {
         throw_type_error(info.pos, "Type declaration for '" + info.name + "' is recursive.");
@@ -1276,8 +1692,10 @@ func resolve_named_type(ref c: Compiler, info: NamedTypeInfo) -> Int {
         if (target == TYPE_AUTO) {
             throw_type_error(info.pos, "A type declaration cannot use Auto as its underlying type.");
         }
+
         info.type_id = TYPE_POISON;
         store_named_type(ref c, info);
+
         return TYPE_POISON;
     }
 
@@ -1299,19 +1717,28 @@ func resolve_named_type(ref c: Compiler, info: NamedTypeInfo) -> Int {
         }
         info.underlying_type = target;
     }
+
     info.resolved = true;
     store_named_type(ref c, info);
+
     return info.type_id;
 }
 
 func get_llvm_type_str(ref c: Compiler, type_id: Int) -> String {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return get_llvm_type_str(ref c, named.underlying_type);
     }
+
+    let union: Bool = is_union_type(ref c, type_id);
+    if (union) {
+        return get_union_llvm_storage(ref c, type_id);
+    }
+    if (type_id == TYPE_NULL) { return "i8*"; }
     if (type_id == TYPE_INT) {
         return "i32";
     }
+
     if (type_id == TYPE_LONG) {
         return "i64";
     }
@@ -1326,6 +1753,7 @@ func get_llvm_type_str(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_STRING) {
         return "%struct.$String*";
     }
+
     if (type_id == TYPE_CHAR) {
         return "i32";
     }
@@ -1340,6 +1768,7 @@ func get_llvm_type_str(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_GENERIC_ENUM) {
         return "i32";
     }
+
     if (type_id == TYPE_ANYPTR) {
         return "i8*";
     }
@@ -1359,6 +1788,7 @@ func get_llvm_type_str(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_UINT16) {
         return "i16";
     }
+
     if (type_id == TYPE_UINT32){ return "i32"; }
     if (type_id == TYPE_UINT64) {
         return "i64";
@@ -1371,35 +1801,37 @@ func get_llvm_type_str(ref c: Compiler, type_id: Int) -> String {
         return get_size_llvm_type();
     }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
-    if (has_array_info(arr_info)) {
+    let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((arr_info is !null)) {
         if (arr_info.size == -1) {
             return arr_info.llvm_name + "*";
         }
+
         return arr_info.llvm_name;
     }
 
     if (type_id >= 100) {
-        let f_info: SymbolInfo = c.func_ret_map.lookup("" + type_id);
-        if (has_symbol(f_info)) {
+        let f_info: Optional(SymbolInfo) = c.func_ret_map.lookup(type_id);
+        if ((f_info is !null)) {
             return "i8*";
         }
 
-        let m_info: SymbolInfo = c.method_ret_map.lookup("" + type_id);
-        if (has_symbol(m_info)) {
+        let m_info: Optional(SymbolInfo) = c.method_ret_map.lookup(type_id);
+        if ((m_info is !null)) {
             return "i8*";
         }
 
-        let ptr_info: SymbolInfo = c.ptr_base_map.lookup("" + type_id);
-        if (has_symbol(ptr_info)) {
+        let ptr_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(type_id);
+        if ((ptr_info is !null)) {
             if (ptr_info.type == TYPE_VOID) {
                 return "i8*";
             }
+
             return get_llvm_type_str(ref c, ptr_info.type) + "*";
         }
 
-        let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
-        if (has_struct(s_info)) {
+        let s_info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+        if ((s_info is !null)) {
             if (s_info.is_enum) {
                 return "i32";
             }
@@ -1407,20 +1839,23 @@ func get_llvm_type_str(ref c: Compiler, type_id: Int) -> String {
             if (s_info.is_class) {
                 return s_info.llvm_name + "*";
             }
+
             return s_info.llvm_name;
         }
 
-        let v_info: SymbolInfo = c.vector_base_map.lookup("" + type_id);
-        if (has_symbol(v_info)) {
+        let v_info: Optional(SymbolInfo) = c.vector_base_map.lookup(type_id);
+        if ((v_info is !null)) {
             return get_vector_llvm_type(ref c, v_info.type) + "*";
         }
 
-        let fll_info: SymbolInfo = c.fallible_base_map.lookup("" + type_id);
-        if (has_symbol(fll_info)) {
+        let fll_info: Optional(SymbolInfo) = c.fallible_base_map.lookup(type_id);
+        if ((fll_info is !null)) {
             if (fll_info.type == TYPE_VOID) {
                 return "{ i1, { i64, i32 } }";
             }
+
             let elem_ty: String = get_llvm_type_str(ref c, fll_info.type);
+
             return "{ i1, { i64, i32 }, " + elem_ty + " }";
         }
     }
@@ -1430,8 +1865,21 @@ func get_llvm_type_str(ref c: Compiler, type_id: Int) -> String {
 }
 
 func get_type_name(ref c: Compiler, type_id: Int) -> String {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) { return named.name; }
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) { return named.name; }
+
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is !null) {
+        let union: UnionInfo = found_union;
+        let name: String = "";
+        for (let i: Int = 0; i < union.members.length(); i++) {
+            if (i > 0) { name += " | "; }
+            name += get_type_name(ref c, union.members[i]);
+        }
+
+        return "(" + name + ")";
+    }
+
     if (type_id == TYPE_INT) {
         return "Int";
     }
@@ -1445,6 +1893,7 @@ func get_type_name(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_BOOL) {
         return "Bool";
     }
+
     if (type_id == TYPE_VOID) {
         return "Void";
     }
@@ -1455,9 +1904,10 @@ func get_type_name(ref c: Compiler, type_id: Int) -> String {
         return "Char";
     }
     if (type_id == TYPE_NULL) {
-        return "null";
+        return "Null";
     }
     if (type_id == TYPE_NULLPTR){ return "nullptr"; }
+
     if (type_id == TYPE_POISON) {
         return "Poison";
     }
@@ -1471,6 +1921,7 @@ func get_type_name(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_GENERIC_METHOD) {
         return "Method";
     }
+
     if (type_id == TYPE_GENERIC_ENUM) { return "Enum"; }
     if (type_id == TYPE_AUTO) {
         return "Auto";
@@ -1495,6 +1946,7 @@ func get_type_name(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_UINT32) {
         return "UInt32";
     }
+
     if (type_id == TYPE_UINT64) {
         return "UInt64";
     }
@@ -1510,81 +1962,89 @@ func get_type_name(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_UINTSIZE){ return "UIntSize"; }
 
     if (type_id >= 100) {
-        let generic_name: StringConstant = c.generic_type_names.lookup("" + type_id);
-        if (has_string_constant(generic_name)) { return generic_name.value; }
+        let generic_name: Optional(StringConstant) = c.generic_type_names.lookup("" + type_id);
+        if ((generic_name is !null)) { return generic_name.value; }
 
-        let f_info: SymbolInfo = c.func_ret_map.lookup("" + type_id);
-        if (has_symbol(f_info)) {
+        let f_info: Optional(SymbolInfo) = c.func_ret_map.lookup(type_id);
+        if ((f_info is !null)) {
+            let meta_f_info: SymbolInfo = f_info;
             let sig: String = "Function(";
             let a_idx: Int = 0;
-            if (f_info.func_arg_types is !null) {
-                let len: Int = f_info.func_arg_types.length();
+            if (meta_f_info.func_arg_types is !null) {
+                let len: Int = meta_f_info.func_arg_types.length();
                 while (a_idx < len) {
-                    let a_node: TypeListNode = f_info.func_arg_types[a_idx];
+                    let a_node: TypeListNode = meta_f_info.func_arg_types[a_idx];
                     if (a_idx > 0) { sig += ", "; }
-                    if (f_info.arg_names is !null && a_idx < f_info.arg_names.length() && f_info.arg_names[a_idx].length() > 0) {
-                        sig += f_info.arg_names[a_idx] + ": ";
+                    if (a_idx < meta_f_info.arg_names.length() && meta_f_info.arg_names[a_idx].length() > 0) {
+                        sig += meta_f_info.arg_names[a_idx] + ": ";
                     }
                     if (a_node.pass_mode == PARAM_REF) { sig += "ref "; }
-                    if (f_info.variadic_param == a_idx + 1) {
-                        let pack: ArrayInfo = c.array_info_map.lookup("" + a_node.type);
+                    if (meta_f_info.variadic_param == a_idx + 1) {
+                        let pack: Optional(ArrayInfo) = c.array_info_map.lookup(a_node.type);
+                        if (pack is null) { return "<invalid callable>"; }
                         sig += get_type_name(ref c, pack.base_type) + "...";
                     } else {
                         sig += get_type_name(ref c, a_node.type);
                     }
+
                     a_idx += 1;
                 }
             }
-            sig += ") -> " + get_type_name(ref c, f_info.type);
+
+            sig += ") -> " + get_type_name(ref c, meta_f_info.type);
             return sig;
         }
 
-        let m_info: SymbolInfo = c.method_ret_map.lookup("" + type_id);
-        if (has_symbol(m_info)) {
+        let m_info: Optional(SymbolInfo) = c.method_ret_map.lookup(type_id);
+        if ((m_info is !null)) {
+            let meta_m_info: SymbolInfo = m_info;
             let sig: String = "Method(";
             let a_idx: Int = 0;
-            if (m_info.func_arg_types is !null) {
-                let len: Int = m_info.func_arg_types.length();
+            if (meta_m_info.func_arg_types is !null) {
+                let len: Int = meta_m_info.func_arg_types.length();
                 while (a_idx < len) {
-                    let a_node: TypeListNode = m_info.func_arg_types[a_idx];
+                    let a_node: TypeListNode = meta_m_info.func_arg_types[a_idx];
                     if (a_idx > 0) { sig += ", "; }
-                    if (m_info.arg_names is !null && a_idx < m_info.arg_names.length() && m_info.arg_names[a_idx].length() > 0) {
-                        sig += m_info.arg_names[a_idx] + ": ";
+                    if (a_idx < meta_m_info.arg_names.length() && meta_m_info.arg_names[a_idx].length() > 0) {
+                        sig += meta_m_info.arg_names[a_idx] + ": ";
                     }
                     if (a_node.pass_mode == PARAM_REF) { sig += "ref "; }
-                    if (m_info.variadic_param == a_idx + 1) {
-                        let pack: ArrayInfo = c.array_info_map.lookup("" + a_node.type);
+                    if (meta_m_info.variadic_param == a_idx + 1) {
+                        let pack: Optional(ArrayInfo) = c.array_info_map.lookup(a_node.type);
+                        if (pack is null) { return "<invalid callable>"; }
                         sig += get_type_name(ref c, pack.base_type) + "...";
                     } else {
                         sig += get_type_name(ref c, a_node.type);
                     }
+
                     a_idx += 1;
                 }
             }
-            sig += ") -> " + get_type_name(ref c, m_info.type);
+
+            sig += ") -> " + get_type_name(ref c, meta_m_info.type);
             return sig;
         }
 
-        let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
-        if (has_struct(s_info)) { return s_info.name; }
+        let s_info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+        if ((s_info is !null)) { return s_info.name; }
 
-        let ptr_info: SymbolInfo = c.ptr_base_map.lookup("" + type_id);
-        if (has_symbol(ptr_info)) {
+        let ptr_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(type_id);
+        if ((ptr_info is !null)) {
             return "Ptr<" + get_type_name(ref c, ptr_info.type) + ">";
         }
 
-        let v_info: SymbolInfo = c.vector_base_map.lookup("" + type_id);
-        if (has_symbol(v_info)) {
+        let v_info: Optional(SymbolInfo) = c.vector_base_map.lookup(type_id);
+        if ((v_info is !null)) {
             return "Vector(" + get_type_name(ref c, v_info.type) + ")";
         }
 
-        let fll_info: SymbolInfo = c.fallible_base_map.lookup("" + type_id);
-        if (has_symbol(fll_info)) {
+        let fll_info: Optional(SymbolInfo) = c.fallible_base_map.lookup(type_id);
+        if ((fll_info is !null)) {
             return get_type_name(ref c, fll_info.type) + "?";
         }
 
-        let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
-        if (has_array_info(arr_info)) {
+        let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+        if ((arr_info is !null)) {
             return get_type_name(ref c, arr_info.base_type) + "[" + arr_info.size + "]";
         }
     }
@@ -1593,135 +2053,217 @@ func get_type_name(ref c: Compiler, type_id: Int) -> String {
 }
 
 func is_pointer_type(ref c: Compiler, type_id: Int) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    if (type_id < 100) { return type_id == TYPE_NULLPTR || type_id == TYPE_ANYPTR; }
+
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return is_pointer_type(ref c, named.underlying_type);
     }
-    if (type_id == TYPE_NULLPTR || type_id == TYPE_ANYPTR) { return true; }
 
-    if (type_id >= 100) {
-        let key: String = "" + type_id;
-        let info: SymbolInfo = c.ptr_base_map.lookup(key);
-        if (has_symbol(info)) { return true; }
-    }
-
-    return false;
+    return c.ptr_base_map.contains_key(type_id);
 }
 
 func is_fallible_type(ref c: Compiler, type_id: Int) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    if (type_id < 100) { return false; }
+
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return is_fallible_type(ref c, named.underlying_type);
     }
-    if (type_id >= 100) {
-        if (c.fallible_base_map is null) { return false; }
-        let key: String = "" + type_id;
-        let info: SymbolInfo = c.fallible_base_map.lookup(key);
-        if (has_symbol(info)) { return true; }
-    }
-    return false;
+
+    return c.fallible_base_map.contains_key(type_id);
 }
 
 func is_error_type(ref c: Compiler, type_id: Int) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    if (type_id < 100) { return type_id == TYPE_ANY_ERROR; }
+
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return is_error_type(ref c, named.underlying_type);
     }
-    if (type_id == TYPE_ANY_ERROR) { return true; }
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    return has_struct(info) && info.is_enum && info.is_error;
+
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+
+    return (info is !null) && info.is_enum && info.is_error;
 }
 
 func get_inner_fallible_type(ref c: Compiler, type_id: Int) -> Int {
     if (type_id >= 100) {
-        let key: String = "" + type_id;
-        let info: SymbolInfo = c.fallible_base_map.lookup(key);
-        if (has_symbol(info)) { return info.type; }
+        let info: Optional(SymbolInfo) = c.fallible_base_map.lookup(type_id);
+        if ((info is !null)) { return info.type; }
     }
+
     return TYPE_POISON;
 }
 
 func is_void_ptr(ref c: Compiler, type_id: Int) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    if (type_id < 100) { return type_id == TYPE_ANYPTR; }
+
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return is_void_ptr(ref c, named.underlying_type);
     }
-    if (type_id == TYPE_ANYPTR) { return true; }
-    if (type_id >= 100) {
-        let base_info: SymbolInfo = c.ptr_base_map.lookup("" + type_id);
-        if (has_symbol(base_info) && base_info.type == TYPE_VOID) { return true; }
-    }
-    return false;
+
+    let base_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(type_id);
+
+    return (base_info is !null) && base_info.type == TYPE_VOID;
 }
 
 func is_value_struct(ref c: Compiler, type_id: Int) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
-        return is_value_struct(ref c, named.underlying_type);
-    }
     if (type_id < 100) { return false; }
 
-    if (c.struct_id_map is null) { return false; }
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    return has_struct(info) && !info.is_class && !info.is_enum && !info.is_interface;
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
+        return is_value_struct(ref c, named.underlying_type);
+    }
+
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+
+    return (info is !null) && !info.is_class && !info.is_enum && !info.is_interface;
 }
 
 func is_ref_type(ref c: Compiler, type_id: Int) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    // builtin IDs have no declaration metadata, avoid constructing empty named records.
+    if (type_id < 100) {
+        return type_id == TYPE_STRING || type_id == TYPE_GENERIC_STRUCT || type_id == TYPE_GENERIC_FUNCTION ||
+               type_id == TYPE_GENERIC_CLASS || type_id == TYPE_GENERIC_METHOD;
+    }
+
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return is_ref_type(ref c, named.underlying_type);
     }
-    if (type_id == TYPE_STRING) { return true; }
-    if (type_id == TYPE_GENERIC_STRUCT) { return true; }
-    if (type_id == TYPE_GENERIC_FUNCTION) { return true; }
-    if (type_id == TYPE_GENERIC_CLASS) { return true; }
-    if (type_id == TYPE_GENERIC_METHOD) { return true; }
 
-    if (type_id >= 100) {
-        if (c.array_info_map is !null) {
-            let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
-            if (has_array_info(arr_info)) {
-                return arr_info.size == -1;
-            }
+    let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((arr_info is !null)) {
+        return arr_info.size == -1;
+    }
+
+    let s_info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if ((s_info is !null)) {
+        if (s_info.is_enum) { return false; }
+
+        return s_info.is_class || s_info.is_interface;
+    }
+
+    return c.vector_base_map.contains_key(type_id) || c.func_ret_map.contains_key(type_id) ||
+           c.method_ret_map.contains_key(type_id);
+}
+
+func needs_native_check(ref c: Compiler, type_id: Int) -> Bool {
+// inline storage can carry non-null references even when its outer type is a value
+    if (is_ref_type(ref c, type_id)) { return true; }
+
+    let repr = get_repr_type(ref c, type_id);
+    if (repr == TYPE_CHAR) { return true; }
+    if (is_union_type(ref c, repr)) { return true; }
+    if (is_fallible_type(ref c, repr)) {
+        return needs_native_check(ref c, get_inner_fallible_type(ref c, repr));
+    }
+
+    let array = c.array_info_map.lookup(repr);
+    if (array is !null && array.size >= 0) {
+        return needs_native_check(ref c, array.base_type);
+    }
+    if (is_value_struct(ref c, repr)) {
+        let info = c.struct_id_map.lookup(repr);
+        for (let i = 0; info is !null && i < info.fields.length(); i++) {
+            let field: FieldInfo = info.fields[i];
+            if (needs_native_check(ref c, field.type)) { return true; }
         }
-        if (c.struct_id_map is !null) {
-            let s_info: StructInfo = c.struct_id_map.lookup("" + type_id);
-            if (has_struct(s_info)) {
-                if (s_info.is_enum) { return false; }
-                return s_info.is_class || s_info.is_interface;
-            }
-        }
-        if (c.vector_base_map is !null && has_symbol(c.vector_base_map.lookup("" + type_id))) {
-            return true;
-        }
-        if (c.func_ret_map is !null && has_symbol(c.func_ret_map.lookup("" + type_id))) { return true; }
-        if (c.method_ret_map is !null && has_symbol(c.method_ret_map.lookup("" + type_id))) {
-            return true;
-        }
+    }
+
+    return false;
+}
+
+func needs_raw_bool_check(ref c: Compiler, type_id: Int) -> Bool {
+// bool bytes must be checked before an aggregate load narrows them to logical bits
+    let repr = get_repr_type(ref c, type_id);
+    if (repr == TYPE_BOOL || is_fallible_type(ref c, repr)) { return true; }
+    if (is_ref_type(ref c, type_id) || is_pointer_type(ref c, type_id)) { return false; }
+
+    let union = get_union_type(ref c, repr);
+
+    let i = 0;
+    for (; union is !null && i < union.members.length(); i++) {
+        if (needs_raw_bool_check(ref c, union.members[i])) { return true; }
+    }
+
+    let array = c.array_info_map.lookup(repr);
+    if (array is !null && array.size >= 0) {
+        return needs_raw_bool_check(ref c, array.base_type);
+    }
+
+    // enum members describe constants of the same type; they are not stored fields.
+    if (!is_value_struct(ref c, repr)) { return false; }
+
+    let info = c.struct_id_map.lookup(repr);
+    for (i = 0; info is !null && i < info.fields.length(); i++) {
+        let field: FieldInfo = info.fields[i];
+        if (needs_raw_bool_check(ref c, field.type)) { return true; }
     }
 
     return false;
 }
 
 func needs_drop(ref c: Compiler, type_id: Int) -> Bool {
+    if (type_id < 100) { return is_ref_type(ref c, type_id); }
+    if (type_id > c.type_counter) {
+        return type_needs_drop(ref c, type_id);
+    }
+
+    // declarations can gain fields while generic instances are being completed.
+    // the stamp also covers new pointer, array and callable IDs.
+    let stamp: Int = c.type_revision + c.type_counter + 1;
+    while (c.drop_cache.length() <= type_id) { c.drop_cache.append(0); }
+
+    let cached: Int = c.drop_cache[type_id];
+    if (cached == stamp) { return true; }
+    if (cached == -stamp) { return false; }
+
+    let result: Bool = type_needs_drop(ref c, type_id);
+    if result { c.drop_cache[type_id] = stamp; }
+    else { c.drop_cache[type_id] = -stamp; }
+
+    return result;
+}
+
+func needs_dll_drop(ref c: Compiler, type_id: Int, is_const: Bool) -> Bool {
+// source globals have static initializers; only mutable slots can acquire new owners
+    return c.is_shared && get_target_os() == sys.Os.Windows && !is_const && needs_drop(ref c, type_id);
+}
+
+func type_needs_drop(ref c: Compiler, type_id: Int) -> Bool {
+    let repr: Int = get_repr_type(ref c, type_id);
+    if (repr != type_id) { return needs_drop(ref c, repr); }
+
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is !null) {
+        let union: UnionInfo = found_union;
+        for (let i: Int = 0; i < union.members.length(); i++) {
+            if (needs_drop(ref c, union.members[i])) { return true; }
+        }
+
+        return false;
+    }
+
     if (is_ref_type(ref c, type_id)) { return true; }
     if (is_fallible_type(ref c, type_id)) {
         return needs_drop(ref c, get_inner_fallible_type(ref c, type_id));
     }
-    let arr_info: ArrayInfo = ArrayInfo();
-    if (c.array_info_map is !null) { arr_info = c.array_info_map.lookup("" + type_id); }
-    if (has_array_info(arr_info) && arr_info.size >= 0) {
+
+    let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((arr_info is !null) && arr_info.size >= 0) {
         return needs_drop(ref c, arr_info.base_type);
     }
     if (is_value_struct(ref c, type_id)) {
-        let info: StructInfo = c.struct_id_map.lookup("" + get_repr_type(ref c, type_id));
-        let i: Int = 0;
-        while (has_struct(info) && info.fields is !null && i < info.fields.length()) {
+        let info: Optional(StructInfo) = c.struct_id_map.lookup(get_repr_type(ref c, type_id));
+        for (let i: Int = 0; (info is !null) && i < info.fields.length(); i++) {
             let field: FieldInfo = info.fields[i];
             if (needs_drop(ref c, field.type)) { return true; }
-            i += 1;
         }
     }
+
     return false;
 }
 
@@ -1762,125 +2304,131 @@ func is_small_primitive_type(t: Int) -> Bool {
 }
 
 func is_nullable_reference_type(ref c: Compiler, t: Int) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, t);
-    if (has_named_type(named)) {
-        return is_nullable_reference_type(ref c, named.underlying_type);
+// inactive storage may contain zero bits, source values still need an explicit Null member
+    return get_repr_type(ref c, t) == TYPE_NULL || union_member_index(ref c, t, TYPE_NULL) >= 0;
+}
+
+func has_reference_storage(ref c: Compiler, t: Int) -> Bool {
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, t);
+    if ((named is !null)) {
+        return has_reference_storage(ref c, named.underlying_type);
     }
-    if (t == TYPE_STRING || t == TYPE_ANYPTR || t == TYPE_NULLPTR ||
+    if (t == TYPE_NULL || t == TYPE_STRING || t == TYPE_ANYPTR || t == TYPE_NULLPTR ||
         t == TYPE_GENERIC_STRUCT || t == TYPE_GENERIC_CLASS ||
         t == TYPE_GENERIC_FUNCTION || t == TYPE_GENERIC_METHOD) {
         return true;
     }
 
     if (t < 100) { return false; }
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + t);
-    if (has_array_info(arr_info)) {
+
+    let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(t);
+    if ((arr_info is !null)) {
         return arr_info.size == -1;
     }
-    if (has_symbol(c.fallible_base_map.lookup("" + t))) { return false; }
-    if (has_symbol(c.ptr_base_map.lookup("" + t))) { return true; }
-    if (has_symbol(c.vector_base_map.lookup("" + t))) { return true; }
-    if (has_symbol(c.func_ret_map.lookup("" + t))) { return true; }
-    if (has_symbol(c.method_ret_map.lookup("" + t))) { return true; }
+    if ((c.fallible_base_map.lookup(t) is !null)) { return false; }
+    if ((c.ptr_base_map.lookup(t) is !null)) { return true; }
+    if ((c.vector_base_map.lookup(t) is !null)) { return true; }
+    if ((c.func_ret_map.lookup(t) is !null)) { return true; }
+    if ((c.method_ret_map.lookup(t) is !null)) { return true; }
 
-    let s_info: StructInfo = c.struct_id_map.lookup("" + t);
-    return has_struct(s_info) && (s_info.is_class || s_info.is_interface);
+    let s_info: Optional(StructInfo) = c.struct_id_map.lookup(t);
+    return (s_info is !null) && (s_info.is_class || s_info.is_interface);
 }
 
 func get_ptr_type_id(ref c: Compiler, base_id: Int) -> Int {
     let key: String = "ptr_" + base_id;
-    let cached: SymbolInfo = c.ptr_cache.lookup(key);
-    if (has_symbol(cached)) { return cached.type; }
+    let cached: Optional(SymbolInfo) = c.ptr_cache.lookup(key);
+    if ((cached is !null)) { return cached.type; }
 
     let new_id: Int = c.type_counter;
     c.type_counter += 1;
 
-    c.ptr_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0));
-    c.ptr_base_map.put("" + new_id, SymbolInfo(reg="", type=base_id));
+    c.ptr_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
+    c.ptr_base_map.put(new_id, SymbolInfo(reg="", type=base_id, origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
 
     return new_id;
 }
 
 func get_fallible_type_id(ref c: Compiler, base_id: Int) -> Int {
     let key: String = "" + base_id;
-    let existing: SymbolInfo = c.fallible_cache.lookup(key);
-    if (has_symbol(existing)) { return existing.type; }
+    let existing: Optional(SymbolInfo) = c.fallible_cache.lookup(key);
+    if ((existing is !null)) { return existing.type; }
 
     let new_id: Int = c.type_counter;
     c.type_counter += 1;
 
-    let sym: SymbolInfo = SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, func_arg_types=null);
-    let base_sym: SymbolInfo = SymbolInfo(reg="", type=base_id, origin_type=0, is_const=false, func_arg_types=null);
+    let sym: SymbolInfo = SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, func_arg_types=[], is_const_access=false, is_ref_param=false, is_reference=false, arg_names=[], variadic_param=0);
+    let base_sym: SymbolInfo = SymbolInfo(reg="", type=base_id, origin_type=0, is_const=false, func_arg_types=[], is_const_access=false, is_ref_param=false, is_reference=false, arg_names=[], variadic_param=0);
 
     c.fallible_cache.put(key, sym);
-    c.fallible_base_map.put("" + new_id, base_sym);
+    c.fallible_base_map.put(new_id, base_sym);
 
     return new_id;
 }
 
 func get_func_type_id(ref c: Compiler, arg_types: Vector(Struct), ret_type_id: Int, variadic_param: Int, arg_names: Vector(String)) -> Int {
     let key: String = "func_" + ret_type_id + "_var_" + variadic_param;
-    let i: Int = 0;
-    while (i < arg_types.length()) {
+    for (let i: Int = 0; i < arg_types.length(); i++) {
         let arg_node: TypeListNode = arg_types[i];
         key += "_" + arg_node.pass_mode + "_" + arg_node.type;
-        if (arg_names is !null && i < arg_names.length() && arg_names[i].length() > 0) {
+        if (i < arg_names.length() && arg_names[i].length() > 0) {
             key += "_label_" + arg_names[i].length() + "_" + arg_names[i];
         }
-        i += 1;
     }
 
-    let cached: SymbolInfo = c.ptr_cache.lookup(key);
-    if (has_symbol(cached)) { return cached.type; }
+    let cached: Optional(SymbolInfo) = c.ptr_cache.lookup(key);
+    if ((cached is !null)) { return cached.type; }
+
     let new_id: Int = c.type_counter;
     c.type_counter += 1;
 
-    c.func_ret_map.put("" + new_id, SymbolInfo(reg="", type=ret_type_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param));
-    c.ptr_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param));
+    c.func_ret_map.put(new_id, SymbolInfo(reg="", type=ret_type_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param, is_const_access=false, is_ref_param=false, is_reference=false));
+    c.ptr_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param, is_const_access=false, is_ref_param=false, is_reference=false));
+
     return new_id;
 }
 
 func get_method_type_id(ref c: Compiler, arg_types: Vector(Struct), ret_type_id: Int, variadic_param: Int, arg_names: Vector(String)) -> Int {
     let key: String = "meth_" + ret_type_id + "_var_" + variadic_param;
-    let i: Int = 0;
-    while (i < arg_types.length()) {
+    for (let i: Int = 0; i < arg_types.length(); i++) {
         let arg_node: TypeListNode = arg_types[i];
         key += "_" + arg_node.pass_mode + "_" + arg_node.type;
-        if (arg_names is !null && i < arg_names.length() && arg_names[i].length() > 0) {
+        if (i < arg_names.length() && arg_names[i].length() > 0) {
             key += "_label_" + arg_names[i].length() + "_" + arg_names[i];
         }
-        i += 1;
     }
 
-    let cached: SymbolInfo = c.ptr_cache.lookup(key);
-    if (has_symbol(cached)) { return cached.type; }
+    let cached: Optional(SymbolInfo) = c.ptr_cache.lookup(key);
+    if ((cached is !null)) { return cached.type; }
+
     let new_id: Int = c.type_counter;
     c.type_counter += 1;
 
-    c.method_ret_map.put("" + new_id, SymbolInfo(reg="", type=ret_type_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param));
-    c.ptr_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param));
+    c.method_ret_map.put(new_id, SymbolInfo(reg="", type=ret_type_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param, is_const_access=false, is_ref_param=false, is_reference=false));
+    c.ptr_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, func_arg_types=arg_types, arg_names=arg_names, variadic_param=variadic_param, is_const_access=false, is_ref_param=false, is_reference=false));
+
     return new_id;
 }
 
 func get_vector_type_id(ref c: Compiler, base_id: Int) -> Int {
     let key: String = "vec_" + base_id;
-    let cached: SymbolInfo = c.vector_cache.lookup(key);
-    if (has_symbol(cached)) { return cached.type; }
+    let cached: Optional(SymbolInfo) = c.vector_cache.lookup(key);
+    if ((cached is !null)) { return cached.type; }
 
     let new_id: Int = c.type_counter;
-    c.type_drop_list.append(TypeListNode(type=new_id));
+    c.type_drop_list.append(TypeListNode(type=new_id, pass_mode=0));
     c.type_counter += 1;
 
-    c.vector_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0));
-    c.vector_base_map.put("" + new_id, SymbolInfo(reg="", type=base_id, origin_type=0));
+    c.vector_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
+    c.vector_base_map.put(new_id, SymbolInfo(reg="", type=base_id, origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
 
     return new_id;
 }
 
 func get_slice_type_id(ref c: Compiler, base_id: Int) -> Int {
     let key: String = "slice_" + base_id;
-    let cached: SymbolInfo = c.array_type_cache.lookup(key);
-    if (has_symbol(cached)) { return cached.type; }
+    let cached: Optional(SymbolInfo) = c.array_type_cache.lookup(key);
+    if ((cached is !null)) { return cached.type; }
 
     let new_id: Int = c.type_counter;
     c.type_counter += 1;
@@ -1888,8 +2436,9 @@ func get_slice_type_id(ref c: Compiler, base_id: Int) -> Int {
     let elem_ty: String = get_llvm_type_str(ref c, base_id);
     let size_ty: String = get_size_llvm_type();
     let slice_ty: String = "{ " + size_ty + ", " + size_ty + ", i8*, " + elem_ty + "**, " + size_ty + "* }";
-    c.array_type_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false));
-    c.array_info_map.put("" + new_id, ArrayInfo(base_type=base_id, size=-1, llvm_name=slice_ty));
+    c.array_type_cache.put(key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
+    c.array_info_map.put(new_id, ArrayInfo(base_type=base_id, size=-1, llvm_name=slice_ty));
+
     return new_id;
 }
 
@@ -1914,57 +2463,55 @@ func param_llvm_type(ref c: Compiler, param: TypeListNode) -> String {
 }
 
 func variadic_param_index(params: Vector(ParamNode)) -> Int {
-    let i: Int = 0;
-    while (params is !null && i < params.length()) {
+    for (let i: Int = 0; i < params.length(); i++) {
         let param: ParamNode = params[i];
         if (param.is_variadic) {
             return i + 1;
         }
-        i += 1;
     }
+
     return 0;
 }
 
 func param_defaults(params: Vector(ParamNode)) -> Vector(NodeID) {
     let defaults: Vector(NodeID) = [];
-    let i: Int = 0;
-    while (params is !null && i < params.length()) {
+    for (let i: Int = 0; i < params.length(); i++) {
         let param: ParamNode = params[i];
         defaults.append(param.default_val);
-        i += 1;
     }
+
     return defaults;
 }
 
 func callable_param_names(params: Vector(ParamNode)) -> Vector(String) {
     let names: Vector(String) = [];
     let variadic: Int = variadic_param_index(params);
-    let i: Int = 0;
-    while (params is !null && i < params.length()) {
+    for (let i: Int = 0; i < params.length(); i++) {
         let name: String = "";
         if (variadic > 0 && i + 1 > variadic) {
             let param: ParamNode = params[i];
             name = param.name_tok.value;
         }
+
         names.append(name);
-        i += 1;
     }
+
     return names;
 }
 
 func callable_arg_names(info: FuncInfo, skip: Int) -> Vector(String) {
     let names: Vector(String) = [];
     let count: Int = info.arg_types.length() - skip;
-    let i: Int = 0;
-    while (i < count) {
+    for (let i: Int = 0; i < count; i++) {
         let name: String = "";
         if (info.variadic_param > 0 && i + 1 > info.variadic_param &&
-            info.arg_names is !null && i + skip < info.arg_names.length()) {
+            i + skip < info.arg_names.length()) {
             name = info.arg_names[i + skip];
         }
+
         names.append(name);
-        i += 1;
     }
+
     return names;
 }
 
@@ -1990,20 +2537,19 @@ func get_builtin_cast_target(name: String) -> Int {
     return 0;
 }
 
-func find_named_decl(ref c: Compiler, name: String) -> NamedTypeInfo {
-    if (c.named_types is null) {
-        return NamedTypeInfo();
-    }
-    let info: NamedTypeInfo = c.named_types.lookup(c.current_package_prefix + name);
-    if (!has_named_type(info)) { info = c.named_types.lookup(name); }
-    if (!has_named_type(info) && c.current_file_type_aliases is !null) {
-        let mapped: String = c.current_file_type_aliases.lookup(name);
+func find_named_decl(ref c: Compiler, name: String) -> Optional(NamedTypeInfo) {
+    let info: Optional(NamedTypeInfo) = c.named_types.lookup(c.current_package_prefix + name);
+    if (!(info is !null)) { info = c.named_types.lookup(name); }
+    if (!(info is !null)) {
+        let mapped: Optional(String) = c.current_file_type_aliases.lookup(name);
         if (mapped is !null) { info = c.named_types.lookup(mapped); }
     }
-    if (!has_named_type(info) && c.global_type_aliases is !null) {
-        let mapped: String = c.global_type_aliases.lookup(name);
+
+    if (!(info is !null)) {
+        let mapped: Optional(String) = c.global_type_aliases.lookup(name);
         if (mapped is !null) { info = c.named_types.lookup(mapped); }
     }
+
     return info;
 }
 
@@ -2011,15 +2557,18 @@ func get_cast_target(ref c: Compiler, name: String) -> Int {
     let builtin: Int = get_builtin_cast_target(name);
     if (builtin != 0) { return builtin; }
 
-    let info: NamedTypeInfo = find_named_decl(ref c, name);
-    if (!has_named_type(info)) { return 0; }
+    let info: Optional(NamedTypeInfo) = find_named_decl(ref c, name);
+    if (!(info is !null)) { return 0; }
+
     let type_id: Int = resolve_named_type(ref c, info);
-    if (info.is_alias && has_struct(c.struct_id_map.lookup("" + type_id))) { return 0; }
+    if (info.is_alias && (c.struct_id_map.lookup(type_id) is !null)) { return 0; }
+
     return type_id;
 }
 
 func is_conversion_target(ref c: Compiler, type_id: Int) -> Bool {
-    if (has_named_type(get_named_type(ref c, type_id))) { return true; }
+    if ((get_named_type(ref c, type_id) is !null)) { return true; }
+
     return is_numeric_type(type_id) || type_id == TYPE_BOOL ||
            type_id == TYPE_CHAR || type_id == TYPE_STRING;
 }
@@ -2038,38 +2587,39 @@ func method_base_name(ref c: Compiler, node: MethodDefNode) -> String {
     return conversion_method_name(target_type);
 }
 
-func find_method(methods: Vector(Struct), name: String) -> FuncInfo {
-    let i: Int = 0;
-    while (methods is !null && i < methods.length()) {
+func find_method(methods: Vector(Struct), name: String) -> Optional(FuncInfo) {
+    for (let i: Int = 0; i < methods.length(); i++) {
         let entry: FuncInfo = methods[i];
         if (entry.base_name == name) { return entry; }
-        i += 1;
     }
-    return FuncInfo();
+
+    return null;
 }
 
-func find_class_conversion(info: StructInfo, target_type: Int) -> FuncInfo {
-    if (!has_struct(info) || !info.is_class || info.vtable is null) {
-        return FuncInfo();
+func find_class_conversion(info: Optional(StructInfo), target_type: Int) -> Optional(FuncInfo) {
+    if (info is null || !info.is_class) {
+        return null;
     }
 
+    let record: StructInfo = info;
+
     let wanted: String = conversion_method_name(target_type);
-    let i: Int = 0;
-    while (i < info.vtable.length()) {
-        let func_info: FuncInfo = info.vtable[i];
+    for (let i: Int = 0; i < record.vtable.length(); i++) {
+        let func_info: FuncInfo = record.vtable[i];
         if (func_info.base_name == wanted) { return func_info; }
-        i += 1;
     }
-    return FuncInfo();
+
+    return null;
 }
 
 func needs_explicit_cast(ref c: Compiler, source_type: Int, target_type: Int) -> Bool {
     if (source_type == target_type) { return false; }
+
     source_type = get_repr_type(ref c, source_type);
     target_type = get_repr_type(ref c, target_type);
     if (source_type == TYPE_ANY_ERROR) { source_type = TYPE_INT; }
-    let source_info: StructInfo = c.struct_id_map.lookup("" + source_type);
-    if (has_struct(source_info) && source_info.is_enum) { source_type = TYPE_INT; }
+    let source_info: Optional(StructInfo) = c.struct_id_map.lookup(source_type);
+    if ((source_info is !null) && source_info.is_enum) { source_type = TYPE_INT; }
     if (target_type == TYPE_BOOL) {
         return source_type != TYPE_BOOL;
     }
@@ -2093,12 +2643,34 @@ func needs_explicit_cast(ref c: Compiler, source_type: Int, target_type: Int) ->
     if source_unsigned {
         return source_bits >= target_bits;
     }
+
     return true;
 }
 
+func flow_type(ref c: Compiler, node: NodeID) -> Int {
+// facts describe reads, the symbol's declared type still owns its storage and drop glue
+    if (node == c.flow_skip || !has_node(node)) { return 0; }
+
+    let kind: Int = node_tag(node);
+    if (kind != NODE_VAR_ACCESS && kind != NODE_FIELD_ACCESS) { return 0; }
+
+    let path: String = format_ast_path(ref c, node);
+    let i: Int = c.flow_types.length();
+    while (i > 0) {
+        i--;
+        if (c.flow_types[i].path == path) { return c.flow_types[i].type; }
+    }
+
+    return 0;
+}
+
 func get_expr_type(ref c: Compiler, node: NodeID) -> Int {
+// each node handler keeps its own temporaries, recursive inference also runs in O0 builds
     if (!has_node(node)) { return 0; }
+
     let base: Int = node_tag(node);
+    let narrowed: Int = flow_type(ref c, node);
+    if (narrowed != 0) { return narrowed; }
 
     if (base == NODE_INT) {
         let n: IntNode = get_int_node(ref c.arena, node);
@@ -2112,449 +2684,64 @@ func get_expr_type(ref c: Compiler, node: NodeID) -> Int {
         let parsed_val: Long = string_to_long(raw_val, n.pos);
         if (raw_val.ends_with("L") || raw_val.ends_with("l")) { return TYPE_LONG; }
         if (parsed_val < -2147483648L || parsed_val > 2147483647L) { return TYPE_LONG; }
+
         return TYPE_INT;
     }
+
     if (base == NODE_STRING) { return TYPE_STRING; }
     if (base == NODE_CHAR) { return TYPE_CHAR; }
     if (base == NODE_FLOAT) {
         let fn: FloatNode = get_float_node(ref c.arena, node);
         let val_str: String = fn.tok.value;
         if (val_str.ends_with("f") || val_str.ends_with("F")) { return TYPE_FLOAT32; }
+
         return TYPE_FLOAT;
     }
+
     if (base == NODE_BOOL) { return TYPE_BOOL; }
+    if (base == NODE_IS || base == NODE_IS_NOT) { return TYPE_BOOL; }
     if (base == NODE_TYPE_LAYOUT) { return TYPE_UINTSIZE; }
     if (base == NODE_GENERIC_TYPE) {
-        let generic: GenericTypeNode = get_generic_type_node(ref c.arena, node);
-        let generic_base: Int = node_tag(generic.base_type);
-        if (generic_base == NODE_FIELD_ACCESS) {
-            let field: FieldAccessNode = get_field_access_node(ref c.arena, generic.base_type);
-
-            let owner_type: Int = get_expr_type(ref c, field.obj);
-            let owner: StructInfo = c.struct_id_map.lookup("" + owner_type);
-            if (!has_struct(owner) || !owner.is_class) { return TYPE_POISON; }
-
-            let method_template: GenericTemplate = c.generic_methods.lookup(owner.name + "_" + field.field_name);
-            if (!has_template(method_template)) { return TYPE_POISON; }
-
-            let method_types: Vector(Struct) = resolve_generic_method_args(ref c, method_template, generic.type_args, null, generic.pos);
-            if (method_types is null) { return TYPE_POISON; }
-
-            let method_info: FuncInfo = register_generic_method(ref c, method_template, owner, method_types, generic.pos);
-            if (!has_func(method_info)) { return TYPE_POISON; }
-
-            let args: Vector(Struct) = [];
-            let i: Int = 1;
-            while (i < method_info.arg_types.length()) {
-                args.append(method_info.arg_types[i]);
-                i++;
-            }
-            return get_method_type_id(ref c, args, method_info.ret_type, method_info.variadic_param, callable_arg_names(method_info, 1));
-        }
-
-        let name: String = generic_symbol_name(ref c, generic.base_type, true);
-        let template: GenericTemplate = c.generic_funcs.lookup(name);
-        if (!has_template(template)) { return TYPE_POISON; }
-
-        let types: Vector(Struct) = resolve_generic_args(ref c, template, generic.type_args, null, generic.pos);
-        if (types is null) { return TYPE_POISON; }
-        let instance: FuncInfo = register_generic_func(ref c, template, types, generic.pos);
-        if (!has_func(instance)) { return TYPE_POISON; }
-
-        return get_func_type_id(ref c, instance.arg_types, instance.ret_type, instance.variadic_param, callable_arg_names(instance, 0));
+        return expr_type_generic_type(ref c, node);
     }
 
     if (base == NODE_VAR_ACCESS) {
-        let v: VarAccessNode = get_var_access_node(ref c.arena, node);
-        let info: SymbolInfo = find_symbol(ref c, v.name_tok.value);
-        if (has_symbol(info)) { return info.type; }
-
-        let h_curr: Scope = c.hoist_scope;
-        while (h_curr.table is !null) {
-            let h_info: SymbolInfo = h_curr.table.lookup(v.name_tok.value);
-            if (has_symbol(h_info)) { return h_info.type; }
-            if (h_curr.parent < 0 || c.hoist_scope_stack is null || h_curr.parent >= c.hoist_scope_stack.length()) { break; }
-            h_curr = c.hoist_scope_stack[h_curr.parent];
-        }
-
-        if (c.func_table is !null) {
-            let f_info: FuncInfo = c.func_table.lookup(v.name_tok.value);
-            if (!has_func(f_info) && c.current_package_prefix != "") {
-                f_info = c.func_table.lookup(c.current_package_prefix + v.name_tok.value);
-            }
-            if (has_func(f_info)) {
-                return get_func_type_id(ref c, f_info.arg_types, f_info.ret_type, f_info.variadic_param, callable_arg_names(f_info, 0));
-            }
-        }
-
-        return 0;
+        return expr_type_var_access(ref c, node);
     }
 
     if (base == NODE_FIELD_ACCESS) {
-        let f: FieldAccessNode = get_field_access_node(ref c.arena, node);
-        let obj_type: Int = get_expr_type(ref c, f.obj);
-        obj_type = get_repr_type(ref c, obj_type);
-        if (is_pointer_type(ref c, obj_type)) {
-            let base_info: SymbolInfo = c.ptr_base_map.lookup("" + obj_type);
-            if (has_symbol(base_info)) { obj_type = base_info.type; }
-        }
-        if (obj_type >= 100) {
-            let s_info: StructInfo = c.struct_id_map.lookup("" + obj_type);
-            if (has_struct(s_info)) {
-                let field: FieldInfo = find_field(s_info, f.field_name);
-                if (has_field(field)) { return field.type; }
-                if (s_info.is_class) {
-                    let vtable: Vector(Struct) = s_info.vtable;
-                    let v_len: Int = 0;
-                    if (vtable is !null) { v_len = vtable.length(); }
-                    let m_idx: Int = 0;
-                    while (m_idx < v_len) {
-                        let m_info: FuncInfo = vtable[m_idx];
-                        if (m_info.base_name == f.field_name) {
-                            let bound_args: Vector(Struct) = [];
-                            let a_idx: Int = 1;
-                            while (a_idx < m_info.arg_types.length()) {
-                                bound_args.append(m_info.arg_types[a_idx]);
-                                a_idx += 1;
-                            }
-                            return get_method_type_id(ref c, bound_args, m_info.ret_type, m_info.variadic_param, callable_arg_names(m_info, 1));
-                        }
-                        m_idx += 1;
-                    }
-                }
-            }
-        }
-
-        let obj_base: Int = node_tag(f.obj);
-        if (obj_base == NODE_VAR_ACCESS && c.struct_table is !null) {
-            let v_node: VarAccessNode = get_var_access_node(ref c.arena, f.obj);
-            let target_name: String = v_node.name_tok.value;
-            if (c.current_package_prefix != "") {
-                if (has_struct(c.struct_table.lookup(c.current_package_prefix + target_name))) {
-                    target_name = c.current_package_prefix + target_name;
-                }
-            }
-            let s_info: StructInfo = c.struct_table.lookup(target_name);
-            if (has_struct(s_info) && s_info.is_enum) { return s_info.type_id; }
-        }
-        return 0;
+        return expr_type_field_access(ref c, node);
     }
 
     if (base == NODE_INDEX_ACCESS) {
-        let idx_node: IndexAccessNode = get_index_access_node(ref c.arena, node);
-        let target_type: Int = get_expr_type(ref c, idx_node.target);
-        target_type = get_repr_type(ref c, target_type);
-        if (is_pointer_type(ref c, target_type) == true) {
-            let base_info: SymbolInfo = c.ptr_base_map.lookup("" + target_type);
-            if (has_symbol(base_info)) { return base_info.type; }
-        }
-        if (target_type >= 100) {
-            let v_info: SymbolInfo = c.vector_base_map.lookup("" + target_type);
-            if (has_symbol(v_info)) { return v_info.type; }
-            let arr_info: ArrayInfo = c.array_info_map.lookup("" + target_type);
-            if (has_array_info(arr_info)) { return arr_info.base_type; }
-            let s_info: StructInfo = c.struct_id_map.lookup("" + target_type);
-            if (has_struct(s_info) && s_info.is_class) {
-                let method_index: Int = 0;
-                while (s_info.vtable is !null && method_index < s_info.vtable.length()) {
-                    let method_info: FuncInfo = s_info.vtable[method_index];
-                    if (method_info.base_name == "get") { return method_info.ret_type; }
-                    method_index++;
-                }
-            }
-        }
-        if (target_type == TYPE_STRING) { return TYPE_BYTE; }
-        return 0;
+        return expr_type_index_access(ref c, node);
     }
 
     if (base == NODE_REF) {
-        let ref_node: RefNode = get_ref_node(ref c.arena, node);
-        let ref_base: Int = node_tag(ref_node.node);
-        if (ref_base == NODE_SLICE_ACCESS) {
-            let slice_node: SliceAccessNode = get_slice_access_node(ref c.arena, ref_node.node);
-            let target_type: Int = get_expr_type(ref c, slice_node.target);
-            if (target_type == TYPE_STRING) { return TYPE_STRING; }
-
-            let elem_type: Int = 0;
-            if (target_type >= 100) {
-                let arr_info: ArrayInfo = c.array_info_map.lookup("" + target_type);
-                if (has_array_info(arr_info)) { elem_type = arr_info.base_type; }
-                else {
-                    let vec_info: SymbolInfo = c.vector_base_map.lookup("" + target_type);
-                    if (has_symbol(vec_info)) { elem_type = vec_info.type; }
-                }
-            }
-            if (elem_type != 0) { return get_slice_type_id(ref c, elem_type); }
-            return 0;
-        }
-        let base_type: Int = get_expr_type(ref c, ref_node.node);
-        if (base_type != 0) {
-            return get_ptr_type_id(ref c, base_type);
-        }
-        return 0;
+        return expr_type_ref(ref c, node);
     }
 
     if (base == NODE_DEREF) {
         let deref_node: DerefNode = get_deref_node(ref c.arena, node);
         let ptr_type: Int = get_expr_type(ref c, deref_node.node);
         if (is_pointer_type(ref c, ptr_type)) {
-            let base_info: SymbolInfo = c.ptr_base_map.lookup("" + ptr_type);
-            if (has_symbol(base_info)) { return base_info.type; }
+            let base_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(ptr_type);
+            if ((base_info is !null)) { return base_info.type; }
         }
+
         return 0;
     }
 
     if (base == NODE_SLICE_ACCESS) {
-        let slice_node: SliceAccessNode = get_slice_access_node(ref c.arena, node);
-        let target_type: Int = get_expr_type(ref c, slice_node.target);
-        target_type = get_repr_type(ref c, target_type);
-        if (target_type == TYPE_STRING) { return TYPE_STRING; }
-
-        let elem_type: Int = 0;
-        if (target_type >= 100) {
-            let arr_info: ArrayInfo = c.array_info_map.lookup("" + target_type);
-            if (has_array_info(arr_info)) { elem_type = arr_info.base_type; }
-            else {
-                let v_info: SymbolInfo = c.vector_base_map.lookup("" + target_type);
-                if (has_symbol(v_info)) { elem_type = v_info.type; }
-            }
-        }
-
-        if (elem_type != 0) {
-            return get_slice_type_id(ref c, elem_type);
-        }
-        return 0;
+        return expr_type_slice_access(ref c, node);
     }
 
     if (base == NODE_TRY_UNWRAP) {
-        let t_node: TryUnwrapNode = get_try_unwrap_node(ref c.arena, node);
-        let base_type: Int = get_expr_type(ref c, t_node.expr);
-        if (is_fallible_type(ref c, base_type)) {
-            return get_inner_fallible_type(ref c, base_type);
-        }
-        let expr_base: Int = node_tag(t_node.expr);
-        if (expr_base == NODE_CALL) {
-            let call: CallNode = get_call_node(ref c.arena, t_node.expr);
-            let callee_base: Int = node_tag(call.callee);
-            if (callee_base == NODE_VAR_ACCESS) {
-                let callee: VarAccessNode = get_var_access_node(ref c.arena, call.callee);
-                let target_type: Int = get_cast_target(ref c, callee.name_tok.value);
-                if (target_type != 0) {
-                    throw_invalid_syntax(t_node.pos, "conversion to " + get_type_name(ref c, target_type) + " cannot fail; remove '?'");
-                    return 0;
-                }
-            }
-        }
-        throw_invalid_syntax(t_node.pos, "Cannot use '?' on a non-fallible type.");
-        return 0;
+        return expr_type_try_unwrap(ref c, node);
     }
 
     if (base == NODE_CALL) {
-        let call_node: CallNode = get_call_node(ref c.arena, node);
-        let callee_node: NodeID = call_node.callee;
-        let callee: Int = node_tag(callee_node);
-        if (callee == NODE_GENERIC_TYPE) {
-            let generic: GenericTypeNode = get_generic_type_node(ref c.arena, callee_node);
-            callee_node = generic.base_type;
-            callee = node_tag(callee_node);
-        }
-
-        let generic_type_name: String = generic_symbol_name(ref c, callee_node, false);
-        let generic_type_template: GenericTemplate = c.generic_structs.lookup(generic_type_name);
-        if (use_generic_constructor(ref c, generic_type_name, generic_type_template, call_node.type_args, call_node.args, c.expected_type)) {
-            let types: Vector(Struct) = resolve_generic_constructor_args(ref c, generic_type_template, call_node.type_args, call_node.args, c.expected_type, call_node.pos);
-            if (types is null) { return TYPE_POISON; }
-
-            let template_base: Int = node_tag(generic_type_template.node);
-            if (template_base == NODE_CLASS_DEF) {
-                return register_generic_class(ref c, generic_type_template, types, call_node.pos);
-            }
-            return register_generic_struct(ref c, generic_type_template, types, call_node.pos);
-        }
-
-        let generic_name: String = generic_symbol_name(ref c, callee_node, true);
-        let generic_template: GenericTemplate = c.generic_funcs.lookup(generic_name);
-        if (has_template(generic_template)) {
-            let types: Vector(Struct) = resolve_generic_args(ref c, generic_template, call_node.type_args, call_node.args, call_node.pos);
-            if (types is null) { return TYPE_POISON; }
-
-            let instance: FuncInfo = register_generic_func(ref c, generic_template, types, call_node.pos);
-            if (!has_func(instance)) { return TYPE_POISON; }
-
-            if (call_node.preserve_fallible) { return instance.ret_type; }
-            if (is_fallible_type(ref c, instance.ret_type)) {
-                return get_inner_fallible_type(ref c, instance.ret_type);
-            }
-
-            return instance.ret_type;
-        }
-
-        if (callee == NODE_VAR_ACCESS) {
-            let v: VarAccessNode = get_var_access_node(ref c.arena, callee_node);
-            let callee_name: String = v.name_tok.value;
-
-            let cast_target: Int = get_cast_target(ref c, callee_name);
-            if (cast_target != 0) {
-                let args: Vector(ArgNode) = call_node.args;
-                if (args is !null && args.length() == 1) {
-                    let arg: ArgNode = args[0];
-                    let source_type: Int = get_expr_type(ref c, arg.val);
-                    let source_info: StructInfo = c.struct_id_map.lookup("" + source_type);
-                    let conversion: FuncInfo = find_class_conversion(source_info, cast_target);
-                    if (has_func(conversion)) {
-                        if (call_node.preserve_fallible) { return conversion.ret_type; }
-                        if (is_fallible_type(ref c, conversion.ret_type)) {
-                            return get_inner_fallible_type(ref c, conversion.ret_type);
-                        }
-                        return conversion.ret_type;
-                    }
-                    if (call_node.preserve_fallible && needs_explicit_cast(ref c, source_type, cast_target)) {
-                        return get_fallible_type_id(ref c, cast_target);
-                    }
-                }
-                return cast_target;
-            }
-
-            let f_info: FuncInfo = c.func_table.lookup(callee_name);
-            if (!has_func(f_info) && c.current_package_prefix != "") {
-                f_info = c.func_table.lookup(c.current_package_prefix + callee_name);
-            }
-            if (!has_func(f_info) && c.current_file_func_aliases is !null) {
-                let mapped: String = c.current_file_func_aliases.lookup(callee_name);
-                if (mapped is !null) { f_info = c.func_table.lookup(mapped); }
-            }
-            if (!has_func(f_info) && c.global_func_aliases is !null) {
-                let mapped: String = c.global_func_aliases.lookup(callee_name);
-                if (mapped is !null) { f_info = c.func_table.lookup(mapped); }
-            }
-            if (has_func(f_info)) { return f_info.ret_type; }
-
-            let s_info: StructInfo = c.struct_table.lookup(callee_name);
-            if (!has_struct(s_info) && c.current_package_prefix != "") {
-                s_info = c.struct_table.lookup(c.current_package_prefix + callee_name);
-            }
-            if (!has_struct(s_info)) {
-                let alias_info: NamedTypeInfo = find_named_decl(ref c, callee_name);
-                if (has_named_type(alias_info) && alias_info.is_alias) {
-                    s_info = c.struct_id_map.lookup("" + resolve_named_type(ref c, alias_info));
-                }
-            }
-            if (has_struct(s_info)) { return s_info.type_id; }
-
-            let var_info: SymbolInfo = find_symbol(ref c, callee_name);
-            if (has_symbol(var_info)) {
-                let p_type: Int = var_info.type;
-                let f_ret_info: SymbolInfo = c.func_ret_map.lookup("" + p_type);
-                if (has_symbol(f_ret_info)) { return f_ret_info.type; }
-                let m_ret_info: SymbolInfo = c.method_ret_map.lookup("" + p_type);
-                if (has_symbol(m_ret_info)) { return m_ret_info.type; }
-            }
-        }
-        else if (callee == NODE_FIELD_ACCESS) {
-            let f: FieldAccessNode = get_field_access_node(ref c.arena, callee_node);
-            let obj_type: Int = get_expr_type(ref c, f.obj);
-            if (obj_type == 0) {
-                let path_parts: Vector(String) = [];
-                let curr_obj: NodeID = f.obj;
-                let curr_base: Int = node_tag(curr_obj);
-                while (curr_base == NODE_FIELD_ACCESS) {
-                    let inner_f: FieldAccessNode = get_field_access_node(ref c.arena, curr_obj);
-                    path_parts.append(inner_f.field_name);
-                    curr_obj = inner_f.obj;
-                    curr_base = node_tag(curr_obj);
-                }
-                if (curr_base == NODE_VAR_ACCESS) {
-                    let inner_v: VarAccessNode = get_var_access_node(ref c.arena, curr_obj);
-                    let root_name: String = inner_v.name_tok.value;
-                    if (!has_symbol(find_symbol(ref c, root_name))) {
-                        let full_name: String = "";
-                        let module_prefix: String = c.current_file_visible_prefixes.lookup(root_name);
-                        if (module_prefix is !null) {
-                            full_name = module_member_name(module_prefix, path_parts, f.field_name);
-                        } else {
-                            let source_name: String = module_member_name(root_name + ".", path_parts, f.field_name);
-                            let mapped_func: String = c.current_file_func_aliases.lookup(source_name);
-                            if (mapped_func is !null) { full_name = mapped_func; }
-                        }
-                        let g_alias_f: String = c.global_func_aliases.lookup(full_name);
-                        if (g_alias_f is !null) { full_name = g_alias_f; }
-
-                        let f_info: FuncInfo = c.func_table.lookup(full_name);
-                        if (has_func(f_info)) { return f_info.ret_type; }
-                    }
-                }
-            }
-
-            if (is_pointer_type(ref c, obj_type)) {
-                let base_info: SymbolInfo = c.ptr_base_map.lookup("" + obj_type);
-                if (has_symbol(base_info)) { obj_type = base_info.type; }
-            }
-
-            if (obj_type == TYPE_STRING) {
-                let str_link: String = c.compiler_link.lookup("string_" + f.field_name);
-                if (str_link is !null) {
-                    let f_info: FuncInfo = c.func_table.lookup(str_link);
-                    if (has_func(f_info)) { return f_info.ret_type; }
-                }
-            }
-
-            if (f.field_name == "length") { return TYPE_INT; }
-            if (f.field_name == "append") { return TYPE_VOID; }
-            if (f.field_name == "drop") {
-                if (obj_type >= 100) {
-                    let v_info: SymbolInfo = c.vector_base_map.lookup("" + obj_type);
-                    if (has_symbol(v_info)) { return v_info.type; }
-                }
-                return 0;
-            }
-
-            if (obj_type >= 100) {
-                let s_info: StructInfo = c.struct_id_map.lookup("" + obj_type);
-                if (has_struct(s_info) && s_info.is_class) {
-                    let method_template: GenericTemplate = c.generic_methods.lookup(s_info.name + "_" + f.field_name);
-                    if (has_template(method_template)) {
-                        let types: Vector(Struct) = resolve_generic_method_args(ref c, method_template, call_node.type_args, call_node.args, call_node.pos);
-                        if (types is null) { return TYPE_POISON; }
-                        let instance: FuncInfo = register_generic_method(ref c, method_template, s_info, types, call_node.pos);
-                        if (!has_func(instance)) { return TYPE_POISON; }
-                        if (!call_node.preserve_fallible && is_fallible_type(ref c, instance.ret_type)) {
-                            return get_inner_fallible_type(ref c, instance.ret_type);
-                        }
-                        return instance.ret_type;
-                    }
-                    let vtable: Vector(Struct) = s_info.vtable;
-                    let v_len: Int = 0;
-                    if (vtable is !null) { v_len = vtable.length(); }
-                    let m_idx: Int = 0;
-                    while (m_idx < v_len) {
-                        let m_info: FuncInfo = vtable[m_idx];
-                        if (m_info.base_name == f.field_name) { return m_info.ret_type; }
-                        m_idx += 1;
-                    }
-                } else if (has_struct(s_info) && s_info.is_interface) {
-                    let vtable: Vector(Struct) = s_info.vtable;
-                    let v_len: Int = 0;
-                    if (vtable is !null) { v_len = vtable.length(); }
-                    let m_idx: Int = 0;
-                    while (m_idx < v_len) {
-                        let m_node: MethodDefNode = vtable[m_idx];
-                        if (m_node.name_tok.value == f.field_name) {
-                            return interface_method_type(ref c, s_info, m_node.return_type);
-                        }
-                        m_idx += 1;
-                    }
-                }
-            }
-        }
-        let ptr_type: Int = get_expr_type(ref c, callee_node);
-        if (ptr_type != 0) {
-            let f_ret_info: SymbolInfo = c.func_ret_map.lookup("" + ptr_type);
-            if (has_symbol(f_ret_info)) { return f_ret_info.type; }
-            let m_ret_info: SymbolInfo = c.method_ret_map.lookup("" + ptr_type);
-            if (has_symbol(m_ret_info)) { return m_ret_info.type; }
-        }
-
-        return 0;
+        return expr_type_call(ref c, node);
     }
 
     if (base == NODE_VECTOR_LIT) {
@@ -2567,54 +2754,639 @@ func get_expr_type(ref c: Compiler, node: NodeID) -> Int {
                 return v_id;
             }
         }
+
         return 0;
     }
 
     if (base == NODE_MAP_LIT) {
-        let s_info: StructInfo = c.struct_table.lookup("Dict");
-        if (has_struct(s_info)) { return s_info.type_id; }
+        let s_info: Optional(StructInfo) = c.struct_table.lookup("Dict");
+        if (s_info is null) { s_info = c.struct_table.lookup("dict.Dict"); }
+        if ((s_info is !null)) { return s_info.type_id; }
+
         return 0;
     }
 
     if (base == NODE_BINOP) {
-        let b: BinOpNode = get_binop_node(ref c.arena, node);
-        let op: Int = b.op_tok.type;
+        return expr_type_binop(ref c, node);
+    }
 
-        if (op == WhitelangTokens.TOK_EE || op == WhitelangTokens.TOK_NE || op == WhitelangTokens.TOK_LT ||
-            op == WhitelangTokens.TOK_GT || op == WhitelangTokens.TOK_LTE || op == WhitelangTokens.TOK_GTE ||
-            op == WhitelangTokens.TOK_AND || op == WhitelangTokens.TOK_OR || op == WhitelangTokens.TOK_IS) {
-            return TYPE_BOOL;
-        }
-
-        let left_ty: Int = get_expr_type(ref c, b.left);
-        let right_ty: Int = get_expr_type(ref c, b.right);
-
-        if (left_ty == TYPE_STRING || right_ty == TYPE_STRING) { return TYPE_STRING; }
-        if (left_ty == TYPE_CHAR && right_ty == TYPE_CHAR && op == WhitelangTokens.TOK_PLUS) { return TYPE_STRING; }
-
-        if (left_ty == TYPE_FLOAT || right_ty == TYPE_FLOAT) { return TYPE_FLOAT; }
-        if (left_ty == TYPE_FLOAT32 || right_ty == TYPE_FLOAT32) { return TYPE_FLOAT32; }
-        if (is_integer_type(left_ty) && is_integer_type(right_ty)) {
-            let left_bits: Int = get_type_bitwidth(left_ty);
-            let right_bits: Int = get_type_bitwidth(right_ty);
-            if (right_bits > left_bits) { return right_ty; }
-            if (left_bits > right_bits) { return left_ty; }
-            if (is_unsigned_integer(right_ty)) { return right_ty; }
-        }
-
-        return left_ty;
+    if (base == NODE_POSTFIX) {
+        let postfix = get_postfix_node(ref c.arena, node);
+        return get_expr_type(ref c, postfix.node);
     }
 
     if (base == NODE_UNARYOP) {
         let u: UnaryOpNode = get_unary_node(ref c.arena, node);
         let op: Int = u.op_tok.type;
-        if (op == WhitelangTokens.TOK_NOT) { return TYPE_BOOL; }
+        if (op == WhitelangTokens.TOK_NOT) {
+            let operand = get_expr_type(ref c, u.node);
+            if (get_repr_type(ref c, operand) == TYPE_BOOL) { return operand; }
+
+            return TYPE_BOOL;
+        }
 
         return get_expr_type(ref c, u.node);
     }
 
     return 0;
 }
+
+func expr_type_generic_type(ref c: Compiler, node: NodeID) -> Int {
+    let generic: GenericTypeNode = get_generic_type_node(ref c.arena, node);
+    let generic_base: Int = node_tag(generic.base_type);
+    if (generic_base == NODE_FIELD_ACCESS) {
+        let field: FieldAccessNode = get_field_access_node(ref c.arena, generic.base_type);
+
+        let owner_type: Int = get_expr_type(ref c, field.obj);
+        let owner: Optional(StructInfo) = c.struct_id_map.lookup(owner_type);
+        if (!(owner is !null) || !owner.is_class) { return TYPE_POISON; }
+
+        let meta_owner: StructInfo = owner;
+
+        let method_template: Optional(GenericTemplate) = c.generic_methods.lookup(meta_owner.name + "_" + field.field_name);
+        if (!(method_template is !null)) { return TYPE_POISON; }
+
+        let method_types: Optional(Vector(Struct)) = resolve_generic_method_args(ref c, method_template, generic.type_args, [], generic.pos);
+        if (method_types is null) { return TYPE_POISON; }
+
+        let method_info: Optional(FuncInfo) = register_generic_method(ref c, method_template, meta_owner, method_types, generic.pos);
+        if (!(method_info is !null)) { return TYPE_POISON; }
+
+        let signature: FuncInfo = method_info;
+
+        let args: Vector(Struct) = [];
+        for (let i: Int = 1; i < signature.arg_types.length(); i++) {
+            args.append(signature.arg_types[i]);
+        }
+
+        return get_method_type_id(ref c, args, signature.ret_type, signature.variadic_param, callable_arg_names(signature, 1));
+    }
+
+    let name: String = generic_symbol_name(ref c, generic.base_type, true);
+    let template: Optional(GenericTemplate) = c.generic_funcs.lookup(name);
+    if (!(template is !null)) { return TYPE_POISON; }
+
+    let meta_template: GenericTemplate = template;
+
+    let types: Optional(Vector(Struct)) = resolve_generic_args(ref c, meta_template, generic.type_args, [], generic.pos);
+    if (types is null) { return TYPE_POISON; }
+
+    let instance: Optional(FuncInfo) = register_generic_func(ref c, meta_template, types, generic.pos);
+    if (!(instance is !null)) { return TYPE_POISON; }
+
+    return get_func_type_id(ref c, instance.arg_types, instance.ret_type, instance.variadic_param, callable_arg_names(instance, 0));
+}
+
+func expr_type_var_access(ref c: Compiler, node: NodeID) -> Int {
+    let v: VarAccessNode = get_var_access_node(ref c.arena, node);
+    let info: Optional(SymbolInfo) = find_symbol(ref c, v.name_tok.value);
+    if ((info is !null)) { return info.type; }
+
+    let h_curr: Scope = c.hoist_scope;
+    while (h_curr.table is !null) {
+        let h_info: Optional(SymbolInfo) = scope_lookup(h_curr, v.name_tok.value);
+        if ((h_info is !null)) { return h_info.type; }
+        if (h_curr.parent < 0 || h_curr.parent >= c.hoist_scope_stack.length()) { break; }
+
+        h_curr = c.hoist_scope_stack[h_curr.parent];
+    }
+
+    let f_info: Optional(FuncInfo) = null;
+    if (c.current_package_prefix != "") {
+        f_info = c.func_table.lookup(c.current_package_prefix + v.name_tok.value);
+    }
+    if (f_info is null) { f_info = c.func_table.lookup(v.name_tok.value); }
+    if (f_info is null) {
+        let mapped = c.current_file_func_aliases.lookup(v.name_tok.value);
+        if (mapped is null) { mapped = c.global_func_aliases.lookup(v.name_tok.value); }
+        if (mapped is !null) { f_info = c.func_table.lookup(mapped); }
+    }
+
+    if ((f_info is !null)) {
+        if ((f_info.ann_flags & FLAG_ANN_INTRINSIC) != 0) {
+            throw_type_error(v.pos, "Compiler intrinsic '" + f_info.base_name + "' cannot be used as a function value.");
+            return TYPE_POISON;
+        }
+
+        return get_func_type_id(ref c, f_info.arg_types, f_info.ret_type, f_info.variadic_param, callable_arg_names(f_info, 0));
+    }
+
+    return 0;
+}
+
+func module_function(ref c: Compiler, field: FieldAccessNode) -> Optional(FuncInfo) {
+// module paths share alias resolution with direct calls, local values still shadow them
+    let root = field.obj;
+    while (node_tag(root) == NODE_FIELD_ACCESS) {
+        root = get_field_access_node(ref c.arena, root).obj;
+    }
+
+    if (node_tag(root) != NODE_VAR_ACCESS || field.field_name.starts_with("__")) {
+        return null;
+    }
+
+    let root_name = get_var_access_node(ref c.arena, root).name_tok.value;
+    if (find_symbol(ref c, root_name) is !null) {
+        return null;
+    }
+
+    let parts: Vector(String) = [];
+    let current = field.obj;
+    while (node_tag(current) == NODE_FIELD_ACCESS) {
+        let part = get_field_access_node(ref c.arena, current);
+        parts.append(part.field_name);
+        current = part.obj;
+    }
+
+    let name: String = "";
+    let prefix = c.current_file_visible_prefixes.lookup(root_name);
+    if (prefix is !null) {
+        name = module_member_name(prefix, parts, field.field_name);
+    } else {
+        let mapped = c.current_file_func_aliases.lookup(module_member_name(root_name + ".", parts, field.field_name));
+        if (mapped is !null) { name = mapped; }
+    }
+
+    if (name.length() == 0) { return null; }
+
+    let alias = c.global_func_aliases.lookup(name);
+    if (alias is !null) { name = alias; }
+
+    return c.func_table.lookup(name);
+}
+
+func expr_type_field_access(ref c: Compiler, node: NodeID) -> Int {
+    let f: FieldAccessNode = get_field_access_node(ref c.arena, node);
+    let function = module_function(ref c, f);
+    if (function is !null) {
+        if ((function.ann_flags & FLAG_ANN_INTRINSIC) != 0) {
+            throw_type_error(f.pos, "Compiler intrinsic '" + function.base_name + "' cannot be used as a function value.");
+            return TYPE_POISON;
+        }
+
+        return get_func_type_id(ref c, function.arg_types, function.ret_type, function.variadic_param, callable_arg_names(function, 0));
+    }
+
+    let obj_type: Int = get_expr_type(ref c, f.obj);
+    obj_type = get_repr_type(ref c, obj_type);
+    if (is_pointer_type(ref c, obj_type)) {
+        let base_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(obj_type);
+        if ((base_info is !null)) { obj_type = base_info.type; }
+    }
+
+    if (obj_type >= 100) {
+        let s_info: Optional(StructInfo) = c.struct_id_map.lookup(obj_type);
+        if ((s_info is !null)) {
+            let meta_s_info: StructInfo = s_info;
+            let field: Optional(FieldInfo) = find_field(meta_s_info, f.field_name);
+            if ((field is !null)) { return field.type; }
+            if (meta_s_info.is_class) {
+                let vtable: Vector(Struct) = meta_s_info.vtable;
+                let v_len: Int = vtable.length();
+                for (let m_idx: Int = 0; m_idx < v_len; m_idx++) {
+                    let m_info: FuncInfo = vtable[m_idx];
+                    if (m_info.base_name == f.field_name) {
+                        let bound_args: Vector(Struct) = [];
+                        for (let a_idx: Int = 1; a_idx < m_info.arg_types.length(); a_idx++) {
+                            bound_args.append(m_info.arg_types[a_idx]);
+                        }
+
+                        return get_method_type_id(ref c, bound_args, m_info.ret_type, m_info.variadic_param, callable_arg_names(m_info, 1));
+                    }
+                }
+            }
+        }
+    }
+
+    let obj_base: Int = node_tag(f.obj);
+    if (obj_base == NODE_VAR_ACCESS) {
+        let v_node: VarAccessNode = get_var_access_node(ref c.arena, f.obj);
+        let target_name: String = v_node.name_tok.value;
+        if (c.current_package_prefix != "") {
+            if ((c.struct_table.lookup(c.current_package_prefix + target_name) is !null)) {
+                target_name = c.current_package_prefix + target_name;
+            }
+        }
+
+        let s_info: Optional(StructInfo) = c.struct_table.lookup(target_name);
+        if (s_info is null) {
+            let alias = c.current_file_type_aliases.lookup(v_node.name_tok.value);
+            if (alias is !null) { s_info = c.struct_table.lookup(alias); }
+        }
+
+        if (s_info is null) {
+            let alias = c.global_type_aliases.lookup(target_name);
+            if (alias is !null) { s_info = c.struct_table.lookup(alias); }
+        }
+
+        if ((s_info is !null) && s_info.is_enum) { return s_info.type_id; }
+    }
+
+    if (obj_type == 0) {
+        let name = generic_symbol_name(ref c, f.obj, false);
+        let owner = c.struct_table.lookup(name);
+        if (owner is null) {
+            let alias = c.global_type_aliases.lookup(name);
+            if (alias is !null) { owner = c.struct_table.lookup(alias); }
+        }
+
+        if (owner is !null && owner.is_enum) { return owner.type_id; }
+    }
+
+    return 0;
+}
+
+func expr_type_index_access(ref c: Compiler, node: NodeID) -> Int {
+    let idx_node: IndexAccessNode = get_index_access_node(ref c.arena, node);
+    let target_type: Int = get_expr_type(ref c, idx_node.target);
+    target_type = get_repr_type(ref c, target_type);
+    if (is_pointer_type(ref c, target_type) == true) {
+        let base_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(target_type);
+        if ((base_info is !null)) { return base_info.type; }
+    }
+
+    if (target_type >= 100) {
+        let v_info: Optional(SymbolInfo) = c.vector_base_map.lookup(target_type);
+        if ((v_info is !null)) { return v_info.type; }
+
+        let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(target_type);
+        if ((arr_info is !null)) { return arr_info.base_type; }
+
+        let s_info: Optional(StructInfo) = c.struct_id_map.lookup(target_type);
+        if ((s_info is !null) && s_info.is_class) {
+            let meta_s_info: StructInfo = s_info;
+            for (let method_index: Int = 0; method_index < meta_s_info.vtable.length(); method_index++) {
+                let method_info: FuncInfo = meta_s_info.vtable[method_index];
+                if (method_info.base_name == "get") { return method_info.ret_type; }
+            }
+        }
+    }
+
+    if (target_type == TYPE_STRING) { return TYPE_BYTE; }
+
+    return 0;
+}
+
+func expr_type_ref(ref c: Compiler, node: NodeID) -> Int {
+    let ref_node: RefNode = get_ref_node(ref c.arena, node);
+    let ref_base: Int = node_tag(ref_node.node);
+    if (ref_base == NODE_SLICE_ACCESS) {
+        let slice_node: SliceAccessNode = get_slice_access_node(ref c.arena, ref_node.node);
+        let target_type: Int = get_expr_type(ref c, slice_node.target);
+        if (target_type == TYPE_STRING) { return TYPE_STRING; }
+
+        let elem_type: Int = 0;
+        if (target_type >= 100) {
+            let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(target_type);
+            if ((arr_info is !null)) { elem_type = arr_info.base_type; }
+            else {
+                let vec_info: Optional(SymbolInfo) = c.vector_base_map.lookup(target_type);
+                if ((vec_info is !null)) { elem_type = vec_info.type; }
+            }
+        }
+
+        if (elem_type != 0) { return get_slice_type_id(ref c, elem_type); }
+
+        return 0;
+    }
+
+    let base_type: Int = get_expr_type(ref c, ref_node.node);
+    if (base_type != 0) {
+        return get_ptr_type_id(ref c, base_type);
+    }
+
+    return 0;
+}
+
+func expr_type_slice_access(ref c: Compiler, node: NodeID) -> Int {
+    let slice_node: SliceAccessNode = get_slice_access_node(ref c.arena, node);
+    let target_type: Int = get_expr_type(ref c, slice_node.target);
+    target_type = get_repr_type(ref c, target_type);
+    if (target_type == TYPE_STRING) { return TYPE_STRING; }
+
+    let elem_type: Int = 0;
+    if (target_type >= 100) {
+        let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(target_type);
+        if ((arr_info is !null)) { elem_type = arr_info.base_type; }
+        else {
+            let v_info: Optional(SymbolInfo) = c.vector_base_map.lookup(target_type);
+            if ((v_info is !null)) { elem_type = v_info.type; }
+        }
+    }
+
+    if (elem_type != 0) {
+        return get_slice_type_id(ref c, elem_type);
+    }
+
+    return 0;
+}
+
+func check_try_operand(ref c: Compiler, type_id: Int, expr: NodeID, pos: Position) -> Bool {
+// void expressions have no result register, check the source type before treating a missing register as failure
+    if (type_id == TYPE_POISON) { return false; }
+    if (is_fallible_type(ref c, type_id)) { return true; }
+
+    if (has_node(expr) && node_tag(expr) == NODE_CALL) {
+        let call = get_call_node(ref c.arena, expr);
+        if (has_node(call.callee) && node_tag(call.callee) == NODE_VAR_ACCESS) {
+            let callee = get_var_access_node(ref c.arena, call.callee);
+            let target = get_cast_target(ref c, callee.name_tok.value);
+            if (target != 0) {
+                throw_invalid_syntax(pos, "Conversion to " + get_type_name(ref c, target) + " cannot fail; remove '?'");
+                return false;
+            }
+        }
+    }
+
+    throw_type_error(pos, "Cannot use '?' on a non-fallible value of type " + get_type_name(ref c, type_id) + ".");
+    return false;
+}
+
+func expr_type_try_unwrap(ref c: Compiler, node: NodeID) -> Int {
+    let t_node: TryUnwrapNode = get_try_unwrap_node(ref c.arena, node);
+    let base_type: Int = get_expr_type(ref c, t_node.expr);
+    // the entry-slot walk can reach this before a guard resolves the receiver.
+    if (base_type == 0 || base_type == TYPE_POISON) { return base_type; }
+    if (!check_try_operand(ref c, base_type, t_node.expr, t_node.pos)) { return TYPE_POISON; }
+
+    return get_inner_fallible_type(ref c, base_type);
+}
+
+func expr_type_call(ref c: Compiler, node: NodeID) -> Int {
+    let call_node: CallNode = get_call_node(ref c.arena, node);
+    let callee_node: NodeID = call_node.callee;
+    let callee: Int = node_tag(callee_node);
+    if (callee == NODE_GENERIC_TYPE) {
+        let generic: GenericTypeNode = get_generic_type_node(ref c.arena, callee_node);
+        callee_node = generic.base_type;
+        callee = node_tag(callee_node);
+    }
+
+    if (callee == NODE_VAR_ACCESS) {
+        let name = get_var_access_node(ref c.arena, callee_node).name_tok.value;
+        let binding = find_symbol(ref c, name);
+        if (binding is !null) {
+            let signature = c.func_ret_map.lookup(binding.type);
+            if (signature is null) { signature = c.method_ret_map.lookup(binding.type); }
+            if (signature is !null) { return signature.type; }
+
+            return 0;
+        }
+    }
+
+    let generic_type_name: String = generic_symbol_name(ref c, callee_node, false);
+    let generic_type_template: Optional(GenericTemplate) = c.generic_structs.lookup(generic_type_name);
+    if (generic_type_template is !null && use_generic_constructor(ref c, generic_type_name, generic_type_template, call_node.type_args, call_node.args, c.expected_type)) {
+        let types: Optional(Vector(Struct)) = resolve_generic_constructor_args(ref c, generic_type_template, call_node.type_args, call_node.args, c.expected_type, call_node.pos);
+        if (types is null) { return TYPE_POISON; }
+
+        let template_base: Int = node_tag(generic_type_template.node);
+        if (template_base == NODE_CLASS_DEF) {
+            return register_generic_class(ref c, generic_type_template, types, call_node.pos);
+        }
+
+        return register_generic_struct(ref c, generic_type_template, types, call_node.pos);
+    }
+
+    let generic_name: String = generic_symbol_name(ref c, callee_node, true);
+    let generic_template: Optional(GenericTemplate) = c.generic_funcs.lookup(generic_name);
+    if ((generic_template is !null)) {
+        let types: Optional(Vector(Struct)) = resolve_generic_args(ref c, generic_template, call_node.type_args, call_node.args, call_node.pos);
+        if (types is null) { return TYPE_POISON; }
+
+        let instance: Optional(FuncInfo) = register_generic_func(ref c, generic_template, types, call_node.pos);
+        if (!(instance is !null)) { return TYPE_POISON; }
+
+        if (call_node.preserve_fallible) { return instance.ret_type; }
+        if (is_fallible_type(ref c, instance.ret_type)) {
+            return get_inner_fallible_type(ref c, instance.ret_type);
+        }
+
+        return instance.ret_type;
+    }
+
+    if (callee == NODE_VAR_ACCESS) {
+        let v: VarAccessNode = get_var_access_node(ref c.arena, callee_node);
+        let callee_name: String = v.name_tok.value;
+
+        let cast_target: Int = get_cast_target(ref c, callee_name);
+        if (cast_target != 0) {
+            let args: Vector(ArgNode) = call_node.args;
+            if (args.length() == 1) {
+                let arg: ArgNode = args[0];
+                let source_type: Int = get_expr_type(ref c, arg.val);
+                let source_info: Optional(StructInfo) = c.struct_id_map.lookup(source_type);
+                let conversion: Optional(FuncInfo) = find_class_conversion(source_info, cast_target);
+                if ((conversion is !null)) {
+                    if (call_node.preserve_fallible) { return conversion.ret_type; }
+                    if (is_fallible_type(ref c, conversion.ret_type)) {
+                        return get_inner_fallible_type(ref c, conversion.ret_type);
+                    }
+                    return conversion.ret_type;
+                }
+                if (call_node.preserve_fallible && needs_explicit_cast(ref c, source_type, cast_target)) {
+                    return get_fallible_type_id(ref c, cast_target);
+                }
+            }
+            return cast_target;
+        }
+
+        let f_info: Optional(FuncInfo) = null;
+        if (c.current_package_prefix != "") {
+            f_info = c.func_table.lookup(c.current_package_prefix + callee_name);
+        }
+        if (f_info is null) { f_info = c.func_table.lookup(callee_name); }
+        if (!(f_info is !null)) {
+            let mapped: Optional(String) = c.current_file_func_aliases.lookup(callee_name);
+            if (mapped is !null) { f_info = c.func_table.lookup(mapped); }
+        }
+        if (!(f_info is !null)) {
+            let mapped: Optional(String) = c.global_func_aliases.lookup(callee_name);
+            if (mapped is !null) { f_info = c.func_table.lookup(mapped); }
+        }
+        if ((f_info is !null)) { return f_info.ret_type; }
+
+        let s_info: Optional(StructInfo) = c.struct_table.lookup(callee_name);
+        if (!(s_info is !null) && c.current_package_prefix != "") {
+            s_info = c.struct_table.lookup(c.current_package_prefix + callee_name);
+        }
+        if (s_info is null && generic_type_name.length() != 0) {
+            s_info = c.struct_table.lookup(generic_type_name);
+        }
+        if (!(s_info is !null)) {
+            let alias_info: Optional(NamedTypeInfo) = find_named_decl(ref c, callee_name);
+            if ((alias_info is !null) && alias_info.is_alias) {
+                s_info = c.struct_id_map.lookup(resolve_named_type(ref c, alias_info));
+            }
+        }
+        if ((s_info is !null)) { return s_info.type_id; }
+
+        let var_info: Optional(SymbolInfo) = find_symbol(ref c, callee_name);
+        if ((var_info is !null)) {
+            let p_type: Int = var_info.type;
+            let f_ret_info: Optional(SymbolInfo) = c.func_ret_map.lookup(p_type);
+            if ((f_ret_info is !null)) { return f_ret_info.type; }
+            let m_ret_info: Optional(SymbolInfo) = c.method_ret_map.lookup(p_type);
+            if ((m_ret_info is !null)) { return m_ret_info.type; }
+        }
+    }
+    else if (callee == NODE_FIELD_ACCESS) {
+        let f: FieldAccessNode = get_field_access_node(ref c.arena, callee_node);
+        // resolve the module path before inferring its root, print may name both
+        // an imported module and the prelude function without being a receiver.
+        let function = module_function(ref c, f);
+        if (function is !null) {
+            return function.ret_type;
+        }
+        let obj_type: Int = get_expr_type(ref c, f.obj);
+        if (obj_type == 0) {
+            let path_parts: Vector(String) = [];
+            let curr_obj: NodeID = f.obj;
+            let curr_base: Int = node_tag(curr_obj);
+            while (curr_base == NODE_FIELD_ACCESS) {
+                let inner_f: FieldAccessNode = get_field_access_node(ref c.arena, curr_obj);
+                path_parts.append(inner_f.field_name);
+                curr_obj = inner_f.obj;
+                curr_base = node_tag(curr_obj);
+            }
+            if (curr_base == NODE_VAR_ACCESS) {
+                let inner_v: VarAccessNode = get_var_access_node(ref c.arena, curr_obj);
+                let root_name: String = inner_v.name_tok.value;
+                if (!(find_symbol(ref c, root_name) is !null)) {
+                    let full_name: String = "";
+                    let module_prefix: Optional(String) = c.current_file_visible_prefixes.lookup(root_name);
+                    if (module_prefix is !null) {
+                        full_name = module_member_name(module_prefix, path_parts, f.field_name);
+                    } else {
+                        let source_name: String = module_member_name(root_name + ".", path_parts, f.field_name);
+                        let mapped_func: Optional(String) = c.current_file_func_aliases.lookup(source_name);
+                        if (mapped_func is !null) { full_name = mapped_func; }
+                    }
+                    let g_alias_f: Optional(String) = c.global_func_aliases.lookup(full_name);
+                    if (g_alias_f is !null) { full_name = g_alias_f; }
+
+                    let f_info: Optional(FuncInfo) = c.func_table.lookup(full_name);
+                    if ((f_info is !null)) { return f_info.ret_type; }
+                    let constructor: Optional(StructInfo) = c.struct_table.lookup(generic_type_name);
+                    if (constructor is null) {
+                        let alias = c.global_type_aliases.lookup(generic_type_name);
+                        if (alias is !null) { constructor = c.struct_table.lookup(alias); }
+                    }
+                    if (constructor is !null) { return constructor.type_id; }
+                }
+            }
+        }
+
+        if (is_pointer_type(ref c, obj_type)) {
+            let base_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(obj_type);
+            if ((base_info is !null)) { obj_type = base_info.type; }
+        }
+
+        if (obj_type == TYPE_STRING) {
+            if (f.field_name == "length") { return TYPE_INT; }
+            let str_link: Optional(String) = c.compiler_link.lookup("string_" + f.field_name);
+            if (str_link is !null) {
+                let f_info: Optional(FuncInfo) = c.func_table.lookup(str_link);
+                if ((f_info is !null)) { return f_info.ret_type; }
+            }
+        }
+
+        // intrinsic names belong to container receivers, classes may use the same names
+        if (obj_type >= 100) {
+            let vector = c.vector_base_map.lookup(obj_type);
+            if (vector is !null) {
+                if (f.field_name == "length") { return TYPE_INT; }
+                if (f.field_name == "append") { return TYPE_VOID; }
+                if (f.field_name == "drop") { return vector.type; }
+            }
+            if (f.field_name == "length" && c.array_info_map.contains_key(obj_type)) {
+                return TYPE_INT;
+            }
+        }
+
+        if (obj_type >= 100) {
+            let s_info: Optional(StructInfo) = c.struct_id_map.lookup(obj_type);
+            if ((s_info is !null) && s_info.is_class) {
+                let meta_s_info: StructInfo = s_info;
+                let method_template: Optional(GenericTemplate) = c.generic_methods.lookup(meta_s_info.name + "_" + f.field_name);
+                if ((method_template is !null)) {
+                    let types: Optional(Vector(Struct)) = resolve_generic_method_args(ref c, method_template, call_node.type_args, call_node.args, call_node.pos);
+                    if (types is null) { return TYPE_POISON; }
+                    let instance: Optional(FuncInfo) = register_generic_method(ref c, method_template, meta_s_info, types, call_node.pos);
+                    if (!(instance is !null)) { return TYPE_POISON; }
+                    let meta_instance: FuncInfo = instance;
+                    if (!call_node.preserve_fallible && is_fallible_type(ref c, meta_instance.ret_type)) {
+                        return get_inner_fallible_type(ref c, meta_instance.ret_type);
+                    }
+                    return meta_instance.ret_type;
+                }
+                let vtable: Vector(Struct) = meta_s_info.vtable;
+                let v_len: Int = vtable.length();
+                for (let m_idx: Int = 0; m_idx < v_len; m_idx++) {
+                    let m_info: FuncInfo = vtable[m_idx];
+                    if (m_info.base_name == f.field_name) { return m_info.ret_type; }
+                }
+            } else if ((s_info is !null) && s_info.is_interface) {
+                let protocol: StructInfo = s_info;
+                let vtable: Vector(Struct) = protocol.vtable;
+                let v_len: Int = vtable.length();
+                for (let m_idx: Int = 0; m_idx < v_len; m_idx++) {
+                    let m_node: MethodDefNode = vtable[m_idx];
+                    if (m_node.name_tok.value == f.field_name) {
+                        return interface_method_type(ref c, protocol, m_node.return_type);
+                    }
+                }
+            }
+        }
+    }
+
+    let ptr_type: Int = get_expr_type(ref c, callee_node);
+    if (ptr_type != 0) {
+        let f_ret_info: Optional(SymbolInfo) = c.func_ret_map.lookup(ptr_type);
+        if ((f_ret_info is !null)) { return f_ret_info.type; }
+
+        let m_ret_info: Optional(SymbolInfo) = c.method_ret_map.lookup(ptr_type);
+        if ((m_ret_info is !null)) { return m_ret_info.type; }
+    }
+
+    return 0;
+}
+
+func expr_type_binop(ref c: Compiler, node: NodeID) -> Int {
+    let b: BinOpNode = get_binop_node(ref c.arena, node);
+    let op: Int = b.op_tok.type;
+
+    if (op == WhitelangTokens.TOK_EE || op == WhitelangTokens.TOK_NE || op == WhitelangTokens.TOK_LT ||
+        op == WhitelangTokens.TOK_GT || op == WhitelangTokens.TOK_LTE || op == WhitelangTokens.TOK_GTE ||
+        op == WhitelangTokens.TOK_IS) {
+        return TYPE_BOOL;
+    }
+
+    let left_ty: Int = get_expr_type(ref c, b.left);
+    let right_ty: Int = get_expr_type(ref c, b.right);
+
+    if (op == WhitelangTokens.TOK_AND || op == WhitelangTokens.TOK_OR) {
+        if (get_repr_type(ref c, left_ty) == TYPE_BOOL) { return left_ty; }
+
+        return TYPE_BOOL;
+    }
+
+    if (left_ty == TYPE_STRING || right_ty == TYPE_STRING) { return TYPE_STRING; }
+    if (left_ty == TYPE_CHAR && right_ty == TYPE_CHAR && op == WhitelangTokens.TOK_PLUS) { return TYPE_STRING; }
+
+    if (left_ty == TYPE_FLOAT || right_ty == TYPE_FLOAT) { return TYPE_FLOAT; }
+    if (left_ty == TYPE_FLOAT32 || right_ty == TYPE_FLOAT32) { return TYPE_FLOAT32; }
+    if (is_integer_type(left_ty) && is_integer_type(right_ty)) {
+        let left_bits: Int = get_type_bitwidth(left_ty);
+        let right_bits: Int = get_type_bitwidth(right_ty);
+        if (right_bits > left_bits) { return right_ty; }
+        if (left_bits > right_bits) { return left_ty; }
+        if (is_unsigned_integer(right_ty)) { return right_ty; }
+    }
+
+    return left_ty;
+}
+
 
 func get_type_bitwidth(t: Int) -> Int {
     if (t == TYPE_BOOL) { return 1; }
@@ -2631,9 +3403,19 @@ func get_type_bitwidth(t: Int) -> Int {
 
 func get_type_size_bytes(ref c: Compiler, type_id: Int) -> Int {
 // return the in-memory size used by contiguous containers
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return get_type_size_bytes(ref c, named.underlying_type);
+    }
+
+    let union: Bool = is_union_type(ref c, type_id);
+    if (union) {
+        return get_union_layout(ref c, type_id).size;
+    }
+
+    // string's member table is a frontend placeholder, storage is still a pointer.
+    if (type_id == TYPE_STRING || type_id == TYPE_NULL || type_id == TYPE_ANYPTR || type_id == TYPE_NULLPTR) {
+        return get_pointer_size_bytes();
     }
     if (type_id == TYPE_BOOL || type_id == TYPE_BYTE || type_id == TYPE_INT8) { return 1; }
     if (type_id == TYPE_INT16 || type_id == TYPE_UINT16) { return 2; }
@@ -2643,47 +3425,52 @@ func get_type_size_bytes(ref c: Compiler, type_id: Int) -> Int {
         return get_pointer_size_bytes();
     }
     if (type_id == TYPE_LONG || type_id == TYPE_UINT64 || type_id == TYPE_FLOAT) { return 8; }
+
     if (type_id == TYPE_ANY_ERROR) {
         return any_error_size();
     }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
-    if (has_array_info(arr_info)) {
+    let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((arr_info is !null)) {
         if (arr_info.size < 0) {
             return get_pointer_size_bytes();
         }
+
         return arr_info.size * get_type_size_bytes(ref c, arr_info.base_type);
     }
 
-    let struct_info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    if (has_struct(struct_info) && struct_info.is_interface) {
+    let struct_info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if ((struct_info is !null) && struct_info.is_interface) {
         return get_pointer_size_bytes() * 2;
     }
-    if (has_struct(struct_info)) {
-        if (struct_info.is_class) {
+    if ((struct_info is !null)) {
+        let meta_struct_info: StructInfo = struct_info;
+        // enum fields describe constants of this type, walking them would recurse.
+        if (meta_struct_info.is_enum) { return 4; }
+        if (meta_struct_info.is_class) {
             return get_pointer_size_bytes();
         }
+
         let offset: Int = 0;
         let layout_align: Int = 1;
-        let i: Int = 0;
-        while (struct_info.fields is !null && i < struct_info.fields.length()) {
-            let field: FieldInfo = struct_info.fields[i];
+        for (let i: Int = 0; i < meta_struct_info.fields.length(); i++) {
+            let field: FieldInfo = meta_struct_info.fields[i];
             let field_align: Int = get_type_align_bytes(ref c, field.type);
 
             offset = align_to(offset, field_align);
             offset += get_type_size_bytes(ref c, field.type);
 
             if (field_align > layout_align) { layout_align = field_align; }
-            i += 1;
         }
+
         let size: Int = align_to(offset, layout_align);
         if (size == 0) { return 1; }
 
         return size;
     }
 
-    let fallible_info: SymbolInfo = c.fallible_base_map.lookup("" + type_id);
-    if (has_symbol(fallible_info)) {
+    let fallible_info: Optional(SymbolInfo) = c.fallible_base_map.lookup(type_id);
+    if ((fallible_info is !null)) {
         let error_align: Int = any_error_align();
         let offset: Int = align_to(1, error_align) + any_error_size();
         let layout_align: Int = error_align;
@@ -2693,6 +3480,7 @@ func get_type_size_bytes(ref c: Compiler, type_id: Int) -> Int {
             offset += get_type_size_bytes(ref c, fallible_info.type);
             if (value_align > layout_align) { layout_align = value_align; }
         }
+
         return align_to(offset, layout_align);
     }
 
@@ -2700,88 +3488,111 @@ func get_type_size_bytes(ref c: Compiler, type_id: Int) -> Int {
 }
 
 func value_layout_contains(ref c: Compiler, type_id: Int, target: Int, seen: Vector(Int)) -> Bool {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return value_layout_contains(ref c, named.underlying_type, target, seen);
     }
 
     if (type_id == target) { return true; }
 
-    let array_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
-    if (has_array_info(array_info)) {
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is !null) {
+        let union: UnionInfo = found_union;
+        for (let i: Int = 0; i < union.members.length(); i++) {
+            if (value_layout_contains(ref c, union.members[i], target, seen)) { return true; }
+        }
+
+        return false;
+    }
+
+    let array_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((array_info is !null)) {
         if (array_info.size < 0) { return false; }
+
         return value_layout_contains(ref c, array_info.base_type, target, seen);
     }
 
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    if (!has_struct(info) || info.is_class || info.is_interface || info.is_enum) { return false; }
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if (!(info is !null) || info.is_class || info.is_interface || info.is_enum) { return false; }
+
+    let meta_info: StructInfo = info;
 
     let i: Int = 0;
-    while (i < seen.length()) {
+    for (; i < seen.length(); i++) {
         if (seen[i] == type_id) { return false; }
-        i += 1;
     }
+
     seen.append(type_id);
 
-    i = 0;
-    while (info.fields is !null && i < info.fields.length()) {
-        let field: FieldInfo = info.fields[i];
+    for (i = 0; i < meta_info.fields.length(); i++) {
+        let field: FieldInfo = meta_info.fields[i];
         if (value_layout_contains(ref c, field.type, target, seen)) { return true; }
-
-        i += 1;
     }
+
     return false;
 }
 
 func get_type_align_bytes(ref c: Compiler, type_id: Int) -> Int {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return get_type_align_bytes(ref c, named.underlying_type);
     }
+
+    let union: Bool = is_union_type(ref c, type_id);
+    if (union) {
+        return get_union_layout(ref c, type_id).alignment;
+    }
+    if (type_id == TYPE_STRING || type_id == TYPE_NULL || type_id == TYPE_ANYPTR || type_id == TYPE_NULLPTR) {
+        return get_pointer_size_bytes();
+    }
     if (type_id == TYPE_BOOL || type_id == TYPE_BYTE || type_id == TYPE_INT8) { return 1; }
+
     if (type_id == TYPE_INT16 || type_id == TYPE_UINT16) { return 2; }
     if (type_id == TYPE_INT || type_id == TYPE_UINT32 || type_id == TYPE_CHAR || type_id == TYPE_FLOAT32 || type_id == TYPE_GENERIC_ENUM) { return 4; }
-    if (type_id == TYPE_INT128 || type_id == TYPE_UINT128) { return 16; }
+    if (type_id == TYPE_INT128 || type_id == TYPE_UINT128) { return target_i128_align(); }
     if (type_id == TYPE_INTSIZE || type_id == TYPE_UINTSIZE) {
         return get_pointer_size_bytes();
     }
     if (type_id == TYPE_LONG || type_id == TYPE_UINT64 || type_id == TYPE_FLOAT || type_id == TYPE_ANY_ERROR) { return target_i64_align(); }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
-    if (has_array_info(arr_info)) {
+    let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((arr_info is !null)) {
         if (arr_info.size < 0) {
             return get_pointer_size_bytes();
         }
+
         return get_type_align_bytes(ref c, arr_info.base_type);
     }
 
-    let struct_info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    if (has_struct(struct_info)) {
-        if (struct_info.is_class || struct_info.is_interface) {
+    let struct_info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if ((struct_info is !null)) {
+        let meta_struct_info: StructInfo = struct_info;
+        if (meta_struct_info.is_enum) { return 4; }
+        if (meta_struct_info.is_class || meta_struct_info.is_interface) {
             return get_pointer_size_bytes();
         }
 
         let result: Int = 1;
-        let i: Int = 0;
-        while (struct_info.fields is !null && i < struct_info.fields.length()) {
-            let field: FieldInfo = struct_info.fields[i];
+        for (let i: Int = 0; i < meta_struct_info.fields.length(); i++) {
+            let field: FieldInfo = meta_struct_info.fields[i];
             let field_align: Int = get_type_align_bytes(ref c, field.type);
             if (field_align > result) { result = field_align; }
-
-            i += 1;
         }
+
         return result;
     }
 
-    let fallible_info: SymbolInfo = c.fallible_base_map.lookup("" + type_id);
-    if (has_symbol(fallible_info)) {
+    let fallible_info: Optional(SymbolInfo) = c.fallible_base_map.lookup(type_id);
+    if ((fallible_info is !null)) {
         let result: Int = any_error_align();
         if (fallible_info.type != TYPE_VOID) {
             let value_align: Int = get_type_align_bytes(ref c, fallible_info.type);
             if (value_align > result) { result = value_align; }
         }
+
         return result;
     }
+
     return get_pointer_size_bytes();
 }
 
@@ -2809,24 +3620,22 @@ func get_signed_min_literal(type_id: Int) -> String {
 
 func generic_instance_name(template_name: String, types: Vector(Struct), ref c: Compiler) -> String {
     let name: String = template_name;
-    let i: Int = 0;
-    while (types is !null && i < types.length()) {
+    for (let i: Int = 0; i < types.length(); i++) {
         let item: TypeListNode = types[i];
         name += "$" + mangle_type(ref c, item.type);
-        i += 1;
     }
+
     return name;
 }
 
 func generic_type_name(template_name: String, types: Vector(Struct), ref c: Compiler) -> String {
     let name: String = template_name + "(";
-    let i: Int = 0;
-    while (types is !null && i < types.length()) {
+    for (let i: Int = 0; i < types.length(); i++) {
         let item: TypeListNode = types[i];
         if (i > 0) { name += ", "; }
         name += get_type_name(ref c, item.type);
-        i += 1;
     }
+
     return name + ")";
 }
 
@@ -2834,50 +3643,46 @@ func generic_llvm_name(prefix: String, type_id: Int) -> String {
     return prefix + type_id;
 }
 
-func generic_param_name(node: GenericParamNode) -> String {
-    let param: GenericParamNode = node;
-    return param.name_tok.value;
-}
-
 func generic_bindings(params: Vector(GenericParamNode), types: Vector(Struct)) -> Dict(String, SymbolInfo) {
     let bindings: Dict(String, SymbolInfo) = Dict();
-    let i: Int = 0;
-    while (params is !null && types is !null && i < params.length() && i < types.length()) {
+    for (let i: Int = 0; i < params.length() && i < types.length(); i++) {
         let param: GenericParamNode = params[i];
         let value: TypeListNode = types[i];
-        bindings.put(param.name_tok.value, SymbolInfo(reg="", type=value.type, origin_type=value.type));
-        i += 1;
+        bindings.put(param.name_tok.value, SymbolInfo(reg="", type=value.type, origin_type=value.type, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     }
+
     return bindings;
 }
 
-func extend_generic_bindings(base: Dict(String, SymbolInfo), params: Vector(GenericParamNode), types: Vector(Struct)) -> Dict(String, SymbolInfo) {
+func extend_generic_bindings(found: Optional(Dict(String, SymbolInfo)), params: Vector(GenericParamNode), types: Vector(Struct)) -> Dict(String, SymbolInfo) {
     let bindings: Dict(String, SymbolInfo) = Dict();
     let i: Int = 0;
-    if (base is !null) {
+    if (found is !null) {
+        let base: Dict(String, SymbolInfo) = found;
         while (i < base.capacity) {
             if (base.hashes[i] >= 2) {
                 bindings.put(base.keys[i], base.values[i]);
             }
+
             i++;
         }
     }
 
-    i = 0;
-    while (params is !null && types is !null && i < params.length() && i < types.length()) {
+    for (i = 0; i < params.length() && i < types.length(); i++) {
         let param: GenericParamNode = params[i];
         let value: TypeListNode = types[i];
-        bindings.put(param.name_tok.value, SymbolInfo(reg="", type=value.type, origin_type=value.type));
-        i++;
+        bindings.put(param.name_tok.value, SymbolInfo(reg="", type=value.type, origin_type=value.type, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     }
+
     return bindings;
 }
 
-func use_generic_context(ref c: Compiler, template: GenericTemplate, bindings: Dict(String, SymbolInfo)) -> GenericTemplate {
-    let previous: GenericTemplate = GenericTemplate(
+func capture_type_context(ref c: Compiler) -> GenericTemplate {
+// defaults keep the declaring module's names when construction happens in another file
+    return GenericTemplate(
         name=c.current_package_prefix,
         node=NO_NODE,
-        type_params=null,
+        type_params=[],
         prefix=c.current_package_prefix,
         dir=c.current_dir,
         visible=c.current_file_visible_prefixes,
@@ -2886,6 +3691,10 @@ func use_generic_context(ref c: Compiler, template: GenericTemplate, bindings: D
         funcs=c.current_file_func_aliases,
         globals=c.current_file_global_aliases
     );
+}
+
+func use_generic_context(ref c: Compiler, template: GenericTemplate, bindings: Dict(String, SymbolInfo)) -> GenericTemplate {
+    let previous = capture_type_context(ref c);
     c.current_package_prefix = template.prefix;
     c.current_dir = template.dir;
     c.current_file_visible_prefixes = template.visible;
@@ -2894,6 +3703,7 @@ func use_generic_context(ref c: Compiler, template: GenericTemplate, bindings: D
     c.current_file_func_aliases = template.funcs;
     c.current_file_global_aliases = template.globals;
     c.generic_bindings = bindings;
+
     return previous;
 }
 
@@ -2917,26 +3727,23 @@ func generic_symbol_name(ref c: Compiler, node: NodeID, is_function: Bool) -> St
     if (base == NODE_VAR_ACCESS) {
         let named: VarAccessNode = get_var_access_node(ref c.arena, node);
         let name: String = named.name_tok.value;
-        let alias: String = null;
+        let alias: Optional(String) = null;
         if is_function {
-            if (c.current_file_func_aliases is !null) {
-                alias = c.current_file_func_aliases.lookup(name);
-            }
+            alias = c.current_file_func_aliases.lookup(name);
         } else {
-            if (c.current_file_type_aliases is !null) {
-                alias = c.current_file_type_aliases.lookup(name);
-            }
+            alias = c.current_file_type_aliases.lookup(name);
         }
 
         if (alias is !null &&
-            ((is_function && c.generic_funcs is !null && has_template(c.generic_funcs.lookup(alias))) ||
-             (!is_function && c.generic_structs is !null && has_template(c.generic_structs.lookup(alias))))) {
+            ((is_function && (c.generic_funcs.lookup(alias) is !null)) ||
+             (!is_function && (c.generic_structs.lookup(alias) is !null)))) {
             return alias;
         }
+
         if (c.current_package_prefix != "") {
             let local: String = c.current_package_prefix + name;
-            if ((is_function && c.generic_funcs is !null && has_template(c.generic_funcs.lookup(local))) ||
-                (!is_function && c.generic_structs is !null && has_template(c.generic_structs.lookup(local)))) {
+            if ((is_function && (c.generic_funcs.lookup(local) is !null)) ||
+                (!is_function && (c.generic_structs.lookup(local) is !null))) {
                 return local;
             }
         }
@@ -2963,40 +3770,35 @@ func generic_symbol_name(ref c: Compiler, node: NodeID, is_function: Bool) -> St
         }
 
         let root: VarAccessNode = get_var_access_node(ref c.arena, current);
-        let prefix: String = null;
-        if (c.current_file_visible_prefixes is !null) {
-            prefix = c.current_file_visible_prefixes.lookup(root.name_tok.value);
-        }
+        let prefix: Optional(String) = c.current_file_visible_prefixes.lookup(root.name_tok.value);
         if (prefix is !null) {
             return module_member_name(prefix, path_parts, field.field_name);
         }
 
         let source: String = module_member_name(root.name_tok.value + ".", path_parts, field.field_name);
-        let alias: String = null;
+        let alias: Optional(String) = null;
         if is_function {
-            if (c.current_file_func_aliases is !null) {
-                alias = c.current_file_func_aliases.lookup(source);
-            }
+            alias = c.current_file_func_aliases.lookup(source);
         } else {
-            if (c.current_file_type_aliases is !null) {
-                alias = c.current_file_type_aliases.lookup(source);
-            }
+            alias = c.current_file_type_aliases.lookup(source);
         }
 
         if (alias is !null) { return alias; }
     }
+
     return "";
 }
 
 func register_generic_struct(ref c: Compiler, template: GenericTemplate, types: Vector(Struct), pos: Position) -> Int {
     let key: String = generic_instance_name(template.name, types, ref c);
-    let cached: SymbolInfo = c.generic_instances.lookup(key);
-    if (has_symbol(cached)) { return cached.type; }
+    let cached: Optional(SymbolInfo) = c.generic_instances.lookup(key);
+    if ((cached is !null)) { return cached.type; }
 
     if (c.generic_depth >= 64) {
         throw_type_error(pos, "Generic instantiation depth exceeds 64.");
         return TYPE_POISON;
     }
+
     if (c.generic_instance_count >= 4096) {
         throw_type_error(pos, "Generic instantiation limit exceeded.");
         return TYPE_POISON;
@@ -3007,8 +3809,10 @@ func register_generic_struct(ref c: Compiler, template: GenericTemplate, types: 
     let node: StructDefNode = get_struct_def_node(ref c.arena, template.node);
     let bindings: Dict(String, SymbolInfo) = generic_bindings(template.type_params, types);
     if (!check_generic_constraints(ref c, template, bindings, types, pos)) { return TYPE_POISON; }
+
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
     let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
+
     c.generic_depth += 1;
 
     let new_id: Int = c.type_counter;
@@ -3017,47 +3821,52 @@ func register_generic_struct(ref c: Compiler, template: GenericTemplate, types: 
     let info: StructInfo = StructInfo(
         name=key,
         type_id=new_id,
-        fields=null,
+        fields=[],
         llvm_name=llvm_name,
         init_body=node.body,
         is_class=false,
         vtable_name="",
         parent_id=0,
-        vtable=null,
+        vtable=[],
         ann_flags=0,
         compiler_link_name="",
         is_enum=false,
         is_error=false,
         is_interface=false,
-        interfaces=null
+        interfaces=[],
+        layout_ready=false
     );
-    c.generic_instances.put(key, SymbolInfo(reg="", type=new_id, origin_type=new_id));
+
+    c.generic_instances.put(key, SymbolInfo(reg="", type=new_id, origin_type=new_id, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     c.generic_type_names.put("" + new_id, StringConstant(id=0, value=generic_type_name(template.name, types, ref c)));
     c.generic_instance_bindings.put("" + new_id, bindings);
     c.generic_instance_templates.put("" + new_id, template);
     c.struct_table.put(key, info);
-    c.struct_id_map.put("" + new_id, info);
-    c.type_drop_list.append(TypeListNode(type=new_id));
+    c.struct_id_map.put(new_id, info);
+    c.type_revision++;
+    c.type_drop_list.append(TypeListNode(type=new_id, pass_mode=0));
 
     let body: String = "";
     let fields: Vector(Struct) = [];
-    let i: Int = 0;
-    while (node.fields is !null && i < node.fields.length()) {
+    for (let i: Int = 0; i < node.fields.length(); i++) {
         let field: ParamNode = node.fields[i];
         let field_type: Int = resolve_type(ref c, field.type_tok);
         if (value_layout_contains(ref c, field_type, new_id, [])) {
             throw_type_error(field.pos, "Struct '" + generic_type_name(template.name, types, ref c) + "' contains itself by value through field '" + field.name_tok.value + "'. Use a pointer for recursive storage.");
             c.generic_depth -= 1;
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
+
         let field_llvm: String = get_llvm_type_str(ref c, field_type);
         if (i > 0) { body += ", "; }
         body += field_llvm;
-        fields.append(FieldInfo(name=field.name_tok.value, type=field_type, llvm_type=field_llvm, offset=i, is_const=false));
-        i += 1;
+        fields.append(FieldInfo(name=field.name_tok.value, type=field_type, llvm_type=field_llvm, offset=i, is_const=false, default_val=field.default_val));
     }
+
     info.fields = fields;
+    c.struct_contexts.put(new_id, template);
     store_struct(ref c, info);
     if (fields.length() == 0) { body = "i8"; }
 
@@ -3065,26 +3874,27 @@ func register_generic_struct(ref c: Compiler, template: GenericTemplate, types: 
 
     c.generic_depth -= 1;
     restore_generic_context(ref c, previous, previous_bindings);
+
     return new_id;
 }
 
 func append_type_once(list: Vector(Struct), type_id: Int) -> Void {
-    let i: Int = 0;
-    while (i < list.length()) {
+    for (let i: Int = 0; i < list.length(); i++) {
         let item: TypeListNode = list[i];
         if (item.type == type_id) { return; }
-        i += 1;
     }
-    list.append(TypeListNode(type=type_id));
+
+    list.append(TypeListNode(type=type_id, pass_mode=0));
 }
 
 func register_generic_interface(ref c: Compiler, template: GenericTemplate, types: Vector(Struct), pos: Position) -> Int {
     let key: String = generic_instance_name(template.name, types, ref c);
-    let cached: SymbolInfo = c.generic_instances.lookup(key);
-    if (has_symbol(cached)) {
+    let cached: Optional(SymbolInfo) = c.generic_instances.lookup(key);
+    if ((cached is !null)) {
         if (cached.type == TYPE_POISON) {
             throw_type_error(pos, "Generic interface inheritance cycle involving '" + generic_type_name(template.name, types, ref c) + "'.");
         }
+
         return cached.type;
     }
 
@@ -3092,19 +3902,22 @@ func register_generic_interface(ref c: Compiler, template: GenericTemplate, type
         throw_type_error(pos, "Generic instantiation depth exceeds 64.");
         return TYPE_POISON;
     }
+
     if (c.generic_instance_count >= 4096) {
         throw_type_error(pos, "Generic instantiation limit exceeded.");
         return TYPE_POISON;
     }
+
     c.generic_instance_count++;
 
     let node: InterfaceDefNode = get_interface_def_node(ref c.arena, template.node);
     let bindings: Dict(String, SymbolInfo) = generic_bindings(template.type_params, types);
-    c.generic_instances.put(key, SymbolInfo(reg="", type=TYPE_POISON, origin_type=TYPE_POISON));
+    c.generic_instances.put(key, SymbolInfo(reg="", type=TYPE_POISON, origin_type=TYPE_POISON, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     c.generic_depth++;
     if (!check_generic_constraints(ref c, template, bindings, types, pos)) {
         c.generic_instances.remove(key);
         c.generic_depth--;
+
         return TYPE_POISON;
     }
 
@@ -3115,65 +3928,68 @@ func register_generic_interface(ref c: Compiler, template: GenericTemplate, type
 
     let method_names: Dict(String, StringConstant) = Dict();
     let i: Int = 0;
-    while (node.methods is !null && i < node.methods.length()) {
+    for (; i < node.methods.length(); i++) {
         let method_node: MethodDefNode = get_method_def_node(ref c.arena, node.methods[i]);
-        if (method_node.type_params is !null && method_node.type_params.length() > 0) {
+        if (method_node.type_params.length() > 0) {
             throw_type_error(method_node.pos, "Interface methods cannot declare type parameters.");
             c.generic_instances.remove(key);
             restore_generic_context(ref c, previous, previous_bindings);
             c.generic_depth--;
+
             return TYPE_POISON;
         }
+
         if (method_names.contains_key(method_node.name_tok.value)) {
             throw_name_error(method_node.pos, "Method '" + method_node.name_tok.value + "' is already declared in interface '" + key + "'.");
             c.generic_instances.remove(key);
             restore_generic_context(ref c, previous, previous_bindings);
             c.generic_depth--;
+
             return TYPE_POISON;
         }
+
         method_names.put(method_node.name_tok.value, StringConstant(id=0, value=method_node.name_tok.value));
-        i++;
     }
 
     let interfaces: Vector(Struct) = [];
     let methods: Vector(Struct) = [];
-    i = 0;
-    while (node.interfaces is !null && i < node.interfaces.length()) {
+    for (i = 0; i < node.interfaces.length(); i++) {
         let parent_id: Int = resolve_type(ref c, node.interfaces[i]);
         if (parent_id == TYPE_POISON) {
             if (GLOBAL_ERROR_COUNT == 0) {
                 throw_type_error(pos, "Generic interface inheritance cycle involving '" + generic_type_name(template.name, types, ref c) + "'.");
             }
+
             c.generic_instances.remove(key);
             restore_generic_context(ref c, previous, previous_bindings);
             c.generic_depth--;
+
             return TYPE_POISON;
         }
 
-        let parent: StructInfo = c.struct_id_map.lookup("" + parent_id);
-        if (!has_struct(parent) || !parent.is_interface) {
+        let parent: Optional(StructInfo) = c.struct_id_map.lookup(parent_id);
+        if (!(parent is !null) || !parent.is_interface) {
             throw_type_error(pos, "Generic interface '" + key + "' can only inherit from another interface.");
             c.generic_instances.remove(key);
             restore_generic_context(ref c, previous, previous_bindings);
             c.generic_depth--;
+
             return TYPE_POISON;
         }
 
-        let inherited_index: Int = 0;
-        while (parent.interfaces is !null && inherited_index < parent.interfaces.length()) {
-            let inherited_type: TypeListNode = parent.interfaces[inherited_index];
+        let meta_parent: StructInfo = parent;
+        for (let inherited_index: Int = 0; inherited_index < meta_parent.interfaces.length(); inherited_index++) {
+            let inherited_type: TypeListNode = meta_parent.interfaces[inherited_index];
             append_type_once(interfaces, inherited_type.type);
-            inherited_index += 1;
         }
+
         append_type_once(interfaces, parent_id);
 
-        let method_index: Int = 0;
-        while (parent.vtable is !null && method_index < parent.vtable.length()) {
-            let inherited_method: MethodDefNode = parent.vtable[method_index];
+        for (let method_index: Int = 0; method_index < meta_parent.vtable.length(); method_index++) {
+            let inherited_method: MethodDefNode = meta_parent.vtable[method_index];
             if (method_names.contains_key(inherited_method.name_tok.value)) {
                 let repeated: Bool = false;
-                let existing_index: Int = 0;
-                while (existing_index < methods.length()) {
+                for (let existing_index: Int = 0; existing_index < methods.length(); existing_index++) {
                     let existing: MethodDefNode = methods[existing_index];
                     if (existing.name_tok.value == inherited_method.name_tok.value &&
                         existing.pos.fn == inherited_method.pos.fn &&
@@ -3182,35 +3998,33 @@ func register_generic_interface(ref c: Compiler, template: GenericTemplate, type
                         repeated = true;
                         break;
                     }
-                    existing_index++;
                 }
+
                 if (!repeated) {
                     throw_name_error(inherited_method.pos, "Method '" + inherited_method.name_tok.value + "' is inherited more than once by interface '" + key + "'.");
                     c.generic_instances.remove(key);
                     restore_generic_context(ref c, previous, previous_bindings);
                     c.generic_depth--;
+
                     return TYPE_POISON;
                 }
-                method_index++;
+
                 continue;
             }
+
             method_names.put(inherited_method.name_tok.value, StringConstant(id=0, value=inherited_method.name_tok.value));
             methods.append(inherited_method);
-            method_index++;
         }
-        i++;
     }
 
-    i = 0;
-    while (node.methods is !null && i < node.methods.length()) {
+    for (i = 0; i < node.methods.length(); i++) {
         methods.append(get_method_def_node(ref c.arena, node.methods[i]));
-        i += 1;
     }
 
     let info: StructInfo = StructInfo(
         name=key,
         type_id=new_id,
-        fields=null,
+        fields=[],
         llvm_name="{ i8*, i8* }",
         init_body=template.node,
         is_class=false,
@@ -3222,17 +4036,21 @@ func register_generic_interface(ref c: Compiler, template: GenericTemplate, type
         is_enum=false,
         is_error=false,
         is_interface=true,
-        interfaces=interfaces
+        interfaces=interfaces,
+        layout_ready=true
     );
-    c.generic_instances.put(key, SymbolInfo(reg="", type=new_id, origin_type=new_id));
+
+    c.generic_instances.put(key, SymbolInfo(reg="", type=new_id, origin_type=new_id, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     c.generic_type_names.put("" + new_id, StringConstant(id=0, value=generic_type_name(template.name, types, ref c)));
     c.generic_instance_bindings.put("" + new_id, bindings);
     c.generic_instance_templates.put("" + new_id, template);
     c.struct_table.put(key, info);
-    c.struct_id_map.put("" + new_id, info);
-    c.type_drop_list.append(TypeListNode(type=new_id));
+    c.struct_id_map.put(new_id, info);
+    c.type_revision++;
+    c.type_drop_list.append(TypeListNode(type=new_id, pass_mode=0));
     restore_generic_context(ref c, previous, previous_bindings);
     c.generic_depth--;
+
     return new_id;
 }
 
@@ -3245,14 +4063,23 @@ func type_node_contains_self(arena: AstArena, node: NodeID) -> Bool {
         return named.name_tok.value == "Self";
     }
 
+    if (base == NODE_UNION_TYPE) {
+        let union: UnionTypeNode = get_union_type_node(ref arena, node);
+        for (let i: Int = 0; i < union.members.length(); i++) {
+            if (type_node_contains_self(arena, union.members[i])) { return true; }
+        }
+
+        return false;
+    }
+
     if (base == NODE_GENERIC_TYPE) {
         let generic: GenericTypeNode = get_generic_type_node(ref arena, node);
         if (type_node_contains_self(arena, generic.base_type)) { return true; }
-        let i: Int = 0;
-        while (generic.type_args is !null && i < generic.type_args.length()) {
+
+        for (let i: Int = 0; i < generic.type_args.length(); i++) {
             if (type_node_contains_self(arena, generic.type_args[i])) { return true; }
-            i += 1;
         }
+
         return false;
     }
 
@@ -3285,11 +4112,10 @@ func type_node_contains_self(arena: AstArena, node: NodeID) -> Bool {
         let function_type: FunctionTypeNode = get_function_type_node(ref arena, node);
         if (type_node_contains_self(arena, function_type.return_type)) { return true; }
 
-        let i: Int = 0;
-        while (function_type.arg_types is !null && i < function_type.arg_types.length()) {
+        for (let i: Int = 0; i < function_type.arg_types.length(); i++) {
             if (type_node_contains_self(arena, function_type.arg_types[i])) { return true; }
-            i += 1;
         }
+
         return false;
     }
 
@@ -3297,57 +4123,54 @@ func type_node_contains_self(arena: AstArena, node: NodeID) -> Bool {
         let method_type: MethodTypeNode = get_method_type_node(ref arena, node);
         if (type_node_contains_self(arena, method_type.return_type)) { return true; }
 
-        let i: Int = 0;
-        while (method_type.arg_types is !null && i < method_type.arg_types.length()) {
+        for (let i: Int = 0; i < method_type.arg_types.length(); i++) {
             if (type_node_contains_self(arena, method_type.arg_types[i])) { return true; }
-            i += 1;
         }
+
         return false;
     }
+
     return false;
 }
 
 func interface_uses_self(ref c: Compiler, info: StructInfo) -> Bool {
-    let i: Int = 0;
-    while (has_struct(info) && info.vtable is !null && i < info.vtable.length()) {
+    for (let i: Int = 0; has_struct(info) && i < info.vtable.length(); i++) {
         let method_node: MethodDefNode = info.vtable[i];
         if (type_node_contains_self(c.arena, method_node.return_type)) { return true; }
 
-        let param_index: Int = 0;
-        while (method_node.params is !null && param_index < method_node.params.length()) {
+        for (let param_index: Int = 0; param_index < method_node.params.length(); param_index++) {
             let param: ParamNode = method_node.params[param_index];
             if (type_node_contains_self(c.arena, param.type_tok)) { return true; }
-            param_index += 1;
         }
-        i += 1;
     }
+
     return false;
 }
 
 func interface_type_bindings(ref c: Compiler, info: StructInfo, self_type: Int) -> Dict(String, SymbolInfo) {
-    let bindings: Dict(String, SymbolInfo) = c.generic_instance_bindings.lookup("" + info.type_id);
-    let result: Dict(String, SymbolInfo) = extend_generic_bindings(bindings, null, null);
+    let bindings: Optional(Dict(String, SymbolInfo)) = c.generic_instance_bindings.lookup("" + info.type_id);
+    let result: Dict(String, SymbolInfo) = extend_generic_bindings(bindings, [], []);
     if (self_type != 0) {
-        result.put("Self", SymbolInfo(reg="", type=self_type, origin_type=self_type));
+        result.put("Self", SymbolInfo(reg="", type=self_type, origin_type=self_type, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     }
 
     return result;
 }
 
 func interface_method_type_for(ref c: Compiler, info: StructInfo, node: NodeID, self_type: Int) -> Int {
-    let template: GenericTemplate = c.generic_instance_templates.lookup("" + info.type_id);
+    let template: Optional(GenericTemplate) = c.generic_instance_templates.lookup("" + info.type_id);
     let bindings: Dict(String, SymbolInfo) = interface_type_bindings(ref c, info, self_type);
 
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
-    let previous: GenericTemplate = GenericTemplate();
-    if (has_template(template)) {
+    let previous: Optional(GenericTemplate) = null;
+    if ((template is !null)) {
         previous = use_generic_context(ref c, template, bindings);
     } else {
         c.generic_bindings = bindings;
     }
 
     let result: Int = resolve_type(ref c, node);
-    if (has_template(template)) {
+    if (previous is !null) {
         restore_generic_context(ref c, previous, previous_bindings);
     } else {
         c.generic_bindings = previous_bindings;
@@ -3366,40 +4189,47 @@ func interface_method_sig(ref c: Compiler, info: StructInfo, node: MethodDefNode
         return "void (i8*)*";
     }
 
-    let param_index: Int = 0;
-    while (node.params is !null && param_index < node.params.length()) {
+    for (let param_index: Int = 0; param_index < node.params.length(); param_index++) {
         let param: ParamNode = node.params[param_index];
         if (type_node_contains_self(c.arena, param.type_tok)) {
             throw_type_error(node.pos, "Method '" + node.name_tok.value + "' uses Self and cannot be called through an interface value.");
             return "void (i8*)*";
         }
-        param_index += 1;
     }
 
-    let template: GenericTemplate = c.generic_instance_templates.lookup("" + info.type_id);
-    if (!has_template(template)) {
+    let template: Optional(GenericTemplate) = c.generic_instance_templates.lookup("" + info.type_id);
+    if (!(template is !null)) {
         return get_method_def_sig_str(ref c, node);
     }
 
-    let bindings: Dict(String, SymbolInfo) = c.generic_instance_bindings.lookup("" + info.type_id);
+    let instance: GenericTemplate = template;
+    let bindings: Dict(String, SymbolInfo) = c.generic_instance_bindings.get("" + info.type_id)?;
+    catch(err) {
+        throw_internal_compiler_error(node.pos, "Missing generic interface bindings.");
+        return "void ()*";
+    }
+
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
-    let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
+    let previous: GenericTemplate = use_generic_context(ref c, instance, bindings);
     let result: String = get_method_def_sig_str(ref c, node);
+
     restore_generic_context(ref c, previous, previous_bindings);
     return result;
 }
 
 func is_hash_interface(ref c: Compiler, type_id: Int) -> Bool {
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    return has_struct(info) && info.is_interface && (info.name == "hash.Hash" || info.name == "hashing.Hash");
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    return (info is !null) && info.is_interface && (info.name == "hash.Hash" || info.name == "hashing.Hash");
 }
 
 func is_eq_interface(ref c: Compiler, type_id: Int) -> Bool {
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    if (!has_struct(info) || !info.is_interface) { return false; }
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if (!(info is !null) || !info.is_interface) { return false; }
     if (info.name == "comparison.Equal") { return true; }
-    let template: GenericTemplate = c.generic_instance_templates.lookup("" + type_id);
-    return has_template(template) && template.name == "hash.Eq";
+
+    let template: Optional(GenericTemplate) = c.generic_instance_templates.lookup("" + type_id);
+
+    return (template is !null) && template.name == "hash.Eq";
 }
 
 func has_builtin_hash(ref c: Compiler, type_id: Int) -> Bool {
@@ -3412,12 +4242,14 @@ func has_builtin_hash(ref c: Compiler, type_id: Int) -> Bool {
         type_id == TYPE_ANYPTR || type_id == TYPE_NULLPTR) {
         return true;
     }
-    if (is_pointer_type(ref c, type_id) || has_symbol(c.func_ret_map.lookup("" + type_id)) ||
-        has_symbol(c.method_ret_map.lookup("" + type_id))) {
+
+    if (is_pointer_type(ref c, type_id) || (c.func_ret_map.lookup(type_id) is !null) ||
+        (c.method_ret_map.lookup(type_id) is !null)) {
         return true;
     }
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    return has_struct(info) && info.is_enum;
+
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    return (info is !null) && info.is_enum;
 }
 
 func has_builtin_equal(ref c: Compiler, type_id: Int) -> Bool {
@@ -3427,18 +4259,18 @@ func has_builtin_equal(ref c: Compiler, type_id: Int) -> Bool {
 }
 
 func is_comparable_interface(ref c: Compiler, type_id: Int) -> Bool {
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    return has_struct(info) && info.is_interface && info.name == "comparison.Comparable";
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    return (info is !null) && info.is_interface && info.name == "comparison.Comparable";
 }
 
 func is_display_interface(ref c: Compiler, type_id: Int) -> Bool {
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    return has_struct(info) && info.is_interface && info.name == "formatting.Display";
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    return (info is !null) && info.is_interface && info.name == "formatting.Display";
 }
 
 func interface_diagnostic_name(ref c: Compiler, type_id: Int) -> String {
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    if (!has_struct(info) || !info.is_interface) {
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if (!(info is !null) || !info.is_interface) {
         return get_type_name(ref c, type_id);
     }
     if (info.name == "comparison.Equal") { return "protocol.Equal"; }
@@ -3452,9 +4284,11 @@ func interface_diagnostic_name(ref c: Compiler, type_id: Int) -> String {
     if (info.name == "formatting.Debug") {
         return "protocol.Debug";
     }
+
     if (info.name == "clone.Clone") {
         return "protocol.Clone";
     }
+
     return get_type_name(ref c, type_id);
 }
 
@@ -3468,8 +4302,10 @@ func has_builtin_display(ref c: Compiler, type_id: Int) -> Bool {
     type_id = get_repr_type(ref c, type_id);
     if (type_id == TYPE_STRING || type_id == TYPE_CHAR || type_id == TYPE_BOOL || type_id == TYPE_FLOAT || type_id == TYPE_FLOAT32) { return true; }
     if (is_integer_type(type_id)) { return true; }
-    let info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    return has_struct(info) && info.is_enum;
+
+    let info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+
+    return (info is !null) && info.is_enum;
 }
 
 func implements_interface(ref c: Compiler, type_id: Int, interface_id: Int) -> Bool {
@@ -3482,47 +4318,50 @@ func implements_interface(ref c: Compiler, type_id: Int, interface_id: Int) -> B
     if (is_display_interface(ref c, interface_id) && has_builtin_display(ref c, type_id)) {
         return true;
     }
-    let info: StructInfo = c.struct_id_map.lookup("" + get_repr_type(ref c, type_id));
-    while (has_struct(info)) {
-        let i: Int = 0;
-        while (info.interfaces is !null && i < info.interfaces.length()) {
+
+    let current: Optional(StructInfo) = c.struct_id_map.lookup(get_repr_type(ref c, type_id));
+    while (current is !null) {
+        let info: StructInfo = current;
+        for (let i: Int = 0; i < info.interfaces.length(); i++) {
             let item: TypeListNode = info.interfaces[i];
             if (item.type == interface_id) { return true; }
-            i++;
         }
+
         if (info.parent_id == 0) {
             break;
         }
-        info = c.struct_id_map.lookup("" + info.parent_id);
+
+        current = c.struct_id_map.lookup(info.parent_id);
     }
+
     return false;
 }
 
 func check_generic_constraints(ref c: Compiler, template: GenericTemplate, bindings: Dict(String, SymbolInfo), types: Vector(Struct), pos: Position) -> Bool {
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
     let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
-    let i: Int = 0;
-    while (i < template.type_params.length()) {
+    for (let i: Int = 0; i < template.type_params.length(); i++) {
         let param: GenericParamNode = template.type_params[i];
         let actual: TypeListNode = types[i];
-        let constraint_index: Int = 0;
-        while (param.constraints is !null && constraint_index < param.constraints.length()) {
+        for (let constraint_index: Int = 0; constraint_index < param.constraints.length(); constraint_index++) {
             let constraint_type: Int = resolve_type(ref c, param.constraints[constraint_index]);
-            let constraint_info: StructInfo = c.struct_id_map.lookup("" + constraint_type);
-            if (!has_struct(constraint_info) || !constraint_info.is_interface) {
+            let constraint_info: Optional(StructInfo) = c.struct_id_map.lookup(constraint_type);
+            if (!(constraint_info is !null) || !constraint_info.is_interface) {
                 throw_type_error(param.pos, "Generic constraint " + interface_diagnostic_name(ref c, constraint_type) + " is not an interface.");
                 restore_generic_context(ref c, previous, previous_bindings);
+
                 return false;
             }
+
             if (!implements_interface(ref c, actual.type, constraint_type)) {
                 throw_type_error(pos, "Type " + get_type_name(ref c, actual.type) + " does not satisfy " + interface_diagnostic_name(ref c, constraint_type) + " for '" + param.name_tok.value + "'.");
                 restore_generic_context(ref c, previous, previous_bindings);
+
                 return false;
             }
-            constraint_index++;
         }
-        i++;
     }
+
     restore_generic_context(ref c, previous, previous_bindings);
     return true;
 }
@@ -3530,115 +4369,124 @@ func check_generic_constraints(ref c: Compiler, template: GenericTemplate, bindi
 func register_generic_class(ref c: Compiler, template: GenericTemplate, types: Vector(Struct), pos: Position) -> Int {
 // the instance key is canonical, every use of the same binding shares one type id
     let key: String = generic_instance_name(template.name, types, ref c);
-    let cached: SymbolInfo = c.generic_instances.lookup(key);
-    if (has_symbol(cached)) { return cached.type; }
+    let cached: Optional(SymbolInfo) = c.generic_instances.lookup(key);
+    if ((cached is !null)) { return cached.type; }
 
     if (c.generic_depth >= 64) {
         throw_type_error(pos, "Generic instantiation depth exceeds 64.");
         return TYPE_POISON;
     }
+
     if (c.generic_instance_count >= 4096) {
         throw_type_error(pos, "Generic instantiation limit exceeded.");
         return TYPE_POISON;
     }
+
     c.generic_instance_count += 1;
 
     let node: ClassDefNode = get_class_def_node(ref c.arena, template.node);
     let bindings: Dict(String, SymbolInfo) = generic_bindings(template.type_params, types);
     if (!check_generic_constraints(ref c, template, bindings, types, pos)) { return TYPE_POISON; }
+
     let new_id: Int = c.type_counter;
+
     c.type_counter += 1;
 
     let info: StructInfo = StructInfo(
         name=key,
         type_id=new_id,
-        fields=null,
+        fields=[],
         llvm_name="%class.__generic." + new_id,
         init_body=template.node,
         is_class=true,
         vtable_name="@vtable.__generic." + new_id,
         parent_id=0,
-        vtable=null,
+        vtable=[],
         ann_flags=0,
         compiler_link_name="",
         is_enum=false,
         is_error=false,
         is_interface=false,
-        interfaces=null
+        interfaces=[],
+        layout_ready=false
     );
+
     // publish the shell before resolving fields so recursive types find this instance
-    c.generic_instances.put(key, SymbolInfo(reg="", type=new_id, origin_type=new_id));
+    c.generic_instances.put(key, SymbolInfo(reg="", type=new_id, origin_type=new_id, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     c.generic_type_names.put("" + new_id, StringConstant(id=0, value=generic_type_name(template.name, types, ref c)));
     c.generic_instance_bindings.put("" + new_id, bindings);
     c.generic_instance_templates.put("" + new_id, template);
     c.struct_table.put(key, info);
-    c.struct_id_map.put("" + new_id, info);
-    c.type_drop_list.append(TypeListNode(type=new_id));
+    c.struct_id_map.put(new_id, info);
+    c.type_revision++;
+    c.type_drop_list.append(TypeListNode(type=new_id, pass_mode=0));
 
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
     let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
 
-    let parent_info: StructInfo = StructInfo();
+    let parent_info: Optional(StructInfo) = null;
     if (has_node(node.parent_tok)) {
         let parent_type: Int = resolve_type(ref c, node.parent_tok);
 
-        parent_info = c.struct_id_map.lookup("" + parent_type);
-        if (!has_struct(parent_info) || !parent_info.is_class) {
+        parent_info = c.struct_id_map.lookup(parent_type);
+        if (!(parent_info is !null) || !parent_info.is_class) {
             throw_type_error(pos, "Type " + get_type_name(ref c, parent_type) + " is not a class.");
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
+
         info.parent_id = parent_type;
     }
 
     let interfaces: Vector(Struct) = [];
-    let inherited_interface_index: Int = 0;
-    while (has_struct(parent_info) && parent_info.interfaces is !null && inherited_interface_index < parent_info.interfaces.length()) {
+    for (let inherited_interface_index: Int = 0; (parent_info is !null) && inherited_interface_index < parent_info.interfaces.length(); inherited_interface_index++) {
         interfaces.append(parent_info.interfaces[inherited_interface_index]);
-        inherited_interface_index++;
     }
 
-    let interface_index: Int = 0;
-    while (node.interfaces is !null && interface_index < node.interfaces.length()) {
+    for (let interface_index: Int = 0; interface_index < node.interfaces.length(); interface_index++) {
         let interface_type: Int = resolve_type(ref c, node.interfaces[interface_index]);
-        let interface_info: StructInfo = c.struct_id_map.lookup("" + interface_type);
-        if (!has_struct(interface_info) || !interface_info.is_interface) {
+        let interface_info: Optional(StructInfo) = c.struct_id_map.lookup(interface_type);
+        if (!(interface_info is !null) || !interface_info.is_interface) {
             throw_type_error(pos, "Type " + get_type_name(ref c, interface_type) + " is not an interface.");
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
-        interfaces.append(TypeListNode(type=interface_type));
-        interface_index++;
+
+        interfaces.append(TypeListNode(type=interface_type, pass_mode=0));
     }
+
     info.interfaces = interfaces;
 
     let fields: Vector(Struct) = [];
     let field_names: Dict(String, StringConstant) = Dict();
-    if (has_struct(parent_info)) {
-        let inherited_field_index: Int = 0;
-        while (parent_info.fields is !null && inherited_field_index < parent_info.fields.length()) {
-            let inherited_field: FieldInfo = parent_info.fields[inherited_field_index];
+    if ((parent_info is !null)) {
+        let meta_parent_info: StructInfo = parent_info;
+        for (let inherited_field_index: Int = 0; inherited_field_index < meta_parent_info.fields.length(); inherited_field_index++) {
+            let inherited_field: FieldInfo = meta_parent_info.fields[inherited_field_index];
             fields.append(inherited_field);
             field_names.put(inherited_field.name, StringConstant(id=0, value=inherited_field.name));
-            inherited_field_index++;
         }
     } else {
-        fields.append(FieldInfo(name="_vptr", type=TYPE_VOID, llvm_type="i8*", offset=0, is_const=true));
+        fields.append(FieldInfo(name="_vptr", type=TYPE_VOID, llvm_type="i8*", offset=0, is_const=true, default_val=NodeID(0U)));
         field_names.put("_vptr", StringConstant(id=0, value="_vptr"));
     }
 
-    let field_index: Int = 0;
-    while (node.fields is !null && field_index < node.fields.length()) {
+    for (let field_index: Int = 0; field_index < node.fields.length(); field_index++) {
         let field: VarDeclareNode = get_var_decl_node(ref c.arena, node.fields[field_index]);
         let field_name: String = field.name_tok.value;
         if (field_names.contains_key(field_name)) {
             throw_name_error(field.pos, "Field '" + field_name + "' is already defined in class '" + generic_type_name(template.name, types, ref c) + "'.");
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
-        if (has_struct(parent_info) && has_func(find_method(parent_info.vtable, field_name))) {
+
+        if ((parent_info is !null) && (find_method(parent_info.vtable, field_name) is !null)) {
             throw_name_error(field.pos, "Class '" + generic_type_name(template.name, types, ref c) + "' cannot use '" + field_name + "' as both a field and a method.");
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
 
@@ -3647,8 +4495,10 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
             if (!has_node(field.value)) {
                 throw_type_error(field.pos, "Field '" + field_name + "' needs an explicit type when it has no initializer.");
                 restore_generic_context(ref c, previous, previous_bindings);
+
                 return TYPE_POISON;
             }
+
             field_type = get_expr_type(ref c, field.value);
         }
 
@@ -3658,34 +4508,33 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
         }
 
         field_names.put(field_name, StringConstant(id=0, value=field_name));
-        fields.append(FieldInfo(name=field_name, type=field_type, llvm_type=get_llvm_type_str(ref c, field_type), offset=fields.length(), is_const=field.is_const));
-        field_index += 1;
+        fields.append(FieldInfo(name=field_name, type=field_type, llvm_type=get_llvm_type_str(ref c, field_type), offset=fields.length(), is_const=field.is_const, default_val=NodeID(0U)));
     }
+
     info.fields = fields;
 
     let methods: Vector(Struct) = [];
-    let inherited_method_index: Int = 0;
-    while (has_struct(parent_info) && parent_info.vtable is !null && inherited_method_index < parent_info.vtable.length()) {
+    for (let inherited_method_index: Int = 0; (parent_info is !null) && inherited_method_index < parent_info.vtable.length(); inherited_method_index++) {
         methods.append(parent_info.vtable[inherited_method_index]);
-        inherited_method_index++;
     }
 
-    let method_index: Int = 0;
-    while (node.methods is !null && method_index < node.methods.length()) {
+    for (let method_index: Int = 0; method_index < node.methods.length(); method_index++) {
         let method_node: MethodDefNode = get_method_def_node(ref c.arena, node.methods[method_index]);
         let method_name: String = method_base_name(ref c, method_node);
 
         if (!method_name.starts_with("$") && field_names.contains_key(method_name)) {
             throw_name_error(method_node.pos, "Class '" + generic_type_name(template.name, types, ref c) + "' cannot use '" + method_name + "' as both a field and a method.");
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
 
-        if (method_node.type_params is !null && method_node.type_params.length() > 0) {
+        if (method_node.type_params.length() > 0) {
             let method_key: String = key + "_" + method_name;
-            if (has_template(c.generic_methods.lookup(method_key)) || has_func(c.func_table.lookup(method_key))) {
+            if ((c.generic_methods.lookup(method_key) is !null) || (c.func_table.lookup(method_key) is !null)) {
                 throw_name_error(method_node.pos, "Method '" + method_key + "' is already defined.");
                 restore_generic_context(ref c, previous, previous_bindings);
+
                 return TYPE_POISON;
             }
 
@@ -3696,8 +4545,8 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
                 namespaces=template.namespaces, types=template.types,
                 funcs=template.funcs, globals=template.globals
             );
+
             c.generic_methods.put(method_key, generic_method);
-            method_index++;
             continue;
         }
 
@@ -3705,18 +4554,20 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
         if (return_type == TYPE_AUTO || return_type == TYPE_POISON) {
             throw_type_error(method_node.pos, "Auto return type deduction is not supported in methods.");
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
 
-        let arg_types: Vector(Struct) = [TypeListNode(type=new_id)];
+        let arg_types: Vector(Struct) = [TypeListNode(type=new_id, pass_mode=0)];
         let arg_names: Vector(String) = ["self"];
         let param_names: Dict(String, StringConstant) = Dict();
-        let param_index: Int = 0;
-        while (method_node.params is !null && param_index < method_node.params.length()) {
+
+        for (let param_index: Int = 0; param_index < method_node.params.length(); param_index++) {
             let param: ParamNode = method_node.params[param_index];
             if (param_names.contains_key(param.name_tok.value)) {
                 throw_name_error(param.pos, "Parameter '" + param.name_tok.value + "' is already defined in method '" + method_name + "'.");
                 restore_generic_context(ref c, previous, previous_bindings);
+
                 return TYPE_POISON;
             }
 
@@ -3724,28 +4575,26 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
             if (param_type == TYPE_AUTO || param_type == TYPE_POISON) {
                 throw_type_error(param.pos, "Auto cannot be used in method parameters.");
                 restore_generic_context(ref c, previous, previous_bindings);
+
                 return TYPE_POISON;
             }
 
             param_names.put(param.name_tok.value, StringConstant(id=0, value=param.name_tok.value));
             arg_types.append(TypeListNode(type=param_type, pass_mode=param.pass_mode));
             arg_names.append(param.name_tok.value);
-            param_index += 1;
         }
 
         let method_key: String = key + "_" + method_name;
-        if (has_func(c.func_table.lookup(method_key)) || has_template(c.generic_methods.lookup(method_key))) {
+        if ((c.func_table.lookup(method_key) is !null) || (c.generic_methods.lookup(method_key) is !null)) {
             throw_name_error(method_node.pos, "Method '" + method_key + "' is already defined.");
             restore_generic_context(ref c, previous, previous_bindings);
+
             return TYPE_POISON;
         }
 
         let symbol: String = mangle_wl_name(ref c, key + ".", method_name, arg_types);
-        let link_name: String = "";
-        if (method_node.annotations is !null) {
-            let method_anns: SystemAnnResult = consume_annotations(ref c, method_node.annotations, method_name);
-            link_name = method_anns.compiler_link_name;
-        }
+        let method_anns: SystemAnnResult = consume_annotations(ref c, method_node.annotations, method_name);
+        let link_name: String = method_anns.compiler_link_name;
 
         let func_info: FuncInfo = FuncInfo(
             name=symbol,
@@ -3757,28 +4606,35 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
             compiler_link_name=link_name,
             mutates_self=true,
             variadic_param=variadic_param_index(method_node.params),
-            default_args=param_defaults(method_node.params)
+            default_args=param_defaults(method_node.params),
+            ref_body=method_node.body,
+            ref_context=template,
+            ref_bindings=bindings,
+            ann_flags=0,
+            abi_name=""
         );
+
         c.func_table.put(method_key, func_info);
         let class_method: GenericTemplate = GenericTemplate(
-            name=method_key, node=node.methods[method_index], type_params=null,
+            name=method_key, node=node.methods[method_index], type_params=[],
             prefix=template.prefix, dir=template.dir, visible=template.visible,
             namespaces=template.namespaces, types=template.types,
             funcs=template.funcs, globals=template.globals
         );
+
         c.generic_class_methods.put(method_key, class_method);
         if (method_name == "$init" || method_name == "$deinit") {
             queue_generic_class_method(ref c, info, method_name);
         }
         if (method_name != "$init" && method_name != "$field_init" && link_name.length() == 0) {
             let replaced: Bool = false;
-            let inherited_index: Int = 0;
-            while (inherited_index < methods.length()) {
+            for (let inherited_index: Int = 0; inherited_index < methods.length(); inherited_index++) {
                 let inherited_method: FuncInfo = methods[inherited_index];
                 if (inherited_method.base_name == method_name) {
                     if (inherited_method.ret_type != func_info.ret_type || inherited_method.arg_types.length() != func_info.arg_types.length()) {
                         throw_type_error(method_node.pos, "Override of '" + method_name + "' does not match the parent method signature.");
                         restore_generic_context(ref c, previous, previous_bindings);
+
                         return TYPE_POISON;
                     }
 
@@ -3786,61 +4642,66 @@ func register_generic_class(ref c: Compiler, template: GenericTemplate, types: V
                     replaced = true;
                     break;
                 }
-                inherited_index++;
             }
 
             if (!replaced) {
                 methods.append(func_info);
             }
         }
-        method_index += 1;
     }
+
     info.vtable = methods;
     store_struct(ref c, info);
     restore_generic_context(ref c, previous, previous_bindings);
     c.generic_class_worklist.append(GenericClassInstance(template=template, bindings=bindings, type_id=new_id, depth=c.generic_depth));
+
     return new_id;
 }
 
 func queue_generic_class_method(ref c: Compiler, owner: StructInfo, name: String) -> Void {
-    if (!has_struct(owner) || !has_template(c.generic_instance_templates.lookup("" + owner.type_id))) {
+    if (!has_struct(owner) || !(c.generic_instance_templates.lookup("" + owner.type_id) is !null)) {
         return;
     }
 
     let key: String = owner.name + "_" + name;
-    if (c.generic_methods_queued.lookup(key)) {
+    if (c.generic_methods_queued.contains_key(key)) {
         return;
     }
 
-    let template: GenericTemplate = c.generic_class_methods.lookup(key);
-    if (!has_template(template)) {
+    let template: Optional(GenericTemplate) = c.generic_class_methods.lookup(key);
+    if (!(template is !null)) {
         return;
     }
 
-    let bindings: Dict(String, SymbolInfo) = c.generic_instance_bindings.lookup("" + owner.type_id);
+    let bindings: Optional(Dict(String, SymbolInfo)) = c.generic_instance_bindings.lookup("" + owner.type_id);
+    if (bindings is null) {
+        throw_internal_compiler_error(Position(idx=0, ln=0, col=0, text="", fn=""), "Missing generic class bindings.");
+        return;
+    }
+
     c.generic_methods_queued.put(key, true);
     c.generic_method_worklist.append(GenericMethodInstance(template=template, bindings=bindings, func_key=key, owner_name=owner.name, depth=c.generic_depth));
 }
 
 func is_type_parameter(template: GenericTemplate, name: String) -> Bool {
-    let i: Int = 0;
-    while (template.type_params is !null && i < template.type_params.length()) {
+    for (let i: Int = 0; i < template.type_params.length(); i++) {
         let param: GenericParamNode = template.type_params[i];
         if (param.name_tok.value == name) { return true; }
-        i += 1;
     }
+
     return false;
 }
 
 func bind_inferred_type(inferred: Dict(String, SymbolInfo), name: String, actual: Int, pos: Position) -> Bool {
     if (actual == 0 || actual == TYPE_AUTO || actual == TYPE_POISON) { return true; }
 
-    let previous: SymbolInfo = inferred.lookup(name);
-    if (has_symbol(previous) && previous.type != actual) {
+    let previous: Optional(SymbolInfo) = inferred.lookup(name);
+    if ((previous is !null) && previous.type != actual) {
         throw_type_error(pos, "Conflicting types inferred for '" + name + "'.");
         return false;
     }
-    inferred.put(name, SymbolInfo(reg="", type=actual, origin_type=actual));
+
+    inferred.put(name, SymbolInfo(reg="", type=actual, origin_type=actual, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
     return true;
 }
 
@@ -3849,6 +4710,7 @@ func infer_type_args(ref c: Compiler, template: GenericTemplate, pattern: NodeID
     if (!has_node(pattern) || actual == 0 || actual == TYPE_AUTO || actual == TYPE_POISON) {
         return true;
     }
+
     let base: Int = node_tag(pattern);
 
     if (base == NODE_VAR_ACCESS) {
@@ -3856,49 +4718,61 @@ func infer_type_args(ref c: Compiler, template: GenericTemplate, pattern: NodeID
         if (is_type_parameter(template, named.name_tok.value)) {
             return bind_inferred_type(inferred, named.name_tok.value, actual, pos);
         }
+
         return true;
     }
 
     if (base == NODE_VECTOR_TYPE) {
-        let vector: SymbolInfo = c.vector_base_map.lookup("" + actual);
-        if (!has_symbol(vector)) { return true; }
+        let vector: Optional(SymbolInfo) = c.vector_base_map.lookup(actual);
+        if (!(vector is !null)) { return true; }
+
         let pattern_vector: VectorTypeNode = get_vector_type_node(ref c.arena, pattern);
+
         return infer_type_args(ref c, template, pattern_vector.element_type, vector.type, inferred, pos);
     }
 
     if (base == NODE_SLICE_TYPE) {
-        let slice: ArrayInfo = c.array_info_map.lookup("" + actual);
-        if (!has_array_info(slice) || slice.size != -1) { return true; }
+        let slice: Optional(ArrayInfo) = c.array_info_map.lookup(actual);
+        if (!(slice is !null) || slice.size != -1) { return true; }
+
         let pattern_slice: SliceTypeNode = get_slice_type_node(ref c.arena, pattern);
+
         return infer_type_args(ref c, template, pattern_slice.element_type, slice.base_type, inferred, pos);
     }
 
     if (base == NODE_ARRAY_TYPE) {
-        let array: ArrayInfo = c.array_info_map.lookup("" + actual);
-        if (!has_array_info(array) || array.size < 0) { return true; }
+        let array: Optional(ArrayInfo) = c.array_info_map.lookup(actual);
+        if (!(array is !null) || array.size < 0) { return true; }
+
+        let meta_array: ArrayInfo = array;
         let pattern_array: ArrayTypeNode = get_array_type_node(ref c.arena, pattern);
-        return infer_type_args(ref c, template, pattern_array.base_type, array.base_type, inferred, pos);
+
+        return infer_type_args(ref c, template, pattern_array.base_type, meta_array.base_type, inferred, pos);
     }
 
     if (base == NODE_PTR_TYPE) {
         let pointer: PointerTypeNode = get_pointer_type_node(ref c.arena, pattern);
         let current: Int = actual;
-        let level: Int = 0;
-        while (level < pointer.level) {
-            let ptr_info: SymbolInfo = c.ptr_base_map.lookup("" + current);
-            if (!has_symbol(ptr_info)) { return true; }
+        for (let level: Int = 0; level < pointer.level; level++) {
+            let ptr_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(current);
+            if (!(ptr_info is !null)) { return true; }
 
-            current = ptr_info.type;
-            level += 1;
+            let meta_ptr_info: SymbolInfo = ptr_info;
+
+            current = meta_ptr_info.type;
         }
+
         return infer_type_args(ref c, template, pointer.base_type, current, inferred, pos);
     }
 
     if (base == NODE_FALLIBLE_TYPE) {
-        let fallible: SymbolInfo = c.fallible_base_map.lookup("" + actual);
-        if (!has_symbol(fallible)) { return true; }
+        let fallible: Optional(SymbolInfo) = c.fallible_base_map.lookup(actual);
+        if (!(fallible is !null)) { return true; }
+
+        let meta_fallible: SymbolInfo = fallible;
         let pattern_fallible: FallibleTypeNode = get_fallible_type_node(ref c.arena, pattern);
-        return infer_type_args(ref c, template, pattern_fallible.base_type, fallible.type, inferred, pos);
+
+        return infer_type_args(ref c, template, pattern_fallible.base_type, meta_fallible.type, inferred, pos);
     }
 
     if (base == NODE_GENERIC_TYPE) {
@@ -3907,100 +4781,133 @@ func infer_type_args(ref c: Compiler, template: GenericTemplate, pattern: NodeID
         if (generic_base == NODE_VAR_ACCESS) {
             let named: VarAccessNode = get_var_access_node(ref c.arena, generic.base_type);
             if (named.name_tok.value == "Vector") {
-                let vector: SymbolInfo = c.vector_base_map.lookup("" + actual);
-                if (has_symbol(vector) && generic.type_args.length() == 1) {
+                let vector: Optional(SymbolInfo) = c.vector_base_map.lookup(actual);
+                if ((vector is !null) && generic.type_args.length() == 1) {
                     return infer_type_args(ref c, template, generic.type_args[0], vector.type, inferred, pos);
                 }
+
                 return true;
             }
+
             if (named.name_tok.value == "Array") {
-                let slice: ArrayInfo = c.array_info_map.lookup("" + actual);
-                if (has_array_info(slice) && slice.size == -1 && generic.type_args.length() == 1) {
+                let slice: Optional(ArrayInfo) = c.array_info_map.lookup(actual);
+                if ((slice is !null) && slice.size == -1 && generic.type_args.length() == 1) {
                     return infer_type_args(ref c, template, generic.type_args[0], slice.base_type, inferred, pos);
                 }
+
                 return true;
             }
 
-            let actual_bindings: Dict(String, SymbolInfo) = c.generic_instance_bindings.lookup("" + actual);
-            let actual_info: StructInfo = c.struct_id_map.lookup("" + actual);
-            if (actual_bindings is null || !has_struct(actual_info)) { return true; }
+            let actual_bindings: Optional(Dict(String, SymbolInfo)) = c.generic_instance_bindings.lookup("" + actual);
+            let actual_info: Optional(StructInfo) = c.struct_id_map.lookup(actual);
+            if (actual_bindings is null || !(actual_info is !null)) { return true; }
+
+            let meta_actual_bindings: Dict(String, SymbolInfo) = actual_bindings;
 
             let generic_name: String = named.name_tok.value;
-            if (c.current_package_prefix != "" && has_template(c.generic_structs.lookup(c.current_package_prefix + generic_name))) {
-                generic_name = c.current_package_prefix + generic_name;
+            // the pattern belongs to the template, argument expressions still use the caller's names.
+            if (template.prefix != "" && (c.generic_structs.lookup(template.prefix + generic_name) is !null)) {
+                generic_name = template.prefix + generic_name;
             }
 
-            let alias: String = c.current_file_type_aliases.lookup(generic_name);
+            let alias: Optional(String) = template.types.lookup(generic_name);
             if (alias is !null) { generic_name = alias; }
 
-            let nested_template: GenericTemplate = c.generic_structs.lookup(generic_name);
-            if (!has_template(nested_template) || !actual_info.name.starts_with(generic_name + "$")) {
+            let nested_template: Optional(GenericTemplate) = c.generic_structs.lookup(generic_name);
+            if (!(nested_template is !null) || !actual_info.name.starts_with(generic_name + "$")) {
                 return true;
             }
 
-            let i: Int = 0;
-            while (i < generic.type_args.length() && i < nested_template.type_params.length()) {
-                let nested_param: GenericParamNode = nested_template.type_params[i];
-                let nested_actual: SymbolInfo = actual_bindings.lookup(nested_param.name_tok.value);
-                if (has_symbol(nested_actual) &&
+            let meta_nested_template: GenericTemplate = nested_template;
+            for (let i: Int = 0; i < generic.type_args.length() && i < meta_nested_template.type_params.length(); i++) {
+                let nested_param: GenericParamNode = meta_nested_template.type_params[i];
+                let nested_actual: Optional(SymbolInfo) = meta_actual_bindings.lookup(nested_param.name_tok.value);
+                if ((nested_actual is !null) &&
                     !infer_type_args(ref c, template, generic.type_args[i], nested_actual.type, inferred, pos)) {
                     return false;
                 }
-                i += 1;
             }
         }
     }
 
     return true;
+}
+
+func generic_constructor_context(ref c: Compiler, template: GenericTemplate, expected: Int) -> Int {
+// only a unique matching arm supplies type arguments; other union members give no context
+    expected = get_repr_type(ref c, expected);
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, expected);
+    if (found_union is null) { return expected; }
+
+    let union: UnionInfo = found_union;
+
+    let match = 0;
+    for (let i = 0; i < union.members.length(); i++) {
+        let member = get_repr_type(ref c, union.members[i]);
+        let instance = c.generic_instance_templates.lookup("" + member);
+        if ((instance is !null) && instance.name == template.name) {
+            if (match != 0) { return 0; }
+
+            match = member;
+        }
+    }
+
+    return match;
 }
 
 func infer_generic_instance(ref c: Compiler, template: GenericTemplate, actual: Int, inferred: Dict(String, SymbolInfo), pos: Position) -> Bool {
     if (actual == 0 || actual == TYPE_AUTO || actual == TYPE_POISON) { return true; }
 
-    let actual_template: GenericTemplate = c.generic_instance_templates.lookup("" + actual);
-    if (!has_template(actual_template) || actual_template.name != template.name) { return true; }
+    actual = generic_constructor_context(ref c, template, actual);
+    if (actual == 0) { return true; }
 
-    let actual_bindings: Dict(String, SymbolInfo) = c.generic_instance_bindings.lookup("" + actual);
+    let actual_template: Optional(GenericTemplate) = c.generic_instance_templates.lookup("" + actual);
+    if (!(actual_template is !null) || actual_template.name != template.name) { return true; }
+
+    let actual_bindings: Optional(Dict(String, SymbolInfo)) = c.generic_instance_bindings.lookup("" + actual);
     if (actual_bindings is null) { return true; }
 
-    let i: Int = 0;
-    while (i < template.type_params.length()) {
+    let meta_actual_bindings: Dict(String, SymbolInfo) = actual_bindings;
+
+    for (let i: Int = 0; i < template.type_params.length(); i++) {
         let param: GenericParamNode = template.type_params[i];
-        let binding: SymbolInfo = actual_bindings.lookup(param.name_tok.value);
-        if (has_symbol(binding) && !bind_inferred_type(inferred, param.name_tok.value, binding.type, pos)) {
+        let binding: Optional(SymbolInfo) = meta_actual_bindings.lookup(param.name_tok.value);
+        if ((binding is !null) && !bind_inferred_type(inferred, param.name_tok.value, binding.type, pos)) {
             return false;
         }
-        i += 1;
     }
+
     return true;
 }
 
 func concrete_constructor_accepts(ref c: Compiler, name: String, args: Vector(ArgNode)) -> Bool {
-    let info: StructInfo = c.struct_table.lookup(name);
-    if (!has_struct(info)) { return false; }
+    let info: Optional(StructInfo) = c.struct_table.lookup(name);
+    if (!(info is !null)) { return false; }
 
-    let count: Int = 0;
-    if (args is !null) { count = args.length(); }
+    let count: Int = args.length();
     if (!info.is_class) {
-        let fields: Int = 0;
-        if (info.fields is !null) { fields = info.fields.length(); }
+        let fields: Int = info.fields.length();
         return count == fields;
     }
-    let init: FuncInfo = c.func_table.lookup(info.name + "_$init");
-    if (!has_func(init)) {
+
+    let init: Optional(FuncInfo) = c.func_table.lookup(info.name + "_$init");
+    if (!(init is !null)) {
         return count == 0;
     }
-    let params: Int = 0;
-    if (init.arg_types is !null) { params = init.arg_types.length() - 1; }
+
+    let params: Int = init.arg_types.length() - 1;
+
     return count == params;
 }
 
 func use_generic_constructor(ref c: Compiler, name: String, template: GenericTemplate, explicit: Vector(NodeID), args: Vector(ArgNode), expected: Int) -> Bool {
     if (!has_template(template)) { return false; }
-    if (explicit is !null) { return true; }
+    if (explicit.length() != 0) { return true; }
 
-    let expected_template: GenericTemplate = c.generic_instance_templates.lookup("" + expected);
-    if (has_template(expected_template) && expected_template.name == template.name) { return true; }
+    expected = generic_constructor_context(ref c, template, expected);
+    let expected_template: Optional(GenericTemplate) = c.generic_instance_templates.lookup("" + expected);
+    if ((expected_template is !null) && expected_template.name == template.name) { return true; }
+
     return !concrete_constructor_accepts(ref c, name, args);
 }
 
@@ -4010,35 +4917,34 @@ func generic_constructor_params(ref c: Compiler, template: GenericTemplate) -> V
         let node: StructDefNode = get_struct_def_node(ref c.arena, template.node);
         return node.fields;
     }
+
     if (base == NODE_CLASS_DEF) {
         let node: ClassDefNode = get_class_def_node(ref c.arena, template.node);
-        let i: Int = 0;
-        while (node.methods is !null && i < node.methods.length()) {
+        for (let i: Int = 0; i < node.methods.length(); i++) {
             let member: MethodDefNode = get_method_def_node(ref c.arena, node.methods[i]);
             if (member.name_tok.value == "$init") { return member.params; }
-            i += 1;
         }
     }
-    return null;
+
+    return [];
 }
 
 func generic_call_param(params: Vector(ParamNode), arg: ArgNode, index: Int) -> Int {
-    if (params is null) { return -1; }
-    if (arg.name is null) {
+    if (arg.name.length() == 0) {
         let variadic: Int = variadic_param_index(params);
         if (variadic > 0 && index >= variadic - 1) {
             return variadic - 1;
         }
         if (index < params.length()) { return index; }
+
         return -1;
     }
 
-    let i: Int = 0;
-    while (i < params.length()) {
+    for (let i: Int = 0; i < params.length(); i++) {
         let param: ParamNode = params[i];
         if (param.name_tok.value == arg.name) { return i; }
-        i += 1;
     }
+
     return -1;
 }
 
@@ -4049,34 +4955,39 @@ func generic_arg_type(ref c: Compiler, arg: ArgNode, params: Vector(ParamNode), 
     c.expected_type = previous_expected;
 
     if (param_index >= 0 && params[param_index].pass_mode == PARAM_REF) {
-        let pointer: SymbolInfo = c.ptr_base_map.lookup("" + actual_type);
-        if (has_symbol(pointer)) { return pointer.type; }
+        let pointer: Optional(SymbolInfo) = c.ptr_base_map.lookup(actual_type);
+        if ((pointer is !null)) { return pointer.type; }
     }
 
     if (!arg.is_spread || param_index < 0 || !params[param_index].is_variadic) { return actual_type; }
 
-    let array_info: ArrayInfo = c.array_info_map.lookup("" + actual_type);
-    if (has_array_info(array_info)) { return array_info.base_type; }
-    let vector_info: SymbolInfo = c.vector_base_map.lookup("" + actual_type);
-    if (has_symbol(vector_info)) { return vector_info.type; }
+    let array_info: Optional(ArrayInfo) = c.array_info_map.lookup(actual_type);
+    if ((array_info is !null)) { return array_info.base_type; }
+
+    let vector_info: Optional(SymbolInfo) = c.vector_base_map.lookup(actual_type);
+    if ((vector_info is !null)) { return vector_info.type; }
+
     return actual_type;
 }
 
-func resolve_generic_constructor_args(ref c: Compiler, template: GenericTemplate, explicit: Vector(NodeID), args: Vector(ArgNode), expected: Int, pos: Position) -> Vector(Struct) {
+func resolve_generic_constructor_args(ref c: Compiler, template: GenericTemplate, explicit: Vector(NodeID), args: Vector(ArgNode), expected: Int, pos: Position) -> Optional(Vector(Struct)) {
     let result: Vector(Struct) = [];
     let count: Int = template.type_params.length();
     let i: Int = 0;
-    if (explicit is !null) {
+    if (explicit.length() != 0) {
         if (explicit.length() != count) {
             throw_type_error(pos, "Type '" + template.name + "' expects " + count + " type arguments, got " + explicit.length() + ".");
             return null;
         }
+
         while (i < explicit.length()) {
             let type_id: Int = resolve_type(ref c, explicit[i]);
             if (type_id == TYPE_POISON) { return null; }
-            result.append(TypeListNode(type=type_id));
+
+            result.append(TypeListNode(type=type_id, pass_mode=0));
             i += 1;
         }
+
         return result;
     }
 
@@ -4084,51 +4995,53 @@ func resolve_generic_constructor_args(ref c: Compiler, template: GenericTemplate
     if (!infer_generic_instance(ref c, template, expected, inferred, pos)) { return null; }
 
     let params: Vector(ParamNode) = generic_constructor_params(ref c, template);
-    i = 0;
-    while (args is !null && params is !null && i < args.length()) {
+    for (i = 0; i < args.length(); i++) {
         let arg: ArgNode = args[i];
         let param_index: Int = generic_call_param(params, arg, i);
         if (param_index < 0) {
-            i += 1;
             continue;
         }
+
         let param: ParamNode = params[param_index];
         let actual_type: Int = generic_arg_type(ref c, arg, params, param_index);
         if (actual_type == TYPE_POISON) { return null; }
         if (!infer_type_args(ref c, template, param.type_tok, actual_type, inferred, pos)) {
             return null;
         }
-        i += 1;
     }
-    i = 0;
-    while (i < count) {
+
+    for (i = 0; i < count; i++) {
         let type_param: GenericParamNode = template.type_params[i];
-        let inferred_type: SymbolInfo = inferred.lookup(type_param.name_tok.value);
-        if (!has_symbol(inferred_type)) {
+        let inferred_type: Optional(SymbolInfo) = inferred.lookup(type_param.name_tok.value);
+        if (!(inferred_type is !null)) {
             throw_type_error(pos, "Cannot infer type argument '" + type_param.name_tok.value + "' for type '" + template.name + "'.");
             return null;
         }
-        result.append(TypeListNode(type=inferred_type.type));
-        i += 1;
+
+        result.append(TypeListNode(type=inferred_type.type, pass_mode=0));
     }
+
     return result;
 }
 
-func resolve_generic_args(ref c: Compiler, template: GenericTemplate, explicit: Vector(NodeID), args: Vector(ArgNode), pos: Position) -> Vector(Struct) {
+func resolve_generic_args(ref c: Compiler, template: GenericTemplate, explicit: Vector(NodeID), args: Vector(ArgNode), pos: Position) -> Optional(Vector(Struct)) {
     let result: Vector(Struct) = [];
     let count: Int = template.type_params.length();
     let i: Int = 0;
-    if (explicit is !null) {
+    if (explicit.length() != 0) {
         if (explicit.length() != count) {
             throw_type_error(pos, "Function '" + template.name + "' expects " + count + " type arguments, got " + explicit.length() + ".");
             return null;
         }
+
         while (i < explicit.length()) {
             let type_id: Int = resolve_type(ref c, explicit[i]);
             if (type_id == TYPE_POISON) { return null; }
-            result.append(TypeListNode(type=type_id));
+
+            result.append(TypeListNode(type=type_id, pass_mode=0));
             i += 1;
         }
+
         return result;
     }
 
@@ -4138,12 +5051,10 @@ func resolve_generic_args(ref c: Compiler, template: GenericTemplate, explicit: 
         return null;
     }
 
-    i = 0;
-    while (args is !null && node.params is !null && i < args.length()) {
+    for (i = 0; i < args.length(); i++) {
         let arg: ArgNode = args[i];
         let param_index: Int = generic_call_param(node.params, arg, i);
         if (param_index < 0) {
-            i += 1;
             continue;
         }
 
@@ -4152,40 +5063,42 @@ func resolve_generic_args(ref c: Compiler, template: GenericTemplate, explicit: 
 
         if (actual_type == TYPE_POISON) { return null; }
         if (!infer_type_args(ref c, template, param.type_tok, actual_type, inferred, pos)) { return null; }
-        i += 1;
     }
 
-    i = 0;
-    while (i < count) {
+    for (i = 0; i < count; i++) {
         let type_param: GenericParamNode = template.type_params[i];
-        let inferred_type: SymbolInfo = inferred.lookup(type_param.name_tok.value);
-        if (!has_symbol(inferred_type)) {
+        let inferred_type: Optional(SymbolInfo) = inferred.lookup(type_param.name_tok.value);
+        if (!(inferred_type is !null)) {
             throw_type_error(pos, "Cannot infer type argument '" + type_param.name_tok.value + "' for function '" + template.name + "'.");
             return null;
         }
 
-        result.append(TypeListNode(type=inferred_type.type));
-        i += 1;
+        result.append(TypeListNode(type=inferred_type.type, pass_mode=0));
     }
+
     return result;
 }
 
-func resolve_generic_method_args(ref c: Compiler, template: GenericTemplate, explicit: Vector(NodeID), args: Vector(ArgNode), pos: Position) -> Vector(Struct) {
+func resolve_generic_method_args(ref c: Compiler, template: GenericTemplate, explicit: Vector(NodeID), args: Vector(ArgNode), pos: Position) -> Optional(Vector(Struct)) {
     let result: Vector(Struct) = [];
     let count: Int = template.type_params.length();
     let i: Int = 0;
-    if (explicit is !null) {
+    if (explicit.length() != 0) {
         if (explicit.length() != count) {
             let method_node: MethodDefNode = get_method_def_node(ref c.arena, template.node);
             throw_type_error(pos, "Method '" + method_node.name_tok.value + "' expects " + count + " type arguments, got " + explicit.length() + ".");
+
             return null;
         }
+
         while (i < explicit.length()) {
             let type_id: Int = resolve_type(ref c, explicit[i]);
             if (type_id == TYPE_POISON) { return null; }
-            result.append(TypeListNode(type=type_id));
+
+            result.append(TypeListNode(type=type_id, pass_mode=0));
             i++;
         }
+
         return result;
     }
 
@@ -4193,8 +5106,7 @@ func resolve_generic_method_args(ref c: Compiler, template: GenericTemplate, exp
     let inferred: Dict(String, SymbolInfo) = Dict();
     if (!infer_type_args(ref c, template, node.return_type, c.expected_type, inferred, pos)) { return null; }
 
-    i = 0;
-    while (args is !null && node.params is !null && i < args.length()) {
+    for (i = 0; i < args.length(); i++) {
         let arg: ArgNode = args[i];
         let param_index: Int = generic_call_param(node.params, arg, i);
         if (param_index >= 0) {
@@ -4205,56 +5117,58 @@ func resolve_generic_method_args(ref c: Compiler, template: GenericTemplate, exp
                 return null;
             }
         }
-        i++;
     }
 
-    i = 0;
-    while (i < count) {
+    for (i = 0; i < count; i++) {
         let type_param: GenericParamNode = template.type_params[i];
-        let inferred_type: SymbolInfo = inferred.lookup(type_param.name_tok.value);
-        if (!has_symbol(inferred_type)) {
+        let inferred_type: Optional(SymbolInfo) = inferred.lookup(type_param.name_tok.value);
+        if (!(inferred_type is !null)) {
             throw_type_error(pos, "Cannot infer type argument '" + type_param.name_tok.value + "' for method '" + node.name_tok.value + "'.");
             return null;
         }
-        result.append(TypeListNode(type=inferred_type.type));
-        i++;
+
+        result.append(TypeListNode(type=inferred_type.type, pass_mode=0));
     }
+
     return result;
 }
 
-func register_generic_method(ref c: Compiler, template: GenericTemplate, owner: StructInfo, types: Vector(Struct), pos: Position) -> FuncInfo {
+func register_generic_method(ref c: Compiler, template: GenericTemplate, owner: StructInfo, types: Vector(Struct), pos: Position) -> Optional(FuncInfo) {
     let key: String = generic_instance_name(template.name, types, ref c);
-    let cached: FuncInfo = c.func_table.lookup(key);
-    if (has_func(cached)) { return cached; }
+    let cached: Optional(FuncInfo) = c.func_table.lookup(key);
+    if ((cached is !null)) { return cached; }
     if (c.generic_depth >= 64) {
         throw_type_error(pos, "Generic instantiation depth exceeds 64.");
-        return FuncInfo();
+        return null;
     }
+
     if (c.generic_instance_count >= 4096) {
         throw_type_error(pos, "Generic instantiation limit exceeded.");
-        return FuncInfo();
+        return null;
     }
+
     c.generic_instance_count++;
 
     let node: MethodDefNode = get_method_def_node(ref c.arena, template.node);
-    let owner_bindings: Dict(String, SymbolInfo) = c.generic_instance_bindings.lookup("" + owner.type_id);
+    let owner_bindings: Optional(Dict(String, SymbolInfo)) = c.generic_instance_bindings.lookup("" + owner.type_id);
     let bindings: Dict(String, SymbolInfo) = extend_generic_bindings(owner_bindings, template.type_params, types);
     if (!check_generic_constraints(ref c, template, bindings, types, pos)) {
-        return FuncInfo();
+        return null;
     }
+
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
     let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
+
     c.generic_depth++;
 
     let return_type: Int = resolve_type(ref c, node.return_type);
-    let arg_types: Vector(Struct) = [TypeListNode(type=owner.type_id)];
+    let arg_types: Vector(Struct) = [TypeListNode(type=owner.type_id, pass_mode=0)];
     let arg_names: Vector(String) = ["self"];
-    let i: Int = 0;
-    while (node.params is !null && i < node.params.length()) {
+
+    for (let i: Int = 0; i < node.params.length(); i++) {
         let param: ParamNode = node.params[i];
         arg_types.append(callable_param(ref c, param));
         arg_names.append(param.name_tok.value);
-        i++;
     }
 
     let symbol: String = mangle_wl_name(ref c, owner.name + ".", key, arg_types);
@@ -4270,29 +5184,34 @@ func register_generic_method(ref c: Compiler, template: GenericTemplate, owner: 
         abi_name="",
         mutates_self=false,
         variadic_param=variadic_param_index(node.params),
-        default_args=param_defaults(node.params)
+        default_args=param_defaults(node.params),
+        ref_body=node.body,
+        ref_context=template,
+        ref_bindings=bindings
     );
+
     c.func_table.put(key, info);
     c.generic_method_worklist.append(GenericMethodInstance(template=template, bindings=bindings, func_key=key, owner_name=owner.name, depth=c.generic_depth));
 
     c.generic_depth--;
     restore_generic_context(ref c, previous, previous_bindings);
+
     return info;
 }
 
-func register_generic_func(ref c: Compiler, template: GenericTemplate, types: Vector(Struct), pos: Position) -> FuncInfo {
+func register_generic_func(ref c: Compiler, template: GenericTemplate, types: Vector(Struct), pos: Position) -> Optional(FuncInfo) {
     let key: String = generic_instance_name(template.name, types, ref c);
-    let cached: FuncInfo = c.func_table.lookup(key);
-    if (has_func(cached)) { return cached; }
+    let cached: Optional(FuncInfo) = c.func_table.lookup(key);
+    if ((cached is !null)) { return cached; }
 
     if (c.generic_depth >= 64) {
         throw_type_error(pos, "Generic instantiation depth exceeds 64.");
-        return FuncInfo();
+        return null;
     }
 
     if (c.generic_instance_count >= 4096) {
         throw_type_error(pos, "Generic instantiation limit exceeded.");
-        return FuncInfo();
+        return null;
     }
 
     c.generic_instance_count += 1;
@@ -4300,22 +5219,22 @@ func register_generic_func(ref c: Compiler, template: GenericTemplate, types: Ve
     let node: FunctionDefNode = get_func_def_node(ref c.arena, template.node);
     let bindings: Dict(String, SymbolInfo) = generic_bindings(template.type_params, types);
     if (!check_generic_constraints(ref c, template, bindings, types, pos)) {
-        return FuncInfo();
+        return null;
     }
+
     let previous_bindings: Dict(String, SymbolInfo) = c.generic_bindings;
     let previous: GenericTemplate = use_generic_context(ref c, template, bindings);
+
     c.generic_depth += 1;
 
     let ret_type: Int = resolve_type(ref c, node.ret_type_tok);
     let arg_types: Vector(Struct) = [];
     let arg_names: Vector(String) = [];
 
-    let i: Int = 0;
-    while (node.params is !null && i < node.params.length()) {
+    for (let i: Int = 0; i < node.params.length(); i++) {
         let param: ParamNode = node.params[i];
         arg_types.append(callable_param(ref c, param));
         arg_names.append(param.name_tok.value);
-        i += 1;
     }
 
     let symbol: String = mangle_wl_name(ref c, template.prefix, key, arg_types);
@@ -4331,20 +5250,39 @@ func register_generic_func(ref c: Compiler, template: GenericTemplate, types: Ve
         abi_name="",
         mutates_self=false,
         variadic_param=variadic_param_index(node.params),
-        default_args=param_defaults(node.params)
+        default_args=param_defaults(node.params),
+        ref_body=node.body,
+        ref_context=template,
+        ref_bindings=bindings
     );
+
     c.func_table.put(key, info);
     c.generic_worklist.append(GenericFuncInstance(template=template, bindings=bindings, func_key=key, depth=c.generic_depth));
 
     c.generic_depth -= 1;
     restore_generic_context(ref c, previous, previous_bindings);
+
     return info;
 }
 
 func resolve_type(ref c: Compiler, node: NodeID) -> Int {
 // compound and generic types are interned here, callers directly compare their ids
     if (!has_node(node)) { return TYPE_VOID; }
+
     let base: Int = node_tag(node);
+
+    if (base == NODE_UNION_TYPE) {
+        let union: UnionTypeNode = get_union_type_node(ref c.arena, node);
+        let members: Vector(Int) = [];
+        for (let i: Int = 0; i < union.members.length(); i++) {
+            let member: Int = resolve_type(ref c, union.members[i]);
+            if (!add_union_member(ref c, members, member, union.pos)) {
+                return TYPE_POISON;
+            }
+        }
+
+        return get_union_type_id(ref c, members, union.pos);
+    }
 
     if (base == NODE_GENERIC_TYPE) {
         let generic: GenericTypeNode = get_generic_type_node(ref c.arena, node);
@@ -4353,75 +5291,95 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
             throw_type_error(generic.pos, "Generic types must name a declared type.");
             return TYPE_POISON;
         }
+
         let args: Vector(NodeID) = generic.type_args;
         let simple_name: String = "";
         if (base_node == NODE_VAR_ACCESS) {
             let named: VarAccessNode = get_var_access_node(ref c.arena, generic.base_type);
             simple_name = named.name_tok.value;
         }
+
         if (simple_name == "Vector") {
-            if (args is null || args.length() != 1) {
+            if (args.length() != 1) {
                 throw_type_error(generic.pos, "Vector expects 1 type argument.");
                 return TYPE_POISON;
             }
+
             return get_vector_type_id(ref c, resolve_type(ref c, args[0]));
         }
+
         if (simple_name == "Array") {
-            if (args is null || args.length() != 1) {
+            if (args.length() != 1) {
                 throw_type_error(generic.pos, "Array expects 1 type argument.");
                 return TYPE_POISON;
             }
+
             return get_slice_type_id(ref c, resolve_type(ref c, args[0]));
         }
+
         let key: String = generic_symbol_name(ref c, generic.base_type, false);
-        let template: GenericTemplate = c.generic_structs.lookup(key);
-        if (!has_template(template)) {
-            let exported_key: String = c.global_type_aliases.lookup(key);
+        let template: Optional(GenericTemplate) = c.generic_structs.lookup(key);
+        if (!(template is !null)) {
+            let exported_key: Optional(String) = c.global_type_aliases.lookup(key);
             if (exported_key is !null) {
                 template = c.generic_structs.lookup(exported_key);
                 key = exported_key;
             }
         }
-        if (!has_template(template) && base_node == NODE_VAR_ACCESS) {
+
+        if (!(template is !null) && base_node == NODE_VAR_ACCESS) {
             let named: VarAccessNode = get_var_access_node(ref c.arena, generic.base_type);
-            let import_key: String = c.current_file_type_aliases.lookup(named.name_tok.value);
+            let import_key: Optional(String) = c.current_file_type_aliases.lookup(named.name_tok.value);
             if (import_key is !null) {
                 template = c.generic_structs.lookup(import_key);
                 key = import_key;
             }
         }
-        if (!has_template(template)) {
+
+        if (!(template is !null)) {
             throw_type_error(generic.pos, "Type '" + key + "' is not generic.");
             return TYPE_POISON;
         }
-        if (args is null || args.length() != template.type_params.length()) {
-            let got: Int = 0;
-            if (args is !null) { got = args.length(); }
-            throw_type_error(generic.pos, "Type '" + key + "' expects " + template.type_params.length() + " type arguments, got " + got + ".");
+
+        let meta_template: GenericTemplate = template;
+        if (args.length() != meta_template.type_params.length()) {
+            let got: Int = args.length();
+            throw_type_error(generic.pos, "Type '" + key + "' expects " + meta_template.type_params.length() + " type arguments, got " + got + ".");
+
             return TYPE_POISON;
         }
+
         let instance_key: String = key;
         let concrete: Vector(Struct) = [];
-        let i: Int = 0;
-        while (i < args.length()) {
+        for (let i: Int = 0; i < args.length(); i++) {
             let arg_type: Int = resolve_type(ref c, args[i]);
-            concrete.append(TypeListNode(type=arg_type));
+            if (arg_type == TYPE_POISON) { return TYPE_POISON; }
+
+            concrete.append(TypeListNode(type=arg_type, pass_mode=0));
             instance_key += "$" + mangle_type(ref c, arg_type);
-            i += 1;
         }
 
-        let cached: SymbolInfo = c.generic_instances.lookup(instance_key);
-        if (has_symbol(cached)) { return cached.type; }
+        let cached: Optional(SymbolInfo) = c.generic_instances.lookup(instance_key);
+        if ((cached is !null)) {
+            if (cached.type == TYPE_POISON && node_tag(meta_template.node) == NODE_TYPE_DECL) {
+                throw_type_error(generic.pos, "Type alias '" + key + "' is recursive.");
+            }
 
-        let template_base: Int = node_tag(template.node);
+            return cached.type;
+        }
+
+        let template_base: Int = node_tag(meta_template.node);
+        if (template_base == NODE_TYPE_DECL) {
+            return instantiate_alias(ref c, meta_template, concrete, instance_key, generic.pos);
+        }
         if (template_base == NODE_CLASS_DEF) {
-            return register_generic_class(ref c, template, concrete, generic.pos);
+            return register_generic_class(ref c, meta_template, concrete, generic.pos);
         }
         if (template_base == NODE_INTERFACE_DEF) {
-            return register_generic_interface(ref c, template, concrete, generic.pos);
+            return register_generic_interface(ref c, meta_template, concrete, generic.pos);
         }
 
-        return register_generic_struct(ref c, template, concrete, generic.pos);
+        return register_generic_struct(ref c, meta_template, concrete, generic.pos);
     }
 
     if (base == NODE_FUNCTION_TYPE) {
@@ -4429,8 +5387,7 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         let ret_id: Int = resolve_type(ref c, f_node.return_type);
         let arg_types: Vector(Struct) = [];
         let i: Int = 0;
-        let p_len: Int = 0;
-        if (f_node.arg_types is !null) { p_len = f_node.arg_types.length(); }
+        let p_len: Int = f_node.arg_types.length();
         while (i < p_len) {
             let arg_type: Int = resolve_type(ref c, f_node.arg_types[i]);
             if (f_node.variadic_param == i + 1 && arg_type != TYPE_POISON) {
@@ -4444,15 +5401,16 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
             arg_types.append(TypeListNode(type=arg_type, pass_mode=pass_mode));
             i += 1;
         }
+
         return get_func_type_id(ref c, arg_types, ret_id, f_node.variadic_param, f_node.arg_names);
     }
+
     if (base == NODE_METHOD_TYPE) {
         let m_node: MethodTypeNode = get_method_type_node(ref c.arena, node);
         let ret_id: Int = resolve_type(ref c, m_node.return_type);
         let arg_types: Vector(Struct) = [];
         let i: Int = 0;
-        let p_len: Int = 0;
-        if (m_node.arg_types is !null) { p_len = m_node.arg_types.length(); }
+        let p_len: Int = m_node.arg_types.length();
         while (i < p_len) {
             let arg_type: Int = resolve_type(ref c, m_node.arg_types[i]);
             if (m_node.variadic_param == i + 1 && arg_type != TYPE_POISON) {
@@ -4466,14 +5424,17 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
             arg_types.append(TypeListNode(type=arg_type, pass_mode=pass_mode));
             i += 1;
         }
+
         return get_method_type_id(ref c, arg_types, ret_id, m_node.variadic_param, m_node.arg_names);
     }
+
     if (base == NODE_FALLIBLE_TYPE) {
         let fll_node: FallibleTypeNode = get_fallible_type_node(ref c.arena, node);
         let base_id: Int = resolve_type(ref c, fll_node.base_type);
         if (is_fallible_type(ref c, base_id)) {
             throw_type_error(fll_node.pos, "Cannot create a nested fallible type (e.g. T??).");
         }
+
         return get_fallible_type_id(ref c, base_id);
     }
 
@@ -4489,11 +5450,10 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         }
 
         let current_id: Int = base_id;
-        let i: Int = 0;
-        while (i < p_node.level) {
+        for (let i: Int = 0; i < p_node.level; i++) {
             current_id = get_ptr_type_id(ref c, current_id);
-            i += 1;
         }
+
         return current_id;
     }
 
@@ -4502,6 +5462,7 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         let v_node: VectorTypeNode = get_vector_type_node(ref c.arena, node);
         let elem_id: Int = resolve_type(ref c, v_node.element_type);
         if (elem_id == TYPE_POISON) { return TYPE_POISON; }
+
         return get_vector_type_id(ref c, elem_id);
     }
 
@@ -4519,17 +5480,17 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         let size: Int = string_to_int(arr_node.size_tok.value, arr_node.pos);
 
         let cache_key: String = "arr_" + base_id + "_" + size;
-        let cached: SymbolInfo = c.array_type_cache.lookup(cache_key);
+        let cached: Optional(SymbolInfo) = c.array_type_cache.lookup(cache_key);
 
-        if (has_symbol(cached)) { return cached.type; }
+        if ((cached is !null)) { return cached.type; }
 
         let new_id: Int = c.type_counter;
         c.type_counter += 1;
 
-        c.array_type_cache.put(cache_key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false));
+        c.array_type_cache.put(cache_key, SymbolInfo(reg="", type=new_id, origin_type=0, is_const=false, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0));
 
         let llvm_name: String = "[" + size + " x " + get_llvm_type_str(ref c, base_id) + "]";
-        c.array_info_map.put("" + new_id, ArrayInfo(base_type=base_id, size=size, llvm_name=llvm_name));
+        c.array_info_map.put(new_id, ArrayInfo(base_type=base_id, size=size, llvm_name=llvm_name));
 
         return new_id;
     }
@@ -4538,6 +5499,7 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         let s_node: SliceTypeNode = get_slice_type_node(ref c.arena, node);
         let elem_id: Int = resolve_type(ref c, s_node.element_type);
         if (elem_id == TYPE_POISON) { return TYPE_POISON; }
+
         return get_slice_type_id(ref c, elem_id);
     }
 
@@ -4546,8 +5508,8 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         let v: VarAccessNode = get_var_access_node(ref c.arena, node);
         let name: String = v.name_tok.value;
 
-        let generic_type: SymbolInfo = c.generic_bindings.lookup(name);
-        if (has_symbol(generic_type)) { return generic_type.type; }
+        let generic_type: Optional(SymbolInfo) = c.generic_bindings.lookup(name);
+        if ((generic_type is !null)) { return generic_type.type; }
         if (name == "Self") {
             throw_type_error(v.pos, "Self is only available in an interface method declaration.");
             return TYPE_POISON;
@@ -4573,6 +5535,7 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         if (name == "String") { return TYPE_STRING; }
         if (name == "Char") { return TYPE_CHAR; }
         if (name == "Void") { return TYPE_VOID; }
+        if (name == "Null") { return TYPE_NULL; }
         if (name == "Struct") { return TYPE_GENERIC_STRUCT; }
         if (name == "Function") { return TYPE_GENERIC_FUNCTION; }
         if (name == "Class") { return TYPE_GENERIC_CLASS; }
@@ -4581,45 +5544,48 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
         if (name == "Auto") { return TYPE_AUTO; }
         if (name == "AnyPtr") { return TYPE_ANYPTR; }
 
-        let named_info: NamedTypeInfo = c.named_types.lookup(c.current_package_prefix + name);
-        if (has_named_type(named_info)) {
+        let named_info: Optional(NamedTypeInfo) = c.named_types.lookup(c.current_package_prefix + name);
+        if ((named_info is !null)) {
             return resolve_named_type(ref c, named_info);
         }
 
-        let internal_info: StructInfo = c.struct_table.lookup(c.current_package_prefix + name);
-        if (has_struct(internal_info)) { return internal_info.type_id; }
+        let internal_info: Optional(StructInfo) = c.struct_table.lookup(c.current_package_prefix + name);
+        if ((internal_info is !null)) { return internal_info.type_id; }
 
-        let full_name: String = c.current_file_type_aliases.lookup(name);
+        let full_name: Optional(String) = c.current_file_type_aliases.lookup(name);
         if (full_name is !null) {
             named_info = c.named_types.lookup(full_name);
-            if (has_named_type(named_info)) {
+            if ((named_info is !null)) {
                 return resolve_named_type(ref c, named_info);
             }
-            let s_info: StructInfo = c.struct_table.lookup(full_name);
-            if (has_struct(s_info)) { return s_info.type_id; }
+
+            let s_info: Optional(StructInfo) = c.struct_table.lookup(full_name);
+            if ((s_info is !null)) { return s_info.type_id; }
         }
 
-        let s_info: StructInfo = c.struct_table.lookup(name);
-        if (has_struct(s_info)) { return s_info.type_id; }
+        let s_info: Optional(StructInfo) = c.struct_table.lookup(name);
+        if ((s_info is !null)) { return s_info.type_id; }
 
-        let local_alias: String = c.current_file_type_aliases.lookup(name);
+        let local_alias: Optional(String) = c.current_file_type_aliases.lookup(name);
         if (local_alias is !null) {
             named_info = c.named_types.lookup(local_alias);
-            if (has_named_type(named_info)) {
+            if ((named_info is !null)) {
                 return resolve_named_type(ref c, named_info);
             }
-            let s_info: StructInfo = c.struct_table.lookup(local_alias);
-            if (has_struct(s_info)) { return s_info.type_id; }
+
+            let s_info: Optional(StructInfo) = c.struct_table.lookup(local_alias);
+            if ((s_info is !null)) { return s_info.type_id; }
         }
 
-        let g_alias: String = c.global_type_aliases.lookup(name);
+        let g_alias: Optional(String) = c.global_type_aliases.lookup(name);
         if (g_alias is !null) {
             named_info = c.named_types.lookup(g_alias);
-            if (has_named_type(named_info)) {
+            if ((named_info is !null)) {
                 return resolve_named_type(ref c, named_info);
             }
-            let s_info: StructInfo = c.struct_table.lookup(g_alias);
-            if (has_struct(s_info)) { return s_info.type_id; }
+
+            let s_info: Optional(StructInfo) = c.struct_table.lookup(g_alias);
+            if ((s_info is !null)) { return s_info.type_id; }
         }
 
         throw_type_error(v.pos, "Unknown type: " + name);
@@ -4636,6 +5602,7 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
             curr_obj = inner_f.obj;
             curr_base = node_tag(curr_obj);
         }
+
         if (curr_base == NODE_VAR_ACCESS) {
             let pkg_node: VarAccessNode = get_var_access_node(ref c.arena, curr_obj);
             let pkg_name: String = pkg_node.name_tok.value;
@@ -4644,35 +5611,37 @@ func resolve_type(ref c: Compiler, node: NodeID) -> Int {
                 if (!c.is_precompile_phase) {
                     throw_type_error(f_acc.pos, "Unknown module type: " + pkg_name + "." + type_name);
                 }
+
                 return TYPE_POISON;
             }
 
             let full_name: String = "";
-            let module_prefix: String = c.current_file_visible_prefixes.lookup(pkg_name);
+            let module_prefix: Optional(String) = c.current_file_visible_prefixes.lookup(pkg_name);
             if (module_prefix is !null) {
                 full_name = module_member_name(module_prefix, path_parts, type_name);
             } else {
                 let source_name: String = module_member_name(pkg_name + ".", path_parts, type_name);
-                let mapped_type: String = c.current_file_type_aliases.lookup(source_name);
+                let mapped_type: Optional(String) = c.current_file_type_aliases.lookup(source_name);
                 if (mapped_type is !null) { full_name = mapped_type; }
             }
 
-            let s_info: StructInfo = c.struct_table.lookup(full_name);
-            if (has_struct(s_info)) { return s_info.type_id; }
+            let s_info: Optional(StructInfo) = c.struct_table.lookup(full_name);
+            if ((s_info is !null)) { return s_info.type_id; }
 
-            let named_info: NamedTypeInfo = c.named_types.lookup(full_name);
-            if (has_named_type(named_info)) {
+            let named_info: Optional(NamedTypeInfo) = c.named_types.lookup(full_name);
+            if ((named_info is !null)) {
                 return resolve_named_type(ref c, named_info);
             }
 
-            let g_alias: String = c.global_type_aliases.lookup(full_name);
+            let g_alias: Optional(String) = c.global_type_aliases.lookup(full_name);
             if (g_alias is !null) {
                 named_info = c.named_types.lookup(g_alias);
-                if (has_named_type(named_info)) {
+                if ((named_info is !null)) {
                     return resolve_named_type(ref c, named_info);
                 }
-                let type_s_info: StructInfo = c.struct_table.lookup(g_alias);
-                if (has_struct(type_s_info)) { return type_s_info.type_id; }
+
+                let type_s_info: Optional(StructInfo) = c.struct_table.lookup(g_alias);
+                if ((type_s_info is !null)) { return type_s_info.type_id; }
             }
 
             throw_type_error(f_acc.pos, "Unknown module type: " + full_name);
@@ -4686,10 +5655,8 @@ func get_func_sig_str(ref c: Compiler, info: FuncInfo) -> String {
     let ret_str: String = get_llvm_type_str(ref c, info.ret_type);
     let args_str: String = "";
     let arg_types: Vector(Struct) = info.arg_types;
-    let len: Int = 0;
-    if (arg_types is !null) { len = arg_types.length(); }
+    let len: Int = arg_types.length();
     let i: Int = 0;
-
     while (i < len) {
         let curr: TypeListNode = arg_types[i];
         if (i > 0) { args_str = args_str + ", "; }
@@ -4711,10 +5678,8 @@ func get_method_def_sig_str(ref c: Compiler, m_node: MethodDefNode) -> String {
     let args_str: String = "i8*"; // Self pointer is always i8* for interfaces
 
     let params: Vector(ParamNode) = m_node.params;
-    let len: Int = 0;
-    if (params is !null) { len = params.length(); }
+    let len: Int = params.length();
     let i: Int = 0;
-
     while (i < len) {
         let p_node: ParamNode = params[i];
         let p_type: Int = callable_param_type(ref c, p_node);
@@ -4726,14 +5691,15 @@ func get_method_def_sig_str(ref c: Compiler, m_node: MethodDefNode) -> String {
 }
 
 func runtime_type_name(ref c: Compiler, type_id: Int) -> String {
-    let callable: Bool = c.func_ret_map is !null && has_symbol(c.func_ret_map.lookup("" + type_id));
+    let callable: Bool = c.func_ret_map.contains_key(type_id);
     if (!callable) {
-        callable = c.method_ret_map is !null && has_symbol(c.method_ret_map.lookup("" + type_id));
+        callable = (c.method_ret_map.lookup(type_id) is !null);
     }
     if callable {
         // callable labels belong to source binding, not runtime type identity
         return mangle_type(ref c, type_id);
     }
+
     return get_type_name(ref c, type_id);
 }
 
@@ -4763,15 +5729,31 @@ func type_fingerprint(ref c: Compiler, type_id: Int) -> UInt64 {
     return hash;
 }
 
+func variant_tag(ref c: Compiler, type_id: Int) -> UInt64 {
+// zero belongs to the Null value, nullptr keeps its own pointer tag
+    if (type_id == TYPE_NULL) {
+        return UInt64(0);
+    }
+
+    return type_fingerprint(ref c, type_id);
+}
+
 func mangle_type(ref c: Compiler, type_id: Int) -> String {
-    let named: NamedTypeInfo = get_named_type(ref c, type_id);
-    if (has_named_type(named)) {
+    let named: Optional(NamedTypeInfo) = get_named_type(ref c, type_id);
+    if ((named is !null)) {
         return "N" + named.name.length() + named.name;
     }
+
+    let found_union: Optional(UnionInfo) = get_union_type(ref c, type_id);
+    if (found_union is !null) {
+        return found_union.key;
+    }
+    if (type_id == TYPE_NULL) { return "Dn"; }
     if (type_id == TYPE_VOID) { return "v"; }
     if (type_id == TYPE_BOOL) {
         return "b";
     }
+
     if (type_id == TYPE_INT8) {
         return "a";
     }
@@ -4786,6 +5768,7 @@ func mangle_type(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_BYTE) {
         return "h";
     }
+
     if (type_id == TYPE_UINT16) {
         return "t";
     }
@@ -4798,6 +5781,7 @@ func mangle_type(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_UINT128) {
         return "o";
     }
+
     if (type_id == TYPE_FLOAT32) {
         return "f";
     }
@@ -4810,6 +5794,7 @@ func mangle_type(ref c: Compiler, type_id: Int) -> String {
     if (type_id == TYPE_INTSIZE) {
         return "l";
     }
+
     if (type_id == TYPE_UINTSIZE) {
         return "m";
     }
@@ -4821,6 +5806,7 @@ func mangle_type(ref c: Compiler, type_id: Int) -> String {
         return "E";
     }
     if (type_id == TYPE_GENERIC_STRUCT) { return "Gs"; }
+
     if (type_id == TYPE_GENERIC_CLASS) {
         return "Gc";
     }
@@ -4832,65 +5818,64 @@ func mangle_type(ref c: Compiler, type_id: Int) -> String {
         return "Ge";
     }
 
-    let ptr_info: SymbolInfo = c.ptr_base_map.lookup("" + type_id);
-    if (has_symbol(ptr_info)) {
+    let ptr_info: Optional(SymbolInfo) = c.ptr_base_map.lookup(type_id);
+    if ((ptr_info is !null)) {
         return "P" + mangle_type(ref c, ptr_info.type);
     }
 
-    let arr_info: ArrayInfo = c.array_info_map.lookup("" + type_id);
-    if (has_array_info(arr_info)) {
+    let arr_info: Optional(ArrayInfo) = c.array_info_map.lookup(type_id);
+    if ((arr_info is !null)) {
         if (arr_info.size == -1) {
             return "Q" + mangle_type(ref c, arr_info.base_type);
         }
+
         return "A" + arr_info.size + "_" + mangle_type(ref c, arr_info.base_type);
     }
 
-    let vec_info: SymbolInfo = c.vector_base_map.lookup("" + type_id);
-    if (has_symbol(vec_info)) {
+    let vec_info: Optional(SymbolInfo) = c.vector_base_map.lookup(type_id);
+    if ((vec_info is !null)) {
         return "V" + mangle_type(ref c, vec_info.type);
     }
 
-    let fallible_info: SymbolInfo = c.fallible_base_map.lookup("" + type_id);
-    if (has_symbol(fallible_info)) {
+    let fallible_info: Optional(SymbolInfo) = c.fallible_base_map.lookup(type_id);
+    if ((fallible_info is !null)) {
         return "R" + mangle_type(ref c, fallible_info.type);
     }
 
-    let func_info: SymbolInfo = c.func_ret_map.lookup("" + type_id);
-    if (has_symbol(func_info)) {
+    let func_info: Optional(SymbolInfo) = c.func_ret_map.lookup(type_id);
+    if ((func_info is !null)) {
+        let meta_func_info: SymbolInfo = func_info;
         let encoded: String = "F";
-        let args: Vector(Struct) = func_info.func_arg_types;
-        let len: Int = 0;
-        if (args is !null) { len = args.length(); }
-        let i: Int = 0;
-        while (i < len) {
+        let args: Vector(Struct) = meta_func_info.func_arg_types;
+        let len: Int = args.length();
+        for (let i: Int = 0; i < len; i++) {
             let arg: TypeListNode = args[i];
-            if (func_info.variadic_param == i + 1) { encoded += "Z"; }
+            if (meta_func_info.variadic_param == i + 1) { encoded += "Z"; }
             if (arg.pass_mode == PARAM_REF) { encoded += "L"; }
             encoded += mangle_type(ref c, arg.type);
-            i += 1;
         }
-        return encoded + "E" + mangle_type(ref c, func_info.type);
+
+        return encoded + "E" + mangle_type(ref c, meta_func_info.type);
     }
 
-    let method_info: SymbolInfo = c.method_ret_map.lookup("" + type_id);
-    if (has_symbol(method_info)) {
+    let method_info: Optional(SymbolInfo) = c.method_ret_map.lookup(type_id);
+    if ((method_info is !null)) {
+        let meta_method_info: SymbolInfo = method_info;
         let encoded: String = "M";
-        let args: Vector(Struct) = method_info.func_arg_types;
-        let len: Int = 0;
-        if (args is !null) { len = args.length(); }
-        let i: Int = 0;
-        while (i < len) {
+        let args: Vector(Struct) = meta_method_info.func_arg_types;
+        let len: Int = args.length();
+        for (let i: Int = 0; i < len; i++) {
             let arg: TypeListNode = args[i];
-            if (method_info.variadic_param == i + 1) { encoded += "Z"; }
+            if (meta_method_info.variadic_param == i + 1) { encoded += "Z"; }
             if (arg.pass_mode == PARAM_REF) { encoded += "L"; }
             encoded += mangle_type(ref c, arg.type);
-            i += 1;
         }
-        return encoded + "E" + mangle_type(ref c, method_info.type);
+
+        return encoded + "E" + mangle_type(ref c, meta_method_info.type);
     }
 
-    let struct_info: StructInfo = c.struct_id_map.lookup("" + type_id);
-    if (has_struct(struct_info)) {
+    let struct_info: Optional(StructInfo) = c.struct_id_map.lookup(type_id);
+    if ((struct_info is !null)) {
         return "N" + struct_info.name.length() + struct_info.name + "E";
     }
 
@@ -4910,37 +5895,39 @@ func mangle_wl_name(ref c: Compiler, prefix: String, base_name: String, arg_type
 
     mangled += "" + base_name.length() + base_name;
 
-    let len: Int = 0;
-    if (arg_types is !null) { len = arg_types.length(); }
+    let len: Int = arg_types.length();
     if (len == 0) {
         return mangled + "v";
     }
 
-    let i: Int = 0;
-    while (i < len) {
+    for (let i: Int = 0; i < len; i++) {
         let t_node: TypeListNode = arg_types[i];
         if (t_node.type == TYPE_POISON) {
             throw_internal_compiler_error(no_position(), "Cannot mangle '" + prefix + base_name + "': parameter " + i + " has no resolved type.");
             return mangled + "v";
         }
+
         if (t_node.pass_mode == PARAM_REF) { mangled += "L"; }
         mangled += mangle_type(ref c, t_node.type);
-        i += 1;
     }
+
     return mangled;
 }
 
 func get_mangled_symbol(ref c: Compiler, link_name: String, pos: Position) -> String {
-    let func_key: String = c.compiler_link.lookup(link_name);
-    let name: String = null;
+    let func_key: Optional(String) = c.compiler_link.lookup(link_name);
+    let name: Optional(String) = null;
 
     if (func_key is !null) {
-        let f_info: FuncInfo = c.func_table.lookup(func_key);
-        if (has_func(f_info)) { name = f_info.name; }
+        let f_info: Optional(FuncInfo) = c.func_table.lookup(func_key);
+        if ((f_info is !null)) { name = f_info.name; }
     }
 
-    if (name is null && has_position(pos)) {
-        throw_type_error(pos, "Missing CompilerLink hook '" + link_name + "'. Did you import 'builtin'?");
+    if (name is null) {
+        if (has_position(pos)) {
+            throw_type_error(pos, "Missing CompilerLink hook '" + link_name + "'. Did you import 'builtin'?");
+        }
+
         return "__wl_missing_hook";
     }
 
@@ -4949,28 +5936,24 @@ func get_mangled_symbol(ref c: Compiler, link_name: String, pos: Position) -> St
 
 func consume_annotations(ref c: Compiler, anns: Vector(AnnotationNode), default_name: String) -> SystemAnnResult {
     let res: SystemAnnResult = SystemAnnResult(ann_flags=0, compiler_link_name="", intrinsic_name="");
-    if (anns is null) { return res; }
-
     let len: Int = anns.length();
-    let i: Int = 0;
-    while (i < len) {
+    for (let i: Int = 0; i < len; i++) {
         let ann_node: AnnotationNode = anns[i];
         let name: String = ann_node.name;
 
         if (name == "ExportLib") {
-            if (ann_node.args is !null && ann_node.args.length() > 0) {
+            if (ann_node.args.length() > 0) {
                 throw_invalid_syntax(ann_node.pos, "@" + name + " annotation cannot have arguments.");
             }
             res.ann_flags = res.ann_flags | FLAG_ANN_EXPORT;
         } else if (name == "CompilerIntrinsic") {
-            let arg_count: Int = 0;
-            if (ann_node.args is !null) { arg_count = ann_node.args.length(); }
+            let arg_count: Int = ann_node.args.length();
             if (arg_count > 1) {
                 throw_invalid_syntax(ann_node.pos, "@CompilerIntrinsic accepts at most one string literal argument.");
             } else if (arg_count == 1) {
                 let a_node: ArgNode = ann_node.args[0];
                 let base_val: Int = node_tag(a_node.val);
-                if (base_val == 0 || base_val != NODE_STRING) {
+                if (base_val != NODE_STRING) {
                     throw_invalid_syntax(ann_node.pos, "@CompilerIntrinsic argument must be a string literal.");
                 } else {
                     let str_node: StringNode = get_string_node(ref c.arena, a_node.val);
@@ -4980,10 +5963,10 @@ func consume_annotations(ref c: Compiler, anns: Vector(AnnotationNode), default_
             res.ann_flags = res.ann_flags | FLAG_ANN_INTRINSIC;
         } else if (name == "CompilerLink") {
             let link_name: String = default_name;
-            if (ann_node.args is !null && ann_node.args.length() > 0) {
+            if (ann_node.args.length() > 0) {
                 let a_node: ArgNode = ann_node.args[0];
                 let base_val: Int = node_tag(a_node.val);
-                if (base_val == 0 || base_val != NODE_STRING) {
+                if (base_val != NODE_STRING) {
                     throw_invalid_syntax(ann_node.pos, "@CompilerLink argument must be a string literal.");
                 } else {
                     let str_node: StringNode = get_string_node(ref c.arena, a_node.val);
@@ -4995,8 +5978,8 @@ func consume_annotations(ref c: Compiler, anns: Vector(AnnotationNode), default_
         } else {
             throw_type_error(ann_node.pos, "Unknown system annotation: @" + name + ". User-defined annotations are not supported.");
         }
-        i += 1;
     }
+
     return res;
 }
 
@@ -5364,7 +6347,7 @@ func resolve_import_path(ref c: Compiler, raw_path: String, pos: Position) -> St
             final_path = to_normpath(c.current_dir + "/" + raw_path);
         }
 
-        let active_wl_path: String = sys.env.get_env("WL_PATH");
+        let active_wl_path: Optional(String) = sys.env.get_env("WL_PATH");
         if (active_wl_path is !null) {
             let std_root: String = import_security_path(to_normpath(active_wl_path + "/std"));
             let internal_root: String = std_root + "/internal";
@@ -5377,12 +6360,14 @@ func resolve_import_path(ref c: Compiler, raw_path: String, pos: Position) -> St
                 return "";
             }
         }
+
         return final_path;
     }
 
-    let wl_path: String = sys.env.get_env("WL_PATH");
+    let wl_path: Optional(String) = sys.env.get_env("WL_PATH");
     if (wl_path is null) {
         throw_environment_error("Missing 'WL_PATH' variable.");
+        return "";
     }
 
     let std_root: String = import_security_path(to_normpath(wl_path + "/std"));
@@ -5422,6 +6407,7 @@ func analyze_captures(arena: AstArena, node: NodeID, scope: CaptureScope) -> Voi
     if (!has_node(node)) {
         return;
     }
+
     let base: Int = node_tag(node);
     let type: Int = base;
 
@@ -5429,8 +6415,7 @@ func analyze_captures(arena: AstArena, node: NodeID, scope: CaptureScope) -> Voi
         let b: BlockNode = get_block_node(ref arena, node);
         let stmts: Vector(NodeID) = b.stmts;
         let i: Int = 0;
-        let len: Int = 0;
-        if (stmts is !null) { len = stmts.length(); }
+        let len: Int = stmts.length();
         while (i < len) {
             analyze_captures(arena, stmts[i], scope);
             i += 1;
@@ -5454,7 +6439,7 @@ func analyze_captures(arena: AstArena, node: NodeID, scope: CaptureScope) -> Voi
             analyze_captures(arena, assign.value, scope);
         }
     }
-    else if (type == NODE_BINOP) {
+    else if (type == NODE_BINOP || type == NODE_IS || type == NODE_IS_NOT) {
         let binop: BinOpNode = get_binop_node(ref arena, node);
         analyze_captures(arena, binop.left, scope);
         analyze_captures(arena, binop.right, scope);
@@ -5490,8 +6475,7 @@ func analyze_captures(arena: AstArena, node: NodeID, scope: CaptureScope) -> Voi
         analyze_captures(arena, call.callee, scope);
         let args: Vector(ArgNode) = call.args;
         let i: Int = 0;
-        let len: Int = 0;
-        if (args is !null) { len = args.length(); }
+        let len: Int = args.length();
         while (i < len) {
             let arg: ArgNode = args[i];
             analyze_captures(arena, arg.val, scope);
@@ -5526,8 +6510,7 @@ func analyze_captures(arena: AstArena, node: NodeID, scope: CaptureScope) -> Voi
         let vec: VectorLitNode = get_vector_lit_node(ref arena, node);
         let elems: Vector(ArgNode) = vec.elements;
         let i: Int = 0;
-        let len: Int = 0;
-        if (elems is !null) { len = elems.length(); }
+        let len: Int = elems.length();
         while (i < len) {
             let arg: ArgNode = elems[i];
             analyze_captures(arena, arg.val, scope);
@@ -5555,8 +6538,7 @@ func analyze_captures(arena: AstArena, node: NodeID, scope: CaptureScope) -> Voi
 
         let params: Vector(ParamNode) = func_def.params;
         let i: Int = 0;
-        let len: Int = 0;
-        if (params is !null) { len = params.length(); }
+        let len: Int = params.length();
         while (i < len) {
             let p_node: ParamNode = params[i];
             child_scope.local_vars.put(p_node.name_tok.value, true);
@@ -5610,15 +6592,22 @@ func check_out_index(ref c: Compiler, target_node: NodeID, index_node: NodeID, p
 // oop
 func is_subclass(ref c: Compiler, child_id: Int, parent_id: Int) -> Bool {
     if (child_id == parent_id) { return true; }
-    let s_info: StructInfo = c.struct_id_map.lookup("" + child_id);
-    if (!has_struct(s_info)) { return false; }
-    if (parent_id == TYPE_GENERIC_ENUM && s_info.is_enum) { return true; }
-    let curr_parent: Int = s_info.parent_id;
+
+    let s_info: Optional(StructInfo) = c.struct_id_map.lookup(child_id);
+    if (!(s_info is !null)) { return false; }
+
+    let meta_s_info: StructInfo = s_info;
+    if (parent_id == TYPE_GENERIC_ENUM && meta_s_info.is_enum) { return true; }
+
+    let curr_parent: Int = meta_s_info.parent_id;
     while (curr_parent != 0) {
         if (curr_parent == parent_id) { return true; }
-        let p_info: StructInfo = c.struct_id_map.lookup("" + curr_parent);
-        if (!has_struct(p_info)) { return false; }
+
+        let p_info: Optional(StructInfo) = c.struct_id_map.lookup(curr_parent);
+        if (!(p_info is !null)) { return false; }
+
         curr_parent = p_info.parent_id;
     }
+
     return false;
 }

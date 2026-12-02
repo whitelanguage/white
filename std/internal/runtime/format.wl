@@ -19,7 +19,6 @@ func signed_decimal_digits(value: Long) -> Int {
 func format_long(value: Long) -> String {
     let length: Int = signed_decimal_digits(value);
     let result: String = runtime_string.alloc(Long(length));
-    if (result is null) { return null; }
 
     let ptr output: Byte = runtime_string.data(result);
     let negative: Bool = value < 0L;
@@ -56,7 +55,6 @@ func format_uint64(value: UInt64) -> String {
     }
 
     let result: String = runtime_string.alloc(Long(length));
-    if (result is null) { return null; }
     let ptr output: Byte = runtime_string.data(result);
     let work: UInt64 = value;
     let pos: Int = length - 1;
@@ -90,7 +88,6 @@ func format_uint128(value: UInt128) -> String {
 func format_uint128_magnitude(value: UInt128, negative: Bool) -> String {
 // convert four base-2^32 limbs into five base-10^9 chunks
     let storage: String = runtime_string.alloc(20L);
-    if (storage is null) { return null; }
     let ptr chunks: UInt32 = runtime_string.data(storage);
     let clear_idx: Int = 0;
     while (clear_idx < 5) {
@@ -125,7 +122,6 @@ func format_uint128_magnitude(value: UInt128, negative: Bool) -> String {
     if negative { length += 1; }
 
     let result: String = runtime_string.alloc(Long(length));
-    if (result is null) { return null; }
     let ptr output: Byte = runtime_string.data(result);
 
     if negative { output[0] = Byte(45); }
@@ -148,10 +144,64 @@ func format_uint128_magnitude(value: UInt128, negative: Bool) -> String {
     return result;
 }
 
+func format_large_float(bits: UInt64, negative: Bool) -> String {
+// above 2^63, every finite Float is an integer, expand its binary significand
+    let digits: Byte[309] = [];
+    let count: Int = 0;
+    let mantissa: UInt64 = (bits & 4503599627370495UL) | 4503599627370496UL;
+    while (mantissa != 0UL) {
+        digits[count] = Byte(mantissa % 10UL);
+        mantissa /= 10UL;
+        count++;
+    }
+
+    for (let shift: Int = Int((bits >> 52UL) & 2047UL) - 1023 - 52; shift > 0; shift--) {
+        let carry: Int = 0;
+        for (let i: Int = 0; i < count; i++) {
+            let digit: Int = Int(digits[i]) * 2 + carry;
+            digits[i] = Byte(digit % 10);
+            carry = digit / 10;
+        }
+
+        if (carry != 0) { digits[count] = Byte(carry); count++; }
+    }
+
+    let sign: Int = 0;
+    if negative { sign = 1; }
+    let result: String = runtime_string.alloc(Long(count + sign + 7));
+    let ptr output: Byte = runtime_string.data(result);
+
+    if negative { output[0] = Byte(45); }
+
+    let i: Int = 0;
+    while (i < count) {
+        output[sign + i] = digits[count - i - 1] + Byte(48);
+        i++;
+    }
+
+    output[sign + count] = Byte(46);
+    i = 1;
+    while (i <= 6) { output[sign + count + i] = Byte(48); i++; }
+
+    return result;
+}
+
 @CompilerLink("format_float")
 func format_float(value: Float) -> String {
+    let ptr representation: UInt64 = AnyPtr(ref value);
+    let bits: UInt64 = deref representation;
+    if (((bits >> 52UL) & 2047UL) == 2047UL) {
+        if ((bits & 4503599627370495UL) != 0UL) { return "nan"; }
+        if ((bits >> 63UL) != 0UL) { return "-inf"; }
+
+        return "inf";
+    }
+
     let negative: Bool = value < 0.0;
     if negative { value = -value; }
+    if (value >= 9223372036854775808.0) {
+        return format_large_float(bits, negative);
+    }
 
     let whole_value: Long = Long(value);
     let fraction_value: Long = Long((value - Float(whole_value)) * 1000000.0 + 0.5);
@@ -163,43 +213,38 @@ func format_float(value: Float) -> String {
     let whole: String = format_long(whole_value);
     if negative {
         let signed_whole: String = runtime_string.alloc(Long(whole.length()) + 1L);
-        if (signed_whole is null) { return null; }
         let ptr signed_bytes: Byte = runtime_string.data(signed_whole);
         let ptr whole_bytes: Byte = runtime_string.data(whole);
         signed_bytes[0] = Byte(45);
-        let i: Int = 0;
-        while (i < whole.length()) {
+
+        for (let i: Int = 0; i < whole.length(); i++) {
             signed_bytes[i + 1] = whole_bytes[i];
-            i += 1;
         }
+
         whole = signed_whole;
     }
 
     let fraction: String = runtime_string.alloc(7L);
-    if (fraction is null) { return null; }
     let ptr output: Byte = runtime_string.data(fraction);
     output[0] = Byte(46);
 
-    let pos: Int = 6;
-    while (pos >= 1) {
+    for (let pos: Int = 6; pos >= 1; pos--) {
         output[pos] = Byte(Int(fraction_value % 10L) + 48);
         fraction_value /= 10L;
-        pos -= 1;
     }
+
     let result: String = runtime_string.alloc(Long(whole.length() + fraction.length()));
-    if (result is null) { return null; }
     let ptr result_bytes: Byte = runtime_string.data(result);
     let ptr whole_bytes: Byte = runtime_string.data(whole);
     let ptr fraction_bytes: Byte = runtime_string.data(fraction);
-    let i: Int = 0;
-    while (i < whole.length()) {
+
+    for (let i: Int = 0; i < whole.length(); i++) {
         result_bytes[i] = whole_bytes[i];
-        i += 1;
     }
-    let j: Int = 0;
-    while (j < fraction.length()) {
+
+    for (let j: Int = 0; j < fraction.length(); j++) {
         result_bytes[whole.length() + j] = fraction_bytes[j];
-        j += 1;
     }
+
     return result;
 }

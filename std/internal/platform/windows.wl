@@ -3,22 +3,23 @@
 
 import * from "../../sys/target.wl"
 import "internal/runtime/string" as runtime_string
+import Error from "errors"
 
 
 func startup_info_size() -> Int {
     return Int(size_of(AnyPtr) * UIntSize(9) + UIntSize(32));
 }
 
-extern "system" {
+extern "system" in "kernel32" {
     func GetProcessHeap() -> AnyPtr;
     func GetCurrentProcessId() -> Int;
     func GetCommandLineW() -> AnyPtr;
-    func CommandLineToArgvW(lpCmdLine: AnyPtr, pNumArgs: AnyPtr) -> AnyPtr;
     func LocalFree(hMem: AnyPtr) -> AnyPtr;
     func HeapAlloc(hHeap: AnyPtr, dwFlags: Int, dwBytes: UIntSize) -> AnyPtr;
     func HeapReAlloc(hHeap: AnyPtr, dwFlags: Int, lpMem: AnyPtr, dwBytes: UIntSize) -> AnyPtr;
     func HeapFree(hHeap: AnyPtr, dwFlags: Int, lpMem: AnyPtr) -> Int;
     func GetLastError() -> Int;
+    func SetLastError(code: Int) -> Void;
     func GetEnvironmentVariableW(lpName: AnyPtr, lpBuffer: AnyPtr, nSize: Int) -> Int;
     func CreateProcessW(
         lpApplicationName: AnyPtr,
@@ -50,6 +51,7 @@ extern "system" {
     func WriteFile(hFile: AnyPtr, lpBuffer: AnyPtr, nNumberOfBytesToWrite: Int, lpNumberOfBytesWritten: AnyPtr, lpOverlapped: AnyPtr) -> Int;
     func SetFilePointerEx(hFile: AnyPtr, liDistanceToMove: Long, lpNewFilePointer: AnyPtr, dwMoveMethod: Int) -> Int;
     func DeleteFileW(lpFileName: AnyPtr) -> Int;
+    func MoveFileExW(existing: AnyPtr, destination: AnyPtr, flags: Int) -> Int;
     func ExitProcess(uExitCode: Int) -> Void;
     func GetStdHandle(nStdHandle: Int) -> AnyPtr;
     func SetConsoleCP(wCodePageID: Int) -> Int;
@@ -67,6 +69,10 @@ extern "system" {
         lpDefaultChar: AnyPtr,
         lpUsedDefaultChar: AnyPtr
     ) -> Int;
+}
+
+extern "system" in "shell32" {
+    func CommandLineToArgvW(lpCmdLine: AnyPtr, pNumArgs: AnyPtr) -> AnyPtr;
 }
 
 const STD_INPUT_HANDLE: Int = -10;
@@ -121,19 +127,19 @@ func utf8_to_utf16(value: String) -> AnyPtr {
     return buffer;
 }
 
-func utf16_to_utf8(value: AnyPtr, length: Int) -> String {
-    if (OS != Os.Windows) { return null; }
-    if (value is nullptr || length < 0) { return null; }
-    if (length == 0) { return runtime_string.alloc(0L); }
+func utf16_to_utf8(value: AnyPtr, length: Int) -> String? {
+    if (OS != Os.Windows) { throw Error.Unsupported; }
+    if (value is nullptr || length < 0) { throw Error.InvalidArgument; }
+    if (length == 0) { return ""; }
 
     let utf8_length: Int = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, length, nullptr, 0, nullptr, nullptr);
-    if (utf8_length <= 0) { return null; }
+    if (utf8_length <= 0) { throw Error.InvalidArgument; }
 
-    let result: String = runtime_string.alloc(Long(utf8_length));
-    if (result is null) { return null; }
+    let result: String = runtime_string.try_alloc(Long(utf8_length))?;
     if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, length, runtime_string.data(result), utf8_length, nullptr, nullptr) <= 0) {
-        return null;
+        throw Error.InvalidArgument;
     }
+
     return result;
 }
 

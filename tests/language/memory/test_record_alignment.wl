@@ -11,20 +11,18 @@ func fingerprint(row: Row) -> UInt64 {
 func main() -> Int {
     let rows: Vector(Row) = [];
     let i: Int = 0;
-    while (i < 65) {
+    for (; i < 65; i++) {
         rows.append(Row(UInt32(i), UInt32(i + 3), "row"));
-        i++;
     }
 
-    i = 0;
-    while (i < rows.length()) {
+    for (i = 0; i < rows.length(); i++) {
         let expected: UInt64 = (UInt64(i) << 9) ^ (UInt64(i + 3) << 17);
         if (fingerprint(rows[i]) != expected || rows[i].name != "row") {
             print("FAIL: record copy changed field values");
             return 1;
         }
-        i++;
     }
+
     print("PASS: contiguous record alignment");
     return 0;
 }

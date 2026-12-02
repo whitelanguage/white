@@ -7,7 +7,7 @@ struct Vector3(x: Int, y: Int, z: Int)
 
 class BankAccount {
     let _id: Int = 0;
-    let owner: String = null;
+    let owner: String;
     let balance: Int = 0;
 
     init(id: Int, name: String, val: Int) -> Void {
@@ -25,6 +25,7 @@ class BankAccount {
             self.balance = self.balance - amount;
             return true;
         }
+
         return false;
     }
 
@@ -41,7 +42,7 @@ func main() -> Int {
     }
 
     let acc: BankAccount = BankAccount(1001, "dev_test_user", 500);
-    
+
     acc.deposit(200);
     let deposit_ok: Bool = (acc.get_balance() == 700);
 

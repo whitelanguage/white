@@ -1,10 +1,14 @@
 // src/compiler/wir/backend/llvm.wl
 import "strings"
+import native_llvm_actual_signature from "../../abi/llvm.wl"
 import * from "../model.wl"
 import * from "../verify.wl"
 import wir_value_type from "../builder.wl"
-import wir_type_layout from "../layout.wl"
+import wir_type_layout, wir_type_layouts from "../layout.wl"
+import * from "../storage.wl"
 import * from "llvm_windows.wl"
+import wir_lower_wide_conversions from "../numeric.wl"
+import * from "llvm_native.wl"
 import llvm_target_data_layout from "../../backend/llvm.wl"
 
 
@@ -13,6 +17,22 @@ struct WirLLVMResult(text: String, errors: Vector(String))
 func llvm_value_name(value: WirValueID) -> String { return "%v" + UInt32(value); }
 func llvm_block_name(block: WirBlockID) -> String { return "b" + UInt32(block); }
 func llvm_type_name(type_id: WirTypeID) -> String { return "%wir.t" + UInt32(type_id); }
+
+func llvm_split_edges(instruction: WirInstruction) -> Bool {
+// LLVM PHIs identify their input by predecessor block, WIR identifies an edge
+    return instruction.opcode == WirOpcode.Branch && instruction.edges.length() == 2 &&
+           instruction.edges[0].target == instruction.edges[1].target && instruction.edges[0].arguments.length() != 0;
+}
+
+func llvm_edge_name(instruction_id: WirInstID, edge: Int) -> String {
+    return "edge." + UInt32(instruction_id) + "." + edge;
+}
+
+func llvm_branch_target(instruction_id: WirInstID, instruction: WirInstruction, edge: Int) -> String {
+    if (llvm_split_edges(instruction)) { return llvm_edge_name(instruction_id, edge); }
+
+    return llvm_block_name(instruction.edges[edge].target);
+}
 
 func llvm_write_type(output: strings.Builder, program: WirModule, type_id: WirTypeID) -> Void? {
 // WIR types are already laid out, this only spells the matching LLVM type
@@ -63,8 +83,17 @@ func llvm_write_integer(output: strings.Builder, type: WirType, value: UInt128) 
             return;
         }
     }
+
     if (type.kind == WirTypeKind.SignedInt && type.bits == 128) {
-        output.write(String(Int128(value)))?;
+        // integer constants hold raw bits; a checked numeric cast cannot recover their sign.
+        if ((value & (UInt128(1U) << UInt128(127))) != UInt128(0U)) {
+            output.write("-")?;
+            output.write(String((~value) + UInt128(1U)))?;
+
+            return;
+        }
+
+        output.write(String(value))?;
     }
 
     else { output.write(String(value))?; }
@@ -397,15 +426,6 @@ func llvm_function_callconv(program: WirModule, function: WirFunction) -> String
     return llvm_callconv(program, function.abi);
 }
 
-func llvm_callee_callconv(program: WirModule, value_id: WirValueID) -> String {
-    let value: WirValue = program.arena.values[wir_id_index(UInt32(value_id))];
-    let type: WirType = program.arena.types[wir_id_index(UInt32(value.type_id))];
-    if (type.kind != WirTypeKind.Function) {
-        return "";
-    }
-    return llvm_callconv(program, type.abi);
-}
-
 func llvm_memory_order(order: WirMemoryOrder) -> String? {
     if (order == WirMemoryOrder.Relaxed) {
         return "monotonic";
@@ -734,22 +754,27 @@ func llvm_write_instruction(output: strings.Builder, program: WirModule, instruc
         llvm_write_aggregate_value(output, program, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.Index) {
         llvm_write_index_value(output, program, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.NullCheck || instruction.opcode == WirOpcode.BoundsCheck) {
         llvm_write_check(output, program, instruction_id, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.Retain || instruction.opcode == WirOpcode.Release) {
         llvm_write_ownership(output, program, instruction)?;
         return;
     }
+
     if (instruction.opcode == WirOpcode.Abs) {
         llvm_write_abs(output, program, instruction)?;
         return;
     }
+
     let binary: String = llvm_binary_opcode(program, instruction);
     let comparison: String = llvm_compare_opcode(program, instruction);
     llvm_write_result(output, instruction)?;
@@ -906,19 +931,25 @@ func llvm_write_instruction(output: strings.Builder, program: WirModule, instruc
         output.write(llvm_callconv(program, signature.abi))?;
 
         llvm_write_type(output, program, signature.result)?;
-
+        if (signature.variadic) {
+            // opaque callee pointers do not tell LLVM that Win64 floats need duplication.
+            output.write(" (")?;
+            for (let param = 0; param < signature.parameters.length(); param++) {
+                llvm_write_type(output, program, signature.parameters[param])?;
+                output.write(", ")?;
+            }
+            output.write("...)")?;
+        }
         output.write(" ")?;
 
         llvm_write_value(output, program, instruction.operands[0])?;
 
         output.write("(")?;
 
-        let i: Int = 1;
-        while (i < instruction.operands.length()) {
+        for (let i: Int = 1; i < instruction.operands.length(); i++) {
             if (i != 1) { output.write(", ")?; }
 
             llvm_write_typed_value(output, program, instruction.operands[i])?;
-            i++;
         }
 
         output.write(")")?;
@@ -931,9 +962,9 @@ func llvm_write_instruction(output: strings.Builder, program: WirModule, instruc
         llvm_write_value(output, program, instruction.operands[0])?;
 
         output.write(", label %")?;
-        output.write(llvm_block_name(instruction.edges[0].target))?;
+        output.write(llvm_branch_target(instruction_id, instruction, 0))?;
         output.write(", label %")?;
-        output.write(llvm_block_name(instruction.edges[1].target))?;
+        output.write(llvm_branch_target(instruction_id, instruction, 1))?;
     } else if (instruction.opcode == WirOpcode.Return) {
         output.write("ret ")?;
 
@@ -949,28 +980,41 @@ func llvm_write_instruction(output: strings.Builder, program: WirModule, instruc
 
     output.write("\n")?;
 
+    if (llvm_split_edges(instruction)) {
+        let edge = 0;
+        while (edge < 2) {
+            output.write(llvm_edge_name(instruction_id, edge) + ":\n  br label %")?;
+            output.write(llvm_block_name(instruction.edges[edge].target) + "\n")?;
+            edge++;
+        }
+    }
+
     return;
 }
 
 func llvm_block_exit_name(program: WirModule, block_id: WirBlockID) -> String {
     let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(block_id))];
     let name: String = llvm_block_name(block_id);
-    let i: Int = 0;
-    while (i < block.instructions.length()) {
+    let function = program.arena.functions[wir_id_index(UInt32(block.function))];
+    if (block_id == function.entry) {
+        let exit = llvm_native_entry_exit(program, function);
+        if (exit.length() != 0) { name = exit; }
+    }
+
+    for (let i: Int = 0; i < block.instructions.length(); i++) {
         let instruction_id: WirInstID = block.instructions[i];
         let instruction: WirInstruction = program.arena.instructions[wir_id_index(UInt32(instruction_id))];
         if (instruction.opcode == WirOpcode.NullCheck || instruction.opcode == WirOpcode.BoundsCheck) {
             name = "check.cont." + UInt32(instruction_id);
         }
-        i++;
     }
+
     return name;
 }
 
 func llvm_write_phis(output: strings.Builder, program: WirModule, function: WirFunction, block_id: WirBlockID) -> Void? {
     let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(block_id))];
-    let parameter_index: Int = 0;
-    while (parameter_index < block.parameters.length()) {
+    for (let parameter_index: Int = 0; parameter_index < block.parameters.length(); parameter_index++) {
         let parameter: WirValueID = block.parameters[parameter_index];
 
         output.write("  ")?;
@@ -982,19 +1026,19 @@ func llvm_write_phis(output: strings.Builder, program: WirModule, function: WirF
         output.write(" ")?;
 
         let first: Bool = true;
-        let source_index: Int = 0;
-        while (source_index < function.blocks.length()) {
+        for (let source_index: Int = 0; source_index < function.blocks.length(); source_index++) {
             let source_id: WirBlockID = function.blocks[source_index];
             let source: WirBlock = program.arena.blocks[wir_id_index(UInt32(source_id))];
             if (source.instructions.length() != 0) {
-                let terminator: WirInstruction = program.arena.instructions[wir_id_index(UInt32(source.instructions[source.instructions.length() - 1]))];
-                let edge_index: Int = 0;
-                while (edge_index < terminator.edges.length()) {
+                let terminator_id = source.instructions[source.instructions.length() - 1];
+                let terminator: WirInstruction = program.arena.instructions[wir_id_index(UInt32(terminator_id))];
+                for (let edge_index: Int = 0; edge_index < terminator.edges.length(); edge_index++) {
                     let edge: WirEdge = terminator.edges[edge_index];
                     if (edge.target == block_id) {
                         if (!first) {
                             output.write(", ")?;
                         }
+
                         first = false;
 
                         output.write("[ ")?;
@@ -1002,19 +1046,21 @@ func llvm_write_phis(output: strings.Builder, program: WirModule, function: WirF
                         llvm_write_value(output, program, edge.arguments[parameter_index])?;
 
                         output.write(", %")?;
-                        output.write(llvm_block_exit_name(program, source_id))?;
+                        if (llvm_split_edges(terminator)) {
+                            output.write(llvm_edge_name(terminator_id, edge_index))?;
+                        } else {
+                            output.write(llvm_block_exit_name(program, source_id))?;
+                        }
+
                         output.write(" ]")?;
                     }
-                    edge_index++;
                 }
             }
-            source_index++;
         }
 
         output.write("\n")?;
-
-        parameter_index++;
     }
+
     return;
 }
 
@@ -1057,7 +1103,9 @@ func llvm_write_function(output: strings.Builder, program: WirModule, function: 
     if (function.linkage == WirLinkage.External && llvm_windows_emits_memop(program, function.name)) {
         return;
     }
+
     let signature: WirType = program.arena.types[wir_id_index(UInt32(function.type_id))];
+
     if (function.linkage == WirLinkage.External) {
         output.write("declare ")?;
     } else {
@@ -1071,26 +1119,35 @@ func llvm_write_function(output: strings.Builder, program: WirModule, function: 
 
     output.write(llvm_function_callconv(program, function))?;
 
-    llvm_write_type(output, program, signature.result)?;
+    llvm_native_type(output, program, signature.abi, signature.result, true)?;
 
     output.write(" @")?;
     output.write(function.name)?;
     output.write("(")?;
 
+    let indirect_result = llvm_native_mode(program, signature.abi, signature.result) < 0;
+    if indirect_result {
+        llvm_native_sret(output, program, signature.result)?;
+        if (function.linkage != WirLinkage.External) { output.write(" %abi.result.addr")?; }
+    }
+
     let i: Int = 0;
-    while (i < signature.parameters.length()) {
-        if (i != 0) {
+    for (; i < signature.parameters.length(); i++) {
+        if (i != 0 || indirect_result) {
             output.write(", ")?;
         }
-        llvm_write_type(output, program, signature.parameters[i])?;
+
+        llvm_native_param(output, program, signature, i)?;
         if (function.linkage != WirLinkage.External) {
             output.write(" ")?;
-            output.write(llvm_value_name(function.parameters[i]))?;
+            if (llvm_native_param_mode(program, signature, i) != 0) {
+                output.write("%abi.arg." + i)?;
+            } else { output.write(llvm_value_name(function.parameters[i]))?; }
         }
-        i++;
     }
+
     if (signature.variadic) {
-        if (signature.parameters.length() != 0) {
+        if (signature.parameters.length() != 0 || indirect_result) {
             output.write(", ")?;
         }
 
@@ -1107,8 +1164,7 @@ func llvm_write_function(output: strings.Builder, program: WirModule, function: 
 
     output.write(" {\n")?;
 
-    i = 0;
-    while (i < function.blocks.length()) {
+    for (i = 0; i < function.blocks.length(); i++) {
         let block_id: WirBlockID = function.blocks[i];
 
         output.write(llvm_block_name(block_id))?;
@@ -1117,19 +1173,129 @@ func llvm_write_function(output: strings.Builder, program: WirModule, function: 
         llvm_write_phis(output, program, function, block_id)?;
         if (block_id == function.entry) {
             llvm_write_index_storage(output, program, function)?;
+            llvm_native_storage(output, program, function)?;
+            llvm_native_entry(output, program, function)?;
         }
+
         let block: WirBlock = program.arena.blocks[wir_id_index(UInt32(block_id))];
-        let j: Int = 0;
-        while (j < block.instructions.length()) {
+        for (let j: Int = 0; j < block.instructions.length(); j++) {
             let instruction_id: WirInstID = block.instructions[j];
-            llvm_write_instruction(output, program, instruction_id, program.arena.instructions[wir_id_index(UInt32(instruction_id))])?;
-            j++;
+            let inst = program.arena.instructions[wir_id_index(UInt32(instruction_id))];
+            if (inst.opcode == WirOpcode.Call && llvm_native_signature(program, native_llvm_actual_signature(program, program.arena.types[wir_id_index(UInt32(inst.call_type))], inst))) {
+                llvm_native_call(output, program, instruction_id, inst)?;
+            } else if (inst.opcode == WirOpcode.Return && llvm_native_mode(program, signature.abi, signature.result) != 0) {
+                llvm_native_return(output, program, function, instruction_id, inst)?;
+            } else { llvm_write_instruction(output, program, instruction_id, inst)?; }
         }
-        i++;
     }
 
     output.write("}\n")?;
 
+    return;
+}
+
+func llvm_write_data_type(output: strings.Builder, program: WirModule, type_id: WirTypeID, legacy: Bool) -> Void? {
+    if (!legacy) {
+        llvm_write_type(output, program, type_id)?;
+        return;
+    }
+
+    let type = program.arena.types[wir_id_index(UInt32(type_id))];
+    if (type.kind == WirTypeKind.Pointer) {
+        llvm_write_data_type(output, program, type.element, true)?;
+        output.write("*")?;
+    } else if (type.kind == WirTypeKind.Array) {
+        output.write("[" + String(type.length) + " x ")?;
+        llvm_write_data_type(output, program, type.element, true)?;
+        output.write("]")?;
+    } else if (type.kind == WirTypeKind.Struct) {
+        output.write("{ ")?;
+        let i = 0;
+        while (i < type.fields.length()) {
+            if (i != 0) { output.write(", ")?; }
+            llvm_write_data_type(output, program, type.fields[i], true)?;
+            i++;
+        }
+        output.write(" }")?;
+    } else { llvm_write_type(output, program, type_id)?; }
+
+    return;
+}
+
+func llvm_write_data_value(output: strings.Builder, program: WirModule, value_id: WirValueID, legacy: Bool) -> Void? {
+    if (!legacy) {
+        llvm_write_value(output, program, value_id)?;
+        return;
+    }
+
+    let value = program.arena.values[wir_id_index(UInt32(value_id))];
+    if (value.kind != WirValueKind.Constant) {
+        llvm_write_value(output, program, value_id)?;
+        return;
+    }
+
+    let constant = program.arena.constants[wir_id_index(value.owner)];
+    if (constant.kind == WirConstKind.Address) {
+        let target = program.arena.values[wir_id_index(UInt32(constant.target))];
+        let global = program.arena.globals[wir_id_index(target.owner)];
+        output.write("bitcast (i8* getelementptr (i8, i8* bitcast (")?;
+        llvm_write_data_type(output, program, global.type_id, true)?;
+        output.write("* @" + global.name + " to i8*), i64 " + String(constant.addend) + ") to ")?;
+        llvm_write_data_type(output, program, value.type_id, true)?;
+        output.write(")")?;
+    } else if (constant.kind == WirConstKind.Aggregate) {
+        let type = program.arena.types[wir_id_index(UInt32(value.type_id))];
+        if (type.kind == WirTypeKind.Array) { output.write("[")?; }
+        else { output.write("{")?; }
+        for (let i = 0; i < constant.elements.length(); i++) {
+            if (i != 0) { output.write(", ")?; }
+            let member = program.arena.values[wir_id_index(UInt32(constant.elements[i]))];
+            llvm_write_data_type(output, program, member.type_id, true)?;
+            output.write(" ")?;
+            llvm_write_data_value(output, program, constant.elements[i], true)?;
+        }
+        if (type.kind == WirTypeKind.Array) { output.write("]")?; }
+        else { output.write("}")?; }
+    } else { llvm_write_value(output, program, value_id)?; }
+
+    return;
+}
+
+func llvm_write_storage(output: strings.Builder, program: WirModule, layouts: Vector(WirTypeLayout), parts: WirStorageParts, size: UInt64, type_only: Bool, legacy: Bool = false) -> Void? {
+// a packed initializer spells offsets exactly; the global retains its target alignment
+    output.write("<{ ")?;
+    let cursor: UInt64 = 0UL;
+    let first = true;
+
+    for (let i = 0; i <= parts.elements.length(); i++) {
+        let start = size;
+        if (i < parts.elements.length()) { start = parts.offsets[i]; }
+        if (start > cursor) {
+            if (!first) { output.write(", ")?; }
+
+            output.write("[" + String(start - cursor) + " x i8]")?;
+            if (!type_only) { output.write(" zeroinitializer")?; }
+
+            first = false;
+            cursor = start;
+        }
+
+        if (i < parts.elements.length()) {
+            if (!first) { output.write(", ")?; }
+
+            let value = program.arena.values[wir_id_index(UInt32(parts.elements[i]))];
+            llvm_write_data_type(output, program, value.type_id, legacy)?;
+            if (!type_only) {
+                output.write(" ")?;
+                llvm_write_data_value(output, program, parts.elements[i], legacy)?;
+            }
+
+            cursor += layouts[wir_id_index(UInt32(value.type_id))].size;
+            first = false;
+        }
+    }
+
+    output.write(" }>")?;
     return;
 }
 
@@ -1161,14 +1327,26 @@ func llvm_write_global(output: strings.Builder, program: WirModule, global: WirG
 
     if (global.is_const) { output.write("constant ")?; } else { output.write("global ")?; }
 
-    llvm_write_type(output, program, global.type_id)?;
+    let storage = global.initializer != NO_WIR_VALUE && wir_has_storage(program, global.initializer);
+    let alignment = global.alignment;
+    if storage {
+        let layouts = wir_type_layouts(program);
+        let layout = layouts[wir_id_index(UInt32(global.type_id))];
+        let parts: WirStorageParts = WirStorageParts(elements=[], offsets=[]);
+        wir_storage_parts(program, layouts, global.initializer, 0UL, parts);
+        llvm_write_storage(output, program, layouts, parts, layout.size, true)?;
+        output.write(" ")?;
+        llvm_write_storage(output, program, layouts, parts, layout.size, false)?;
+        if (alignment == 0) { alignment = layout.alignment; }
+    } else {
+        llvm_write_type(output, program, global.type_id)?;
+        output.write(" ")?;
+        if (global.initializer == NO_WIR_VALUE) { output.write("zeroinitializer")?; } else { llvm_write_value(output, program, global.initializer)?; }
+    }
 
-    output.write(" ")?;
-    if (global.initializer == NO_WIR_VALUE) { output.write("zeroinitializer")?; } else { llvm_write_value(output, program, global.initializer)?; }
-
-    if (global.alignment != 0) {
+    if (alignment != 0) {
         output.write(", align ")?;
-        output.write_int(global.alignment)?;
+        output.write_int(alignment)?;
     }
 
     output.write("\n")?;
@@ -1178,13 +1356,20 @@ func llvm_write_global(output: strings.Builder, program: WirModule, global: WirG
 
 func llvm_module_uses_trap(program: WirModule) -> Bool {
     let i: Int = 0;
-    while (i < program.arena.instructions.length()) {
+    for (; i < program.arena.instructions.length(); i++) {
         let opcode: WirOpcode = program.arena.instructions[i].opcode;
         if (opcode == WirOpcode.NullCheck || opcode == WirOpcode.BoundsCheck || opcode == WirOpcode.Trap) {
             return true;
         }
-        i++;
     }
+
+    for (i = 0; i < program.arena.functions.length(); i++) {
+        let function = program.arena.functions[i];
+        if (function.linkage != WirLinkage.External && llvm_native_entry_exit(program, function).length() != 0) {
+            return true;
+        }
+    }
+
     return false;
 }
 
@@ -1227,15 +1412,19 @@ func llvm_write_arc_declarations(output: strings.Builder, program: WirModule) ->
 func emit_wir_llvm(program: WirModule) -> WirLLVMResult? {
 // this backend is a serializer, source-language decisions must be gone before this point
     let errors: Vector(String) = llvm_collect_backend_errors(program);
+    let numeric_error = wir_lower_wide_conversions(ref program);
+    if (numeric_error.length() != 0) { errors.append(numeric_error); }
     if (errors.length() != 0) {
         return WirLLVMResult(text="", errors=errors);
     }
+
     let output: strings.Builder = strings.Builder(4096);
 
     let layout: String = llvm_target_data_layout(program.target);
     if (layout.length() != 0) {
         output.write("target datalayout = \"" + layout + "\"\n")?;
     }
+
     output.write("target triple = \"")?;
     output.write(program.target)?;
     output.write("\"\n\n")?;
@@ -1243,11 +1432,13 @@ func emit_wir_llvm(program: WirModule) -> WirLLVMResult? {
     if (llvm_module_uses_trap(program)) {
         output.write("declare void @llvm.trap()\n\n")?;
     }
+
     llvm_write_arc_declarations(output, program)?;
     llvm_write_windows_support(output, program)?;
     let wrote_struct: Bool = false;
+
     let i: Int = 0;
-    while (i < program.arena.types.length()) {
+    for (; i < program.arena.types.length(); i++) {
         let type_id: WirTypeID = WirTypeID(UInt32(i + 1));
         let type: WirType = program.arena.types[i];
         if (type.kind == WirTypeKind.Struct) {
@@ -1256,36 +1447,35 @@ func emit_wir_llvm(program: WirModule) -> WirLLVMResult? {
             output.write(llvm_type_name(type_id))?;
             output.write(" = type { ")?;
 
-            let field: Int = 0;
-            while (field < type.fields.length()) {
+            for (let field: Int = 0; field < type.fields.length(); field++) {
                 if (field != 0) {
                     output.write(", ")?;
                 }
+
                 llvm_write_type(output, program, type.fields[field])?;
-                field++;
             }
 
             output.write(" }\n")?;
         }
-        i++;
     }
+
     if wrote_struct {
         output.write("\n")?;
     }
-    i = 0;
-    while (i < program.arena.globals.length()) {
+
+    for (i = 0; i < program.arena.globals.length(); i++) {
         llvm_write_global(output, program, program.arena.globals[i])?;
-        i++;
     }
+
     if (program.arena.globals.length() != 0) {
         output.write("\n")?;
     }
-    i = 0;
-    while (i < program.arena.functions.length()) {
+
+    for (i = 0; i < program.arena.functions.length(); i++) {
         if (i != 0) { output.write("\n")?; }
 
         llvm_write_function(output, program, program.arena.functions[i])?;
-        i++;
     }
+
     return WirLLVMResult(text=output.build()?, errors=[]);
 }

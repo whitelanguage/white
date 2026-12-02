@@ -9,5 +9,6 @@ func main() -> Int {
     let point = Point(1);
     let ptr address: Point = ref point;
     let same: Bool = address is point;
+
     return 0;
 }

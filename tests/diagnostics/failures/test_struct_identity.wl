@@ -8,5 +8,6 @@ struct Point(x: Int)
 func main() -> Int {
     let point = Point(1);
     let same: Bool = point is point;
+
     return 0;
 }

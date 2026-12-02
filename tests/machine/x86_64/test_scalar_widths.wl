@@ -5,6 +5,8 @@
 import * from "../../../src/compiler/wir/model.wl"
 import * from "../../../src/compiler/wir/builder.wl"
 import * from "../../../src/compiler/machine/x86_64/lowering.wl"
+import X86ModuleResult, X86Object from "../../../src/compiler/machine/x86_64/model.wl"
+import x86_lower_module from "../../../src/compiler/machine/x86_64/module.wl"
 import * from "../../../src/compiler/machine/x86_64/coff.wl"
 
 func add_check(ref program: WirModule, block: WirBlockID, value: WirValueID, expected: WirValueID, pass: WirBlockID, fail: WirBlockID) -> Void {
@@ -27,17 +29,18 @@ func main() -> Int {
     ], i64, false, WirLinkage.Internal, WirABI.White);
     let wide_entry: WirBlockID = wir_add_block(ref program, wide_id, "entry", []);
     let wide_value: WirValueID = program.arena.functions[wir_id_index(UInt32(wide_id))].parameters[0];
-    let i: Int = 1;
-    while (i < 6) {
+
+    for (let i: Int = 1; i < 6; i++) {
         wide_value = wir_binary(ref program, wide_entry, WirOpcode.Add, i64, wide_value, program.arena.functions[wir_id_index(UInt32(wide_id))].parameters[i], "sum", no_wir_location());
-        i += 1;
     }
+
     wir_return(ref program, wide_entry, wide_value, no_wir_location());
 
     let byte_id: WirFuncID = wir_add_function(ref program, "keep_byte", [], i8, false, WirLinkage.Internal, WirABI.White);
     let byte_entry: WirBlockID = wir_add_block(ref program, byte_id, "entry", []);
     let first_byte: WirValueID = wir_stack_alloc(ref program, byte_entry, i8, "first", no_wir_location());
     let second_byte: WirValueID = wir_stack_alloc(ref program, byte_entry, i8, "second", no_wir_location());
+
     wir_store(ref program, byte_entry, wir_const_int(ref program, i8, UInt128(17U)), first_byte, no_wir_location());
     wir_store(ref program, byte_entry, wir_const_int(ref program, i8, UInt128(34U)), second_byte, no_wir_location());
     wir_return(ref program, byte_entry, wir_load(ref program, byte_entry, first_byte, "loaded", no_wir_location()), no_wir_location());
@@ -46,6 +49,7 @@ func main() -> Int {
     let word_entry: WirBlockID = wir_add_block(ref program, word_id, "entry", []);
     let first_word: WirValueID = wir_stack_alloc(ref program, word_entry, i16, "first", no_wir_location());
     let second_word: WirValueID = wir_stack_alloc(ref program, word_entry, i16, "second", no_wir_location());
+
     wir_store(ref program, word_entry, wir_const_int(ref program, i16, UInt128(1234U)), first_word, no_wir_location());
     wir_store(ref program, word_entry, wir_const_int(ref program, i16, UInt128(5678U)), second_word, no_wir_location());
     wir_return(ref program, word_entry, wir_load(ref program, word_entry, first_word, "loaded", no_wir_location()), no_wir_location());
@@ -54,6 +58,7 @@ func main() -> Int {
     let stack_entry: WirBlockID = wir_add_block(ref program, stack_id, "entry", []);
     let long_slot: WirValueID = wir_stack_alloc(ref program, stack_entry, i64, "value", no_wir_location());
     let long_value: WirValueID = wir_const_int(ref program, i64, UInt128(4294967299UL));
+
     wir_store(ref program, stack_entry, long_value, long_slot, no_wir_location());
     wir_return(ref program, stack_entry, wir_load(ref program, stack_entry, long_slot, "loaded", no_wir_location()), no_wir_location());
 
@@ -76,6 +81,7 @@ func main() -> Int {
         wir_const_int(ref program, i64, UInt128(3U)), wir_const_int(ref program, i64, UInt128(4U)),
         wir_const_int(ref program, i64, UInt128(5U)), wir_const_int(ref program, i64, UInt128(6U))
     ], "wide", no_wir_location());
+
     add_check(ref program, entry, wide_result, wir_const_int(ref program, i64, UInt128(4294967316UL)), byte_check, failure);
 
     let byte_type: WirTypeID = wir_function_type(ref program, [], i8, false, WirABI.White);
@@ -103,23 +109,26 @@ func main() -> Int {
         print("FAIL: x86_64 scalar lowering failed: ", lowered.errors[0]);
         return 1;
     }
-    if (lowered.symbols.length() != 6) {
+
+    if (lowered.symbols.length() != 8) {
         print("FAIL: x86_64 scalar module has the wrong symbol count");
         return 1;
     }
 
-    let object: Vector(Byte) = coff_object_for_text_symbols(lowered.bytes, lowered.symbols, lowered.relocations)?;
+    let object: Vector(Byte) = coff_object(X86Object(sections=lowered.sections, symbols=lowered.symbols, relocations=lowered.relocations))?;
     catch(err) {
         print("FAIL: could not write scalar test object");
         return 1;
     }
+
     print("PASS: x86_64 scalar widths");
     print("OBJECT-BEGIN");
-    let byte_index: Int = 0;
-    while (byte_index < object.length()) {
+
+    for (let byte_index: Int = 0; byte_index < object.length(); byte_index++) {
         print(Int(object[byte_index]));
-        byte_index += 1;
     }
+
     print("OBJECT-END");
+
     return 0;
 }

@@ -11,5 +11,6 @@ class Item {
 func main() -> Int {
     let item = Item();
     let same = item == item;
+
     return 0;
 }

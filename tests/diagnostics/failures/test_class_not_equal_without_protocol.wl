@@ -10,5 +10,6 @@ class Item {
 func main() -> Int {
     let item = Item();
     let different: Bool = item != item;
+
     return 0;
 }

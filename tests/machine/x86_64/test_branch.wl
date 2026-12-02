@@ -6,6 +6,7 @@ import * from "../../../src/compiler/wir/model.wl"
 import * from "../../../src/compiler/wir/builder.wl"
 import * from "../../../src/compiler/wir/print.wl"
 import * from "../../../src/compiler/machine/x86_64/lowering.wl"
+import X86LoweringResult from "../../../src/compiler/machine/x86_64/model.wl"
 import * from "../../../src/compiler/machine/x86_64/coff.wl"
 
 func main() -> Int {
@@ -34,13 +35,15 @@ func main() -> Int {
         print("FAIL: x86_64 branch lowering failed: ", lowered.errors[0]);
         return 1;
     }
+
     // cmp eax, 2 uses the imm8 form, followed by setl, movzx and jl rel32.
-    if (lowered.bytes.length() != 68 || lowered.bytes[28] != Byte(131) || lowered.bytes[29] != Byte(248) || lowered.bytes[30] != Byte(2) || lowered.bytes[37] != Byte(15) || lowered.bytes[38] != Byte(140)) {
+    if (lowered.bytes.length() != 70 || lowered.bytes[28] != Byte(131) || lowered.bytes[29] != Byte(248) || lowered.bytes[30] != Byte(2) || lowered.bytes[37] != Byte(15) || lowered.bytes[38] != Byte(140)) {
         print("FAIL: unexpected conditional branch encoding");
         return 1;
     }
+
     if (lowered.bytes[39] != Byte(5) || lowered.bytes[40] != Byte(0) || lowered.bytes[41] != Byte(0) || lowered.bytes[42] != Byte(0) ||
-        lowered.bytes[43] != Byte(233) || lowered.bytes[44] != Byte(10) || lowered.bytes[45] != Byte(0) ||
+        lowered.bytes[43] != Byte(233) || lowered.bytes[44] != Byte(11) || lowered.bytes[45] != Byte(0) ||
         lowered.bytes[46] != Byte(0) || lowered.bytes[47] != Byte(0)) {
         print("FAIL: forward rel32 fixup is incorrect");
         return 1;
@@ -71,16 +74,16 @@ func main() -> Int {
         print("FAIL: could not print branch WIR");
         return 1;
     }
+
     print("WIR-BEGIN");
     print(text);
     print("WIR-END");
 
     print("OBJECT-BEGIN");
-    let i = 0;
-    while (i < object.length()) {
+    for (let i = 0; i < object.length(); i++) {
         print(Int(object[i]));
-        i++;
     }
+
     print("OBJECT-END");
 
     print("PASS: Branch lowering");

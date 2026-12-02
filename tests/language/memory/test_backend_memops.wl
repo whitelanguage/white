@@ -49,14 +49,17 @@ func main() -> Int {
         print("FAIL: backward overlapping copy was corrupted");
         return 1;
     }
+
     if (memmove(bytes, bytes, UIntSize(6)) is !AnyPtr(bytes) || backward != "AABCDE") {
         print("FAIL: self copy was corrupted");
         return 1;
     }
+
     if (memcpy(nullptr, nullptr, UIntSize(0)) is !nullptr || memmove(nullptr, nullptr, UIntSize(0)) is !nullptr || memset(nullptr, 0, UIntSize(0)) is !nullptr) {
         print("FAIL: zero-length memory operation changed its destination");
         return 1;
     }
+
     if (memset(bytes, 511, UIntSize(1)) is !AnyPtr(bytes) || bytes[0] != Byte(255) || bytes[1] != Byte('A')) {
         print("FAIL: memset did not use the low byte of its value");
         return 1;
