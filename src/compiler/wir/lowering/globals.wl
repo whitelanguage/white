@@ -5,6 +5,7 @@ import * from "types.wl"
 import * from "static_data.wl"
 import * from "../../context.wl"
 import eval_const_bool, eval_const_float, eval_const_long, eval_const_wide from "../../constants.wl"
+import is_narrow_global_integer from "../../validation.wl"
 import * from "../../../frontend/ast.wl"
 import * from "../../../frontend/arena.wl"
 import GLOBAL_ERROR_COUNT from "../../../frontend/diagnostics.wl"
@@ -24,8 +25,23 @@ func has_wir_source_global(global: WirSourceGlobal) -> Bool {
     return global.name.length() != 0 && global.source_type != TYPE_POISON;
 }
 
-func wir_record_numeric_constant(ref source: Compiler, node: VarDeclareNode, source_type: Int, name: String) -> Void {
+func wir_record_numeric_constant(ref source: Compiler, node: VarDeclareNode, source_type: Int, name: String, initializer: WirValue) -> Void {
     if (!node.is_const || !has_node(node.value)) {
+        return;
+    }
+
+    let repr: Int = get_repr_type(ref source, source_type);
+    if (is_narrow_global_integer(repr)) {
+        let value = Long(initializer.integer);
+        if (is_signed_integer(repr)) {
+            // reconstruct signed value from the masked WIR initializer.
+            let sign = 1L << Long(get_type_bitwidth(repr) - 1);
+            if (value >= sign) { value -= sign * 2L; }
+        }
+
+        source.constant_integers.put(name, value);
+        source.constant_nums.put(name, Float(value));
+
         return;
     }
 
@@ -42,7 +58,6 @@ func wir_record_numeric_constant(ref source: Compiler, node: VarDeclareNode, sou
         }
     }
 
-    let repr: Int = get_repr_type(ref source, source_type);
     if (repr == TYPE_FLOAT || repr == TYPE_FLOAT32) {
         let value: Float = eval_const_float(ref source, value_node, node.pos);
         if (repr == TYPE_FLOAT32) { value = Float(Float32(value)); }
@@ -145,7 +160,7 @@ func wir_global_initializer(ref types: WirTypeMap, ref source: Compiler, ref pro
         return NO_WIR_VALUE;
     }
 
-    let value: WirValueID = wir_lower_static_value(ref types, ref source, ref program, node.value, source_type, node.pos);
+    let value: WirValueID = wir_lower_static_value(ref types, ref source, ref program, node.value, source_type, node.pos, node.is_const);
     if (value != NO_WIR_VALUE) { return value; }
     if (GLOBAL_ERROR_COUNT > 0) { return NO_WIR_VALUE; }
 
@@ -210,7 +225,7 @@ func wir_lower_global_decl(ref types: WirTypeMap, ref source: Compiler, ref prog
     let symbol: SymbolInfo = SymbolInfo(reg=register_name, type=source_type, origin_type=source_type, is_const=node.is_const, is_const_access=false, is_ref_param=false, is_reference=false, func_arg_types=[], arg_names=[], variadic_param=0);
 
     update_symbol(ref source, source_name, symbol);
-    wir_record_numeric_constant(ref source, node, source_type, register_name);
+    wir_record_numeric_constant(ref source, node, source_type, register_name, program.arena.values[wir_id_index(UInt32(initializer))]);
     if (node.is_const && has_node(node.value)) {
         source.static_constants.put(register_name, StaticConstant(node=node.value, source_type=source_type, context=capture_type_context(ref source)));
         types.static_values.put(register_name, initializer);

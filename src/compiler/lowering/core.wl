@@ -353,39 +353,21 @@ func compile_var_decl(ref c: Compiler, node: VarDeclareNode) -> CompileResult {
                         c.constant_wide_integers.put(global_name, folded_wide);
                     }
                 } else {
-                    let folded_val: Long = eval_const_long(ref c, value_node, node.pos);
+                    let folded_val: Long = 0L;
+                    if (node.is_const && is_narrow_global_integer(target_repr)) {
+                        let value = eval_narrow_global_integer(ref c, value_node, target_type_id, node.pos);
+                        if (value is null) { return void_result(); }
+                        folded_val = value;
+                    } else {
+                        folded_val = eval_const_long(ref c, value_node, node.pos);
+                        if (bits < 64 && !check_narrow_global_integer(ref c, target_type_id, folded_val, node.pos)) {
+                            return void_result();
+                        }
+                    }
                     const_num = Float(folded_val);
                     has_const_num = true;
                     if (node.is_const) {
                         c.constant_integers.put(global_name, folded_val);
-                    }
-                    let is_overflow: Bool = false;
-
-                    if (bits == 8) {
-                        if (is_unsigned_integer(target_repr)) {
-                            if (folded_val < 0L || folded_val > 255L) { is_overflow = true; }
-                        } else {
-                            if (folded_val < -128L || folded_val > 127L) { is_overflow = true; }
-                        }
-                    } else if (bits == 16) {
-                        if (is_unsigned_integer(target_repr)) {
-                            if (folded_val < 0L || folded_val > 65535L) { is_overflow = true; }
-                        } else {
-                            if (folded_val < -32768L || folded_val > 32767L) { is_overflow = true; }
-                        }
-                    } else if (bits == 32) {
-                        if (is_unsigned_integer(target_repr)) {
-                            if (folded_val < 0L || folded_val > 4294967295L) { is_overflow = true; }
-                        } else {
-                            if (folded_val < -2147483648L || folded_val > 2147483647L) {
-                                is_overflow = true;
-                            }
-                        }
-                    }
-
-                    if is_overflow {
-                        throw_overflow_error(node.pos, "Global constant overflows " + get_type_name(ref c, target_type_id) + " valid range.");
-                        return void_result();
                     }
 
                     init_val_str = "" + folded_val;

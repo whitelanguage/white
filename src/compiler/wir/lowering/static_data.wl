@@ -6,6 +6,7 @@ import * from "../runtime.wl"
 import * from "types.wl"
 import * from "../../context.wl"
 import * from "../../constants.wl"
+import is_narrow_global_integer, eval_narrow_global_integer from "../../validation.wl"
 import check_struct_init from "../../initialization.wl"
 import * from "../../../frontend/ast.wl"
 import * from "../../../frontend/arena.wl"
@@ -280,7 +281,7 @@ func wir_static_symbol(ref source: Compiler, node: NodeID, pos: Position) -> Opt
     return info;
 }
 
-func wir_lower_static_value(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: NodeID, source_type: Int, pos: Position) -> WirValueID {
+func wir_lower_static_value(ref types: WirTypeMap, ref source: Compiler, ref program: WirModule, node: NodeID, source_type: Int, pos: Position, global_const: Bool = false) -> WirValueID {
     if (!has_node(node)) { return NO_WIR_VALUE; }
 
     let type_id: WirTypeID = wir_lower_source_type(ref types, ref source, ref program, source_type);
@@ -350,7 +351,7 @@ func wir_lower_static_value(ref types: WirTypeMap, ref source: Compiler, ref pro
             let argument: ArgNode = call.args[0];
             if ((argument.name.length() == 0) && !argument.is_spread &&
                 get_repr_type(ref source, target) == repr) {
-                return wir_lower_static_value(ref types, ref source, ref program, argument.val, source_type, pos);
+                return wir_lower_static_value(ref types, ref source, ref program, argument.val, source_type, pos, global_const);
             }
         }
     }
@@ -388,6 +389,15 @@ func wir_lower_static_value(ref types: WirTypeMap, ref source: Compiler, ref pro
         return wir_const_int(ref program, type_id, UInt128(eval_const_long(ref source, node, pos)));
     }
     if (is_integer_type(repr)) {
+        if (global_const && is_narrow_global_integer(repr)) {
+            let value = eval_narrow_global_integer(ref source, node, source_type, pos);
+            if (value is null) { return NO_WIR_VALUE; }
+
+            let mask = (1L << Long(get_type_bitwidth(repr))) - 1L;
+
+            return wir_const_int(ref program, type_id, UInt128(value & mask));
+        }
+
         let value: UInt128 = eval_const_wide(ref source, node, pos, is_unsigned_integer(repr));
         return wir_const_int(ref program, type_id, wir_truncate_integer(value, get_type_bitwidth(repr)));
     }

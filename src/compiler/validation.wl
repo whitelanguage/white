@@ -4,7 +4,7 @@ import * from "../frontend/arena.wl"
 import * from "context.wl"
 import * from "../frontend/tokens.wl"
 import * from "../frontend/diagnostics.wl"
-import parse_const_uint128, parse_decimal_float_literal from "constants.wl"
+import parse_const_uint128, parse_decimal_float_literal, eval_const_long from "constants.wl"
 import get_target_pointer_bits from "target.wl"
 
 
@@ -100,6 +100,35 @@ func positive_integer_limit(type_id: Int) -> UInt128 {
     }
 
     return UInt128(0);
+}
+
+func is_narrow_global_integer(repr: Int) -> Bool {
+    return repr != TYPE_CHAR && is_integer_type(repr) && get_type_bitwidth(repr) < 64;
+}
+
+func check_narrow_global_integer(ref c: Compiler, type_id: Int, value: Long, pos: Position) -> Bool {
+    let repr = get_repr_type(ref c, type_id);
+    // legacy static Char initializers use unsigned 32-bit bounds.
+    if (repr == TYPE_CHAR) { repr = TYPE_UINT32; }
+    let minimum = -Long(signed_negative_limit(repr));
+    let maximum = Long(positive_integer_limit(repr));
+    if (value < minimum || value > maximum) {
+        throw_overflow_error(pos, "Global constant overflows " + get_type_name(ref c, type_id) + " valid range.");
+        return false;
+    }
+
+    return true;
+}
+
+func eval_narrow_global_integer(ref c: Compiler, node: NodeID, type_id: Int, pos: Position) -> Optional(Long) {
+// validate folded 64-bit constant before narrowing to declared bit width
+    let errors = GLOBAL_ERROR_COUNT;
+    let value = eval_const_long(ref c, node, pos);
+    if (GLOBAL_ERROR_COUNT != errors || !check_narrow_global_integer(ref c, type_id, value, pos)) {
+        return null;
+    }
+
+    return value;
 }
 
 func float_integer_limit(type_id: Int) -> Float {
