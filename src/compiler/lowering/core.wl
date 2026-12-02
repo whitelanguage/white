@@ -6071,21 +6071,18 @@ func compile_binop(ref c: Compiler, node: BinOpNode) -> CompileResult {
         }
     }
 
-    if (op_type == TOK_DIV || op_type == TOK_MOD) {
-        if (right.reg == "0" || right.reg == "0.0") {
+    // IEEE 754 float / and % by zero produce Inf/NaN rather than trapping.
+    if ((op_type == TOK_DIV || op_type == TOK_MOD) && is_integer_type(target_type)) {
+        if (right.reg == "0") {
             throw_zero_division_error(node.pos, "Cannot divide by zero. ");
             return void_result();
         }
 
         let is_zero_reg: String = next_reg(ref c);
-        if (target_type == TYPE_FLOAT || target_type == TYPE_FLOAT32) {
-            write_ir(ref c, c.indent + is_zero_reg + " = fcmp oeq " + type_str + " " + right.reg + ", 0.0\n");
-        } else {
-            write_ir(ref c, c.indent + is_zero_reg + " = icmp eq " + type_str + " " + right.reg + ", 0\n");
-        }
-
+        write_ir(ref c, c.indent + is_zero_reg + " = icmp eq " + type_str + " " + right.reg + ", 0\n");
         let err_label: String = "div_zero_" + c.type_counter;
         let ok_label: String = "div_ok_" + c.type_counter;
+
         c.type_counter += 1;
 
         write_ir(ref c, c.indent + "br i1 " + is_zero_reg + ", label %" + err_label + ", label %" + ok_label + "\n");
@@ -6959,7 +6956,13 @@ func compile_raw_deref(ref c: Compiler, node: NodeID) -> CompileResult {
     return CompileResult(reg=curr_reg, type=curr_type, is_const_access=res.is_const_access, origin_type=0, owns_ref=false);
 }
 
-func compile_raw_int(ref c: Compiler, node: NodeID) -> CompileResult {
+func is_negated_signed_min(raw: String, type_id: Int, magnitude: UInt128, negated: Bool) -> Bool {
+// allow one extra magnitude when directly negated (e.g. -2147483648).
+    return negated && is_signed_integer(type_id) && magnitude == signed_negative_limit(type_id) &&
+        !raw.ends_with("UL") && !raw.ends_with("ul") && !raw.ends_with("U") && !raw.ends_with("u");
+}
+
+func compile_raw_int(ref c: Compiler, node: NodeID, negated: Bool = false) -> CompileResult {
     let n: IntNode = get_int_node(ref c.arena, node);
     let raw_val: String = n.tok.value;
     let t_id: Int = c.expected_type;
@@ -7012,6 +7015,13 @@ func compile_raw_int(ref c: Compiler, node: NodeID) -> CompileResult {
         }
 
         if (parsed_wide > max_value) {
+            if (is_negated_signed_min(raw_val, t_id, parsed_wide, negated)) {
+                let minimum: String = get_signed_min_literal(t_id);
+                let magnitude: String = minimum.slice(1, minimum.length());
+
+                return CompileResult(reg=magnitude, type=t_id, origin_type=0, owns_ref=false, is_const_access=false);
+            }
+
             throw_overflow_error(n.pos, "Literal '" + raw_val + "' overflows " + get_type_name(ref c, t_id) + " valid range.");
             return void_result();
         }
@@ -7064,7 +7074,7 @@ func compile_raw_int(ref c: Compiler, node: NodeID) -> CompileResult {
             }
         }
 
-        if is_overflow {
+        if (is_overflow && !is_negated_signed_min(raw_val, t_id, UInt128(parsed_val), negated)) {
             throw_overflow_error(n.pos, "Literal '" + raw_val + "' overflows " + get_type_name(ref c, t_id) + " valid range.");
             return void_result();
         }
@@ -8092,7 +8102,16 @@ func compile_raw_unaryop(ref c: Compiler, node: NodeID) -> CompileResult {
     let u: UnaryOpNode = get_unary_node(ref c.arena, node);
     let op_type: Int = u.op_tok.type;
 
-    let operand: CompileResult = compile_node(ref c, u.node);
+    let operand: CompileResult = void_result();
+    if (op_type == TOK_SUB && node_tag(u.node) == NODE_INT) {
+        operand = compile_raw_int(ref c, u.node, true);
+        if (operand.type == TYPE_VOID) {
+            return CompileResult(reg="poison", type=TYPE_POISON, origin_type=0, owns_ref=false, is_const_access=false);
+        }
+    } else {
+        operand = compile_node(ref c, u.node);
+    }
+
     if (has_result(operand) && operand.type == TYPE_POISON) {
         return CompileResult(reg="poison", type=TYPE_POISON, origin_type=0, owns_ref=false, is_const_access=false);
     }

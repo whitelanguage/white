@@ -122,8 +122,12 @@ target yourself. The generated Linux executable still uses libc at runtime.
   parameters. Interface values use dynamic dispatch.
 - **Generics:** compiler-generated instances of generic functions, methods,
   structs, classes, and interfaces, with support for protocol constraints.
-- **Safety and errors:** definite initialization, bounds and arithmetic checks,
-  fallible functions (`T?` and `Void?`), `catch`, and user-defined `error` domains.
+- **Safety and errors:** definite initialization, bounds checks, checked integer
+  division and remainder, checked shift counts, fallible functions (`T?` and
+  `Void?`), `catch`, and user-defined `error` domains. At run time, ordinary
+  integer arithmetic wraps at its type's width. Floating-point division by
+  zero produces an infinity or NaN, and floating-point remainder by zero
+  produces NaN.
 - **Native interop:** `extern "C"` and `extern "system"`, shared-library exports
   through `@ExportLib`, and native library search paths.
 - **Standard library:** strings, files, processes, environment access, I/O,
