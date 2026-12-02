@@ -165,22 +165,8 @@ func begin_archive_work(inputs: Vector(CoffObject)) -> ArchiveWork {
         work=work, import_names=import_names, import_id=import_id, roots=roots, alternates=alternates);
 }
 
-func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), enabled: Optional(Vector(Bool)) = null) -> ArchiveSelection {
-// resume extraction against newly discovered libraries without re-indexing existing members
-    if (state.errors.length() != 0) { return ArchiveSelection(errors=state.errors); }
-    if (archives.length() < state.loaded.length()) {
-        return ArchiveSelection(errors=[CoffLinkError(status=CoffLinkStatus.InvalidObject, object=-1,
-            message="Archive discovery cannot remove previously indexed libraries")]);
-    }
-
-    if (enabled is !null) {
-        let active: Vector(Bool) = enabled;
-        if (active.length() != archives.length()) {
-            return ArchiveSelection(errors=[CoffLinkError(status=CoffLinkStatus.InvalidObject, object=-1,
-                message="Archive exclusion mask does not match the library list")]);
-        }
-    }
-
+func __archive_index_libraries(ref state: ArchiveWork, archives: Vector(CoffArchive)) -> Void {
+// retry only unresolved demands when new default libraries arrive.
     let first_library = state.loaded.length();
     for (let lib = first_library; lib < archives.length(); lib++) {
         let flags: Vector(Int) = [];
@@ -198,22 +184,99 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
 
         state.unresolved = [];
     }
+}
+
+func __archive_queue_fallbacks(ref state: ArchiveWork) -> Void {
+// drain direct demands before falling back to weak aliases.
+    for (let pending = 0; pending < state.fallback_work.length(); pending++) {
+        let name = coff_name_slot(state.objects, ref state.names, state.fallback_work[pending]);
+        let entry = state.names.entries[name];
+        if (entry.definition.object < 0 && entry.fallback.object >= 0 && !state.followed.contains_key(name)) {
+            state.followed.put(name, true);
+            state.work.append(ArchiveDemand(entry.fallback));
+        }
+    }
+
+    state.fallback_work = [];
+}
+
+func __archive_bind_import(ref state: ArchiveWork, entry: PeImport) -> Void {
+    let first = state.import_names.symbols.length();
+    if (!entry.is_data || entry.is_const) { pe_import_symbol(ref state.import_names, entry.symbol, -1, 0U, true); }
+
+    pe_import_symbol(ref state.import_names, "__imp_" + entry.symbol, -1, 0U, true);
+    state.objects[state.import_id] = state.import_names;
+
+    for (let imp = first; imp < state.import_names.symbols.length(); imp++) {
+        let import_slot = coff_name_slot(state.objects, ref state.names, CoffSymbolRef(state.import_id, imp));
+        if (state.names.entries[import_slot].definition.object < 0) {
+            state.names.entries[import_slot].definition = CoffSymbolRef(state.import_id, imp);
+        }
+    }
+
+    state.imports.append(entry);
+}
+
+func __archive_rebuild_names(ref state: ArchiveWork) -> Vector(CoffLinkError) {
+// rebuild extraction state if COMDAT_LARGEST invalidated an earlier winner.
+    state.names = CoffNameIndex();
+    state.work = [];
+    for (let rebuild = 0; rebuild < state.objects.length(); rebuild++) {
+        archive_add_symbols(state.objects, rebuild, ref state.names, state.work);
+    }
+
+    archive_add_roots(state.roots, state.work);
+    let rebuilt_aliases = coff_register_aliases(state.objects, ref state.names);
+    if (rebuilt_aliases.length() != 0) { return rebuilt_aliases; }
+
+    let rebuilt_alternates = coff_register_alternates(state.objects, state.alternates, ref state.names);
+    if (rebuilt_alternates.length() != 0) { return rebuilt_alternates; }
+
+    state.queried = Dict();
+    state.unresolved = [];
+    state.demanded = Dict();
+    state.followed = Dict();
+    state.fallback_work = [];
+    state.cursor = 0;
+
+    return [];
+}
+
+func __archive_finish(ref state: ArchiveWork) -> ArchiveSelection {
+// keep the synthetic query object in the search index only, not in output.
+    let selected: Vector(CoffObject) = [];
+    for (let selected_id = 0; selected_id < state.objects.length(); selected_id++) {
+        if (selected_id != state.import_id) {
+            if (state.imports.length() == 0) { selected.append(state.objects[selected_id]); }
+            else { selected.append(archive_import_bindings(ref state, selected_id)); }
+        }
+    }
+
+    return ArchiveSelection(objects=selected, imports=state.imports);
+}
+
+func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), enabled: Optional(Vector(Bool)) = null) -> ArchiveSelection {
+// resume extraction against newly discovered libraries without re-indexing existing members
+    if (state.errors.length() != 0) { return ArchiveSelection(errors=state.errors); }
+    if (archives.length() < state.loaded.length()) {
+        return ArchiveSelection(errors=[CoffLinkError(status=CoffLinkStatus.InvalidObject, object=-1,
+            message="Archive discovery cannot remove previously indexed libraries")]);
+    }
+
+    if (enabled is !null) {
+        let active: Vector(Bool) = enabled;
+        if (active.length() != archives.length()) {
+            return ArchiveSelection(errors=[CoffLinkError(status=CoffLinkStatus.InvalidObject, object=-1,
+                message="Archive exclusion mask does not match the library list")]);
+        }
+    }
+
+    __archive_index_libraries(ref state, archives);
 
     let epoch = state.directives.library_epoch;
     while true {
         if (state.cursor == state.work.length()) {
-            // finish ordinary demands before extracting fallback providers. Their directives
-            // may discover more libraries, where the original name still gets first choice.
-            for (let pending = 0; pending < state.fallback_work.length(); pending++) {
-                let name = coff_name_slot(state.objects, ref state.names, state.fallback_work[pending]);
-                let entry = state.names.entries[name];
-                if (entry.definition.object < 0 && entry.fallback.object >= 0 && !state.followed.contains_key(name)) {
-                    state.followed.put(name, true);
-                    state.work.append(ArchiveDemand(entry.fallback));
-                }
-            }
-
-            state.fallback_work = [];
+            __archive_queue_fallbacks(ref state);
             if (state.cursor == state.work.length()) { break; }
         }
 
@@ -282,17 +345,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
 
                 let entry: PeImport = decoded_import.entry;
                 state.loaded[lib][member_id] = state.import_id;
-                let first = state.import_names.symbols.length();
-                if (!entry.is_data || entry.is_const) { pe_import_symbol(ref state.import_names, entry.symbol, -1, 0U, true); }
-                pe_import_symbol(ref state.import_names, "__imp_" + entry.symbol, -1, 0U, true);
-                state.objects[state.import_id] = state.import_names;
-                for (let imp = first; imp < state.import_names.symbols.length(); imp++) {
-                    let import_slot = coff_name_slot(state.objects, ref state.names, CoffSymbolRef(state.import_id, imp));
-                    if (state.names.entries[import_slot].definition.object < 0) {
-                        state.names.entries[import_slot].definition = CoffSymbolRef(state.import_id, imp);
-                    }
-                }
-                state.imports.append(entry);
+                __archive_bind_import(ref state, entry);
             } else {
                 let decoded = read_coff(bytes);
                 if (decoded.object is null) {
@@ -333,25 +386,8 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
                 let step = coff_select_object(state.objects, id, ref state.leaders);
                 if (step.errors.length() != 0) { return ArchiveSelection(library=lib, errors=step.errors); }
                 if (step.replaced) {
-                    // this slow path runs only when LARGEST changes a winner. Dropped definitions,
-                    // alias traversal and relocation demands must all refer to the same selection.
-                    // members already extracted stay loaded, their ordinary sections still count.
-                    state.names = CoffNameIndex();
-                    state.work = [];
-                    for (let rebuild = 0; rebuild < state.objects.length(); rebuild++) {
-                        archive_add_symbols(state.objects, rebuild, ref state.names, state.work);
-                    }
-                    archive_add_roots(state.roots, state.work);
-                    let rebuilt_aliases = coff_register_aliases(state.objects, ref state.names);
-                    if (rebuilt_aliases.length() != 0) { return ArchiveSelection(library=lib, errors=rebuilt_aliases); }
-                    let rebuilt_alternates = coff_register_alternates(state.objects, state.alternates, ref state.names);
-                    if (rebuilt_alternates.length() != 0) { return ArchiveSelection(library=lib, errors=rebuilt_alternates); }
-                    state.queried = Dict();
-                    state.unresolved = [];
-                    state.demanded = Dict();
-                    state.followed = Dict();
-                    state.fallback_work = [];
-                    state.cursor = 0;
+                    let errors = __archive_rebuild_names(ref state);
+                    if (errors.length() != 0) { return ArchiveSelection(library=lib, errors=errors); }
                     slot = coff_name_slot(state.objects, ref state.names, demand);
                 } else {
                     archive_add_symbols(state.objects, id, ref state.names, state.work);
@@ -402,15 +438,7 @@ func resume_archive_work(ref state: ArchiveWork, archives: Vector(CoffArchive), 
         if (epoch != state.directives.library_epoch) { return ArchiveSelection(pending_libraries=true); }
     }
 
-    let selected: Vector(CoffObject) = [];
-    for (let selected_id = 0; selected_id < state.objects.length(); selected_id++) {
-        if (selected_id != state.import_id) {
-            if (state.imports.length() == 0) { selected.append(state.objects[selected_id]); }
-            else { selected.append(archive_import_bindings(ref state, selected_id)); }
-        }
-    }
-
-    return ArchiveSelection(objects=selected, imports=state.imports);
+    return __archive_finish(ref state);
 }
 
 func extract_archives(inputs: Vector(CoffObject), archives: Vector(CoffArchive)) -> ArchiveSelection {

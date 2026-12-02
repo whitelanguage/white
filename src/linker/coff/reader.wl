@@ -174,8 +174,21 @@ func coff_read_comdats(ref object: CoffObject) -> CoffResult {
     return CoffResult();
 }
 
-func read_coff(bytes: Vector(Byte)) -> CoffResult {
-// validate file spans before decoding, partial objects never escape on failure
+struct __CoffReadLayout(
+    header_size: Int = 0,
+    symbol_size: Int = 0,
+    section_total: Long = 0L,
+    header_end: Int = 0,
+    symbol_offset: Long = 0L,
+    symbol_count: Long = 0L,
+    timestamp: UInt32 = 0U,
+    flags: UInt32 = 0U,
+    strings: CoffSpan = CoffSpan(),
+    string_ends: Vector(Int) = []
+)
+
+func __coff_read_layout(bytes: Vector(Byte), ref layout: __CoffReadLayout) -> CoffResult {
+// bounds-check section, symbol, and string tables before decoding records.
     let size: Int = bytes.length();
     if (ar_is_regular(bytes)) {
         return coff_unsupported(0, "Expected a COFF object, found an archive");
@@ -251,14 +264,27 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
             return coff_invalid(start, "Invalid COFF string table range");
         }
         strings = CoffSpan(start, Int(length));
-        let i: Int = start + 4;
-        while (i < start + Int(length)) {
+        for (let i: Int = start + 4; i < start + Int(length); i++) {
             if (bytes[i] == Byte(0)) { ends.append(i); }
-            i++;
         }
     }
 
-    let object: CoffObject = CoffObject(bytes=bytes, timestamp=timestamp, flags=flags, symbol_size=symbol_size);
+    layout = __CoffReadLayout(header_size=header_size, symbol_size=symbol_size, section_total=section_total,
+        header_end=header_end, symbol_offset=symbol_offset, symbol_count=symbol_count, timestamp=timestamp,
+        flags=flags, strings=strings, string_ends=ends);
+
+    return CoffResult();
+}
+
+func __coff_read_symbols(ref object: CoffObject, layout: __CoffReadLayout) -> CoffResult {
+    let bytes = object.bytes;
+    let symbol_size = layout.symbol_size;
+    let symbol_offset = layout.symbol_offset;
+    let symbol_count = layout.symbol_count;
+    let section_total = layout.section_total;
+    let strings = layout.strings;
+    let ends = layout.string_ends;
+
     let index: Int = 0;
     while (Long(index) < symbol_count) {
         // COFF symbol indices count auxiliary slots; skip them in the dense map.
@@ -324,7 +350,20 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
         }
     }
 
-    for (index = 0; index < section_count; index++) {
+    return CoffResult();
+}
+
+func __coff_read_sections(ref object: CoffObject, layout: __CoffReadLayout) -> CoffResult {
+    let bytes = object.bytes;
+    let size = bytes.length();
+    let header_size = layout.header_size;
+    let header_end = layout.header_end;
+    let section_count = Int(layout.section_total);
+    let symbol_count = layout.symbol_count;
+    let strings = layout.strings;
+    let ends = layout.string_ends;
+
+    for (let index = 0; index < section_count; index++) {
         let header: Int = header_size + index * 40;
         if (bytes[header] == Byte(47) && bytes[header + 1] == Byte(47)) {
             return coff_unsupported(header, "Base64 COFF section names are not supported yet");
@@ -413,6 +452,22 @@ func read_coff(bytes: Vector(Byte)) -> CoffResult {
 
         object.sections.append(CoffSection(name=name, size=raw_size, address=coff_u32(bytes, header + 12), data=data, flags=flags, alignment=alignment, relocs=relocs, lines=lines));
     }
+
+    return CoffResult();
+}
+
+func read_coff(bytes: Vector(Byte)) -> CoffResult {
+// publish the CoffObject only after all records pass validation.
+    let layout = __CoffReadLayout();
+    let header = __coff_read_layout(bytes, ref layout);
+    if (header.status != CoffError.None) { return header; }
+
+    let object = CoffObject(bytes=bytes, timestamp=layout.timestamp, flags=layout.flags, symbol_size=layout.symbol_size);
+    let symbols = __coff_read_symbols(ref object, layout);
+    if (symbols.status != CoffError.None) { return symbols; }
+
+    let sections = __coff_read_sections(ref object, layout);
+    if (sections.status != CoffError.None) { return sections; }
 
     let comdats = coff_read_comdats(ref object);
     if (comdats.status != CoffError.None) { return comdats; }

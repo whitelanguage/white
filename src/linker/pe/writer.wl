@@ -193,31 +193,39 @@ func pe_headers(layout: PeLayout, options: PeOptions, entry: UInt32, fixed: Bool
     return bytes;
 }
 
-func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageResult {
-// link COFF objects in memory into a PE32+ image without touching the filesystem
-    if (options.subsystem != 2U && options.subsystem != 3U) {
-        return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Unsupported PE subsystem, expected Windows GUI or console");
-    }
-    if ((options.entry.length() == 0 && !options.is_dll) || (options.image_base & 65535UL) != 0UL || options.stack_commit == 0UL ||
-        options.stack_reserve < options.stack_commit || options.heap_commit == 0UL || options.heap_reserve < options.heap_commit) {
-        return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Invalid PE image options");
-    }
+struct __PeInputs(
+    objects: Vector(CoffObject) = [],
+    symbols: CoffSymbolResult = CoffSymbolResult(),
+    exports: Vector(PeExport) = [],
+    alternates: Vector(CoffAlias) = [],
+    imported: PeImports = PeImports(),
+    import_id: Int = -1
+)
 
+struct __PeSectionData(
+    data: Vector(Vector(Byte)) = [],
+    fixups: Vector(CoffBaseReloc) = [],
+    fixed: Bool = false
+)
+
+func __pe_prepare_inputs(raw_objects: Vector(CoffObject), options: PeOptions, ref prepared: __PeInputs) -> Vector(CoffLinkError) {
+// run section GC before resolving DLL imports so dead code never pulls unused DLLs.
     let selected = coff_select_objects(raw_objects);
-    if (selected.errors.length() != 0) { return PeImageResult(errors=selected.errors); }
+    if (selected.errors.length() != 0) { return selected.errors; }
 
     let allocated = coff_allocate_common(selected.objects);
-    if (allocated.errors.length() != 0) { return PeImageResult(errors=allocated.errors); }
+    if (allocated.errors.length() != 0) { return allocated.errors; }
 
     let objects = allocated.objects;
     let collect = options.gc_sections && coff_has_gc_sections(objects);
     let directives = coff_collect_directives(objects);
-    if (directives.errors.length() != 0) { return PeImageResult(errors=directives.errors); }
+    if (directives.errors.length() != 0) { return directives.errors; }
     if (!options.libraries_ready && !directives.no_libraries) {
         for (let lib = 0; lib < directives.libraries.length(); lib++) {
             if (!directives.excluded.contains_key(directives.libraries[lib].key)) {
-                return pe_image_error(CoffLinkStatus.Unsupported, directives.libraries[lib].object, directives.libraries[lib].section,
-                    "COFF default libraries require driver discovery before PE layout");
+                return [CoffLinkError(status=CoffLinkStatus.Unsupported,
+                    object=directives.libraries[lib].object, section=directives.libraries[lib].section,
+                    message="COFF default libraries require driver discovery before PE layout")];
             }
         }
     }
@@ -228,11 +236,12 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
         let item = options.exports[exp];
         if (item.symbol.length() == 0) { item.symbol = item.name; }
         if (item.forwarder.length() != 0 && !pe_forwarder_valid(item.forwarder)) {
-            return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Invalid PE export forwarder");
+            return [CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=-1, message="Invalid PE export forwarder")];
         }
         if (item.name.length() != 0) {
             if (explicit_names.contains_key(item.name)) {
-                return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Duplicate PE export name '" + item.name + "'");
+                return [CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=-1,
+                    message="Duplicate PE export name '" + item.name + "'")];
             }
 
             explicit_names.put(item.name, true);
@@ -241,14 +250,14 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
         let ordinal = item.ordinal;
         if (ordinal is !null) {
             if (explicit_ordinals.contains_key(ordinal)) {
-                return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Duplicate PE export ordinal");
+                return [CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=-1, message="Duplicate PE export ordinal")];
             }
 
             explicit_ordinals.put(ordinal, true);
         }
 
         if (!coff_directive_export(ref directives, item)) {
-            return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Conflicting PE export declarations");
+            return [CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=-1, message="Conflicting PE export declarations")];
         }
     }
 
@@ -276,13 +285,13 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
         let preliminary = coff_resolve_symbols(inputs, required, alternates);
         for (let bad = 0; bad < preliminary.errors.length(); bad++) {
             if (preliminary.errors[bad].status != CoffLinkStatus.UndefinedSymbol) {
-                return PeImageResult(errors=[preliminary.errors[bad]]);
+                return [preliminary.errors[bad]];
             }
         }
 
         // defer undefined-symbol errors until after GC; dead references need no imports.
         let collected = coff_collect_sections(inputs, preliminary, required);
-        if (collected.errors.length() != 0) { return PeImageResult(errors=collected.errors); }
+        if (collected.errors.length() != 0) { return collected.errors; }
 
         inputs = collected.objects;
     }
@@ -291,10 +300,10 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     let import_id = -1;
     if (options.imports.length() != 0) {
         let selected = pe_select_imports(inputs, options.imports, required, alternates);
-        if (selected.errors.length() != 0) { return PeImageResult(errors=selected.errors); }
+        if (selected.errors.length() != 0) { return selected.errors; }
 
         imported = pe_make_imports(selected.entries, selected.direct);
-        if (imported.errors.length() != 0) { return PeImageResult(errors=imported.errors); }
+        if (imported.errors.length() != 0) { return imported.errors; }
         if (imported.object is !null) {
             let generated: CoffObject = imported.object;
             import_id = inputs.length();
@@ -303,58 +312,54 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     }
 
     let symbols = coff_resolve_symbols(inputs, required, alternates);
-    if (symbols.errors.length() != 0) { return PeImageResult(errors=symbols.errors); }
+    if (symbols.errors.length() != 0) { return symbols.errors; }
 
-    let spare = 1;
-    if (directives.exports.length() != 0) { spare++; }
-    if (options.resources.length() != 0) { spare++; }
-    let planned = plan_pe(inputs, import_id, spare, true);
-    if (planned.layout is null) { return PeImageResult(errors=planned.errors); }
+    prepared = __PeInputs(inputs, symbols, directives.exports, alternates, imported, import_id);
+    return [];
+}
 
-    let layout: PeLayout = planned.layout;
-    if (Int128(UInt128(options.image_base)) + Int128(layout.image_size) > Int128(UInt128(18446744073709551615UL))) {
-        return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "PE image address range exceeds 64-bit addressing");
+func __pe_entry_rva(inputs: Vector(CoffObject), symbols: CoffSymbolResult, layout: PeLayout,
+    import_id: Int, name: String, ref entry_rva: UInt32) -> Optional(CoffLinkError) {
+    if (name.length() == 0) {
+        return null;
     }
 
-    let entry_rva = 0U;
-    if (options.entry.length() != 0) {
-        let entry = pe_entry(inputs, symbols, options.entry);
-        if (entry.object < 0) {
-            return pe_image_error(CoffLinkStatus.UndefinedSymbol, -1, -1, "PE entry symbol '" + options.entry + "' is not defined");
-        }
-        if (entry.object == import_id) {
-            return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "PE entry must be defined by an input object, not a DLL import");
-        }
-
-        let definition = inputs[entry.object].symbols[entry.symbol];
-        if (definition.section <= 0) {
-            return pe_image_error(CoffLinkStatus.InvalidLayout, entry.object, -1, "PE entry must point into initialized executable storage");
-        }
-
-        let input = inputs[entry.object].sections[definition.section - 1];
-        let place = layout.placements[entry.object][definition.section - 1];
-        if (place.section == 0 || definition.value >= input.size || (input.flags & 0x20000000U) == 0U || input.data.size == 0) {
-            return pe_image_error(CoffLinkStatus.InvalidLayout, entry.object, definition.section - 1, "PE entry must point into initialized executable storage");
-        }
-
-        entry_rva = place.rva + definition.value;
+    let entry = pe_entry(inputs, symbols, name);
+    if (entry.object < 0) {
+        return CoffLinkError(status=CoffLinkStatus.UndefinedSymbol, object=-1, message="PE entry symbol '" + name + "' is not defined");
+    }
+    if (entry.object == import_id) {
+        return CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=-1, message="PE entry must be defined by an input object, not a DLL import");
     }
 
-    let data: Vector(Vector(Byte)) = [];
-    let fixups: Vector(CoffBaseReloc) = [];
-    let fixed = false;
+    let definition = inputs[entry.object].symbols[entry.symbol];
+    if (definition.section <= 0) {
+        return CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=entry.object, message="PE entry must point into initialized executable storage");
+    }
 
-    let i = 0;
-    for (; i < layout.sections.length(); i++) {
+    let input = inputs[entry.object].sections[definition.section - 1];
+    let place = layout.placements[entry.object][definition.section - 1];
+    if (place.section == 0 || definition.value >= input.size || (input.flags & 0x20000000U) == 0U || input.data.size == 0) {
+        return CoffLinkError(status=CoffLinkStatus.InvalidLayout, object=entry.object, section=definition.section - 1, message="PE entry must point into initialized executable storage");
+    }
+    entry_rva = place.rva + definition.value;
+
+    return null;
+}
+
+func __pe_patch_sections(inputs: Vector(CoffObject), symbols: CoffSymbolResult, layout: PeLayout,
+    image_base: UInt64, ref content: __PeSectionData) -> Optional(CoffLinkError) {
+// keep 1:1 indexing between layout.sections and data payloads (empty for pure BSS).
+    for (let i = 0; i < layout.sections.length(); i++) {
         let section = layout.sections[i];
         let bytes: Vector(Byte) = [];
         for (let j = 0; j < section.parts.length(); j++) {
             let part = section.parts[j];
-            let patched = coff_apply_section(inputs, symbols, layout.placements, options.image_base, part.object, part.section);
+            let patched = coff_apply_section(inputs, symbols, layout.placements, image_base, part.object, part.section);
             if (patched.patch is null) {
-                if (patched.diagnostic is !null) { return PeImageResult(errors=[patched.diagnostic]); }
-
-                return pe_image_error(CoffLinkStatus.InvalidObject, part.object, part.section, "Relocation application produced no section");
+                if (patched.diagnostic is !null) { return patched.diagnostic; }
+                return CoffLinkError(status=CoffLinkStatus.InvalidObject, object=part.object,
+                    section=part.section, message="Relocation application produced no section");
             }
 
             let patch: CoffPatch = patched.patch;
@@ -377,26 +382,79 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
             for (k = 0; k < patch.base_relocs.length(); k++) {
                 let fixup = patch.base_relocs[k];
                 // a 32-bit absolute address cannot survive high-address rebasing on AMD64.
-                if (fixup.kind == 3U) { fixed = true; }
-
-                fixups.append(fixup);
+                if (fixup.kind == 3U) { content.fixed = true; }
+                content.fixups.append(fixup);
             }
-
-            if (patch.fixed_base) { fixed = true; }
+            if (patch.fixed_base) { content.fixed = true; }
         }
-
         // stop raw file output at initialized_size; trailing BSS needs no disk bytes.
         pad_zeros(ref bytes, Int(section.initialized_size));
-        data.append(bytes);
+        content.data.append(bytes);
     }
 
+    return null;
+}
+
+func __pe_image_bytes(layout: PeLayout, options: PeOptions, entry_rva: UInt32, fixed: Bool,
+    directories: PeDirectories, data: Vector(Vector(Byte))) -> Vector(Byte) {
+    let bytes = pe_headers(layout, options, entry_rva, fixed, directories);
+    for (let i = 0; i < layout.sections.length(); i++) {
+        let section = layout.sections[i];
+        if (section.raw_size != 0U) {
+            pad_zeros(ref bytes, Int(section.raw_offset));
+            for (let j = 0; j < data[i].length(); j++) {
+                bytes.append(data[i][j]);
+            }
+            pad_zeros(ref bytes, Int(section.raw_offset + section.raw_size));
+        }
+    }
+
+    return bytes;
+}
+
+func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageResult {
+// link COFF objects in memory into a PE32+ image without touching the filesystem
+    if (options.subsystem != 2U && options.subsystem != 3U) {
+        return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Unsupported PE subsystem, expected Windows GUI or console");
+    }
+    if ((options.entry.length() == 0 && !options.is_dll) || (options.image_base & 65535UL) != 0UL || options.stack_commit == 0UL ||
+        options.stack_reserve < options.stack_commit || options.heap_commit == 0UL || options.heap_reserve < options.heap_commit) {
+        return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "Invalid PE image options");
+    }
+
+    let prepared = __PeInputs();
+    let errors = __pe_prepare_inputs(raw_objects, options, ref prepared);
+    if (errors.length() != 0) { return PeImageResult(errors=errors); }
+
+    let inputs = prepared.objects;
+    let import_id = prepared.import_id;
+    let spare = 1;
+    if (prepared.exports.length() != 0) { spare++; }
+    if (options.resources.length() != 0) { spare++; }
+    let planned = plan_pe(inputs, import_id, spare, true);
+    if (planned.layout is null) { return PeImageResult(errors=planned.errors); }
+
+    let layout: PeLayout = planned.layout;
+    if (Int128(UInt128(options.image_base)) + Int128(layout.image_size) > Int128(UInt128(18446744073709551615UL))) {
+        return pe_image_error(CoffLinkStatus.InvalidLayout, -1, -1, "PE image address range exceeds 64-bit addressing");
+    }
+
+    let entry_rva = 0U;
+    let entry_error = __pe_entry_rva(inputs, prepared.symbols, layout, import_id, options.entry, ref entry_rva);
+    if (entry_error is !null) { return PeImageResult(errors=[entry_error]); }
+
+    let content = __PeSectionData();
+    let patch_error = __pe_patch_sections(inputs, prepared.symbols, layout, options.image_base, ref content);
+    if (patch_error is !null) { return PeImageResult(errors=[patch_error]); }
+
+    let data = content.data;
     let exceptions = pe_exception_table(inputs, layout, data);
     if (exceptions.errors.length() != 0) { return PeImageResult(errors=exceptions.errors); }
 
     let directories = PeDirectories(exceptions=PeDirectory(exceptions.rva, exceptions.size));
     let export_bindings: Vector(PeExportBinding) = [];
-    if (directives.exports.length() != 0) {
-        let exported = pe_export_table(inputs, layout, directives.exports, options.image_name, layout.image_size, import_id, alternates);
+    if (prepared.exports.length() != 0) {
+        let exported = pe_export_table(inputs, layout, prepared.exports, options.image_name, layout.image_size, import_id, prepared.alternates);
         if (exported.errors.length() != 0) { return PeImageResult(errors=exported.errors); }
 
         export_bindings = exported.bindings;
@@ -410,8 +468,8 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     }
 
     // omit .reloc when there are no base relocations; the image stays ASLR-capable.
-    if (!fixed && fixups.length() != 0) {
-        let encoded = pe_base_relocs(fixups);
+    if (!content.fixed && content.fixups.length() != 0) {
+        let encoded = pe_base_relocs(content.fixups);
         if (encoded.message.length() != 0) {
             return pe_image_error(CoffLinkStatus.InvalidObject, -1, -1, encoded.message);
         }
@@ -444,24 +502,12 @@ func write_pe(raw_objects: Vector(CoffObject), options: PeOptions) -> PeImageRes
     let iat_rva = 0U;
     if (import_id >= 0) {
         import_rva = layout.placements[import_id][0].rva;
-        iat_rva = import_rva + imported.iat_offset;
+        iat_rva = import_rva + prepared.imported.iat_offset;
     }
 
-    directories.imports = PeDirectory(import_rva, imported.directory_size);
-    directories.iat = PeDirectory(iat_rva, imported.iat_size);
-    let bytes = pe_headers(layout, options, entry_rva, fixed, directories);
+    directories.imports = PeDirectory(import_rva, prepared.imported.directory_size);
+    directories.iat = PeDirectory(iat_rva, prepared.imported.iat_size);
 
-    for (i = 0; i < layout.sections.length(); i++) {
-        let section = layout.sections[i];
-        if (section.raw_size != 0U) {
-            pad_zeros(ref bytes, Int(section.raw_offset));
-            for (let j = 0; j < data[i].length(); j++) {
-                bytes.append(data[i][j]);
-            }
-
-            pad_zeros(ref bytes, Int(section.raw_offset + section.raw_size));
-        }
-    }
-
-    return PeImageResult(image=PeImage(bytes, layout, entry_rva, fixed, export_bindings));
+    let bytes = __pe_image_bytes(layout, options, entry_rva, content.fixed, directories, data);
+    return PeImageResult(image=PeImage(bytes, layout, entry_rva, content.fixed, export_bindings));
 }
